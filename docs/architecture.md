@@ -448,9 +448,17 @@ a time.
 | `cpus` | All of the Mac's cores but two |
 | `memoryMiB` | Half of the Mac's memory |
 | `diskGiB` | 128. The disk can be enlarged but not shrunk. |
+| `nested` | Off. Linux can run virtual machines of its own with KVM. Offered on a Mac with an M3 or later. |
 
 These values are read when the guest starts. The settings window
 indicates when a change requires a restart.
+
+With `nested`, `underlayd --nested` asks libkrun for a guest that starts
+at EL2, which Hypervisor.framework provides on an M3 or later, and the
+guest's kernel brings up KVM. On any other Mac the option is ignored and
+the guest starts without. A virtual machine inside Linux has a physical
+address space of at most 36 bits, so a program that asks KVM for its
+default of 40 bits is refused.
 
 ### Building the disk
 

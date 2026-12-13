@@ -49,6 +49,10 @@ struct Args {
     /// Guest memory in MiB.
     #[arg(long, default_value_t = 8192)]
     memory: u32,
+    /// Lets the guest run virtual machines of its own (KVM), on a Mac whose
+    /// processor can: an M3 or later. On any other the guest starts without.
+    #[arg(long)]
+    nested: bool,
     /// Displays, as WIDTHxHEIGHT[@HZ][,off], one scanout each in order. The
     /// app turns them on and off as screens come and go; ",off" starts one
     /// disconnected.
@@ -240,6 +244,16 @@ fn main() -> Result<()> {
             "krun_set_vm_config",
             krun::krun_set_vm_config(ctx, args.cpus, args.memory),
         )?;
+        if args.nested {
+            // Asking for it where it cannot be had fails the start, and a
+            // machine set up on another Mac should still come up.
+            if k("krun_check_nested_virt", krun::krun_check_nested_virt())? == 1 {
+                k("krun_set_nested_virt", krun::krun_set_nested_virt(ctx, true))?;
+                log::info!("nested virtualization: on");
+            } else {
+                log::warn!("nested virtualization: this Mac cannot; starting without");
+            }
+        }
         let flags = krun::VIRGLRENDERER_VENUS
             | krun::VIRGLRENDERER_NO_VIRGL
             | krun::VIRGLRENDERER_RENDER_SERVER

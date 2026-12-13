@@ -24,6 +24,9 @@ struct Machine: Codable, Equatable, Identifiable {
     var cpus = 0
     var memoryMiB = 0
     var diskGiB = 0
+    /// Whether Linux may run virtual machines of its own. Absent from a
+    /// machine made before there was the choice: no.
+    var nested: Bool?
     var shares: [SharedFolder] = []
     var created = Date()
 

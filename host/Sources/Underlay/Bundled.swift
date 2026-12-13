@@ -23,6 +23,7 @@
 // forwards that port on 127.0.0.1 to the guest's SSH.
 import Compression
 import Foundation
+import Hypervisor
 
 enum Bundled {
     static var contents: URL { Bundle.main.bundleURL.appendingPathComponent("Contents") }
@@ -68,6 +69,15 @@ enum Bundled {
         let n = Machines.current.memoryMiB
         return n > 0 ? n : Int(ProcessInfo.processInfo.physicalMemory / 2 / (1 << 20))
     }
+
+    /// Whether this Mac's processor lets a guest run virtual machines of
+    /// its own: an M3 or later.
+    static let nestedSupported: Bool = {
+        var supported = false
+        return hv_vm_config_get_el2_supported(&supported) == HV_SUCCESS && supported
+    }()
+
+    static var nested: Bool { Machines.current.nested == true }
 
     static var diskBytes: UInt64 {
         let n = Machines.current.diskGiB
@@ -202,6 +212,7 @@ enum Bundled {
                                                  withIntermediateDirectories: true)
         var args = ["--disk", disk.path, "--net", net.path, "--icd", icd.path, "--console", consoleLog.path,
                     "--cpus", String(cpus), "--memory", String(memoryMiB)]
+        if nested { args.append("--nested") }
         if FileManager.default.fileExists(atPath: repo.appendingPathComponent("underlay.db").path) {
             args += ["--share-ro", "underlay-repo=\(repo.path)"]
         }
