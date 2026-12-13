@@ -23,6 +23,11 @@ pub mod exec;
 
 pub use clip::Clip;
 
+/// Keep the camera port privileged so an unprivileged guest process can't
+/// take the receiver's place. Matches underlay-webcam.socket.
+pub const WEBCAM_PORT: u32 = 905;
+const _: () = assert!(WEBCAM_PORT < 1024);
+
 /// Bumped on every incompatible change to either channel.
 pub const VERSION: u32 = 8;
 
