@@ -55,11 +55,12 @@ cat > "$c/Info.plist" <<EOF
 </plist>
 EOF
 
-# The icon.
+# The icon, and Tux by himself for the menu bar.
 iconset=$(mktemp -d)/AppIcon.iconset
-swift "$root/dist/icon/icon.swift" "$iconset"
+swift "$root/dist/icon/icon.swift" "$root/dist/icon/tux.svg" "$iconset"
 iconutil -c icns "$iconset" -o "$c/Resources/AppIcon.icns"
 rm -rf "$(dirname "$iconset")"
+cp "$root/dist/icon/tux.svg" "$c/Resources/logo.svg"
 
 # Libraries: the vendored ones and, transitively, whatever they load from
 # outside the system, each referred to as @rpath/<name>.
