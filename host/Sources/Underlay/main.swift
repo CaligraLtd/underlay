@@ -191,6 +191,7 @@ final class App: NSObject, NSApplicationDelegate {
     var openArguments: [String] = []
     var bootedAt = Date()
     var bootedWith: MachineSettings?
+    private var hideNotch: Bool { !options.windowed && bootedWith?.hideNotch == true }
     var usr1: DispatchSourceSignal?
     var usr2: DispatchSourceSignal?
     var term: DispatchSourceSignal?
@@ -465,7 +466,10 @@ final class App: NSObject, NSApplicationDelegate {
         var args: [String] = []
         for slot in 0..<Screens.count {
             let fallback = slot == Screens.builtIn ? Screens.builtInFallback : Screens.externalFallback
-            let mode = (screens[slot]?.screen).map(Screens.mode) ?? fallback
+            let mode = screens[slot].map { Screens.mode($0.screen, hideNotch: hideNotch) } ?? fallback
+            if let screen = screens[slot]?.screen, modes[slot]?.topInset != mode.topInset {
+                windows[slot]?.cover(screen, topInset: mode.topInset)
+            }
             modes[slot] = mode
             args += ["--display", mode.arg + (screens[slot] == nil ? ",off" : "")]
         }
@@ -667,13 +671,20 @@ final class App: NSObject, NSApplicationDelegate {
         options.windowed.toggle()
         NSApp.presentationOptions = options.windowed ? [] : App.guestPresentation
         let machine = options.bundled ? Machines.current : nil
+        var changes: [Proto.DisplayState] = []
         for (slot, window) in windows {
             guard let screen = screens[slot]?.screen else { continue }
-            window.setCovering(!options.windowed, on: screen, machine: machine) { [weak self] in
+            let mode = Screens.mode(screen, hideNotch: hideNotch)
+            window.setCovering(!options.windowed, on: screen, machine: machine, topInset: mode.topInset) { [weak self] in
                 self?.performGuestAction($0)
+            }
+            if modes[slot] != mode {
+                changes.append(state(slot, mode, on: true))
+                modes[slot] = mode
             }
             reattachLinks(slot)
         }
+        if !changes.isEmpty { control.send(Proto.displays(changes)) }
         sendNotches()
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         if options.windowed {
@@ -698,7 +709,7 @@ final class App: NSObject, NSApplicationDelegate {
     func sendNotches() {
         let screens = Screens.current()
         for slot in 0..<Screens.count {
-            let n = options.windowed ? nil : (screens[slot]?.screen).flatMap(Screens.notch)
+            let n = options.windowed || hideNotch ? nil : (screens[slot]?.screen).flatMap(Screens.notch)
             control.send(Proto.notch(scanout: UInt32(slot), x: UInt32(n?.x ?? 0), y: 0,
                                      width: UInt32(n?.width ?? 0), height: UInt32(n?.height ?? 0)))
             if let n { NSLog("Underlay: scanout %d notch %dx%d at %d", slot, n.width, n.height, n.x) }
@@ -719,23 +730,23 @@ final class App: NSObject, NSApplicationDelegate {
         for slot in 0..<Screens.count {
             if let shown = screens[slot] {
                 let screen = shown.screen
-                let mode = Screens.mode(screen)
+                let mode = Screens.mode(screen, hideNotch: hideNotch)
                 // By the display's identity: a window that is hidden with
                 // the app has no screen to compare.
                 if windows[slot] != nil, slotDisplay[slot] != shown.id {
                     close(slot)
                 }
                 if windows[slot] == nil {
-                    open(slot, on: screen)
+                    open(slot, on: screen, topInset: mode.topInset)
                     if !initial || modes[slot] != mode {
                         changes.append(state(slot, mode, on: true))
                     }
                 } else if modes[slot] != mode {
-                    windows[slot]!.cover(screen)
+                    windows[slot]!.cover(screen, topInset: mode.topInset)
                     changes.append(state(slot, mode, on: true))
                 } else if !options.windowed, windows[slot]!.frame != screen.frame {
                     // The same display at another place in the arrangement.
-                    windows[slot]!.cover(screen)
+                    windows[slot]!.cover(screen, topInset: mode.topInset)
                 }
                 slotDisplay[slot] = shown.id
                 modes[slot] = mode
@@ -846,7 +857,7 @@ final class App: NSObject, NSApplicationDelegate {
         // A deliberate push, not a pointer that came to rest at the edge.
         guard edgePressure > 24 else { return }
         let at = w.convertPoint(toScreen: w.view.convert(hot, to: nil))
-        let beyond = NSPoint(x: at.x + out.dx * 3, y: at.y + out.dy * 3)
+        let beyond = NSPoint(x: at.x + out.dx * 3, y: out.dy > 0 ? w.frame.maxY + 3 : at.y + out.dy * 3)
         guard let there = Screens.display(at: beyond), there.owner == .mac else { return }
         edgePressure = 0
         NSLog("Underlay: the pointer goes over to macOS on %@", there.name)
@@ -1005,11 +1016,11 @@ final class App: NSObject, NSApplicationDelegate {
         display.trace.attach(slot, to: view)
     }
 
-    func open(_ slot: Int, on screen: NSScreen) {
+    func open(_ slot: Int, on screen: NSScreen, topInset: CGFloat) {
         let input = InputTranslator(scanout: slot) { [weak self] device, events in
             self?.sendInput(device, events)
         }
-        let win = ScreenWindow(screen: screen, input: input, capture: capture, covering: !options.windowed)
+        let win = ScreenWindow(screen: screen, input: input, capture: capture, covering: !options.windowed, topInset: topInset)
         win.onUserClose = { [weak self] in self?.parkGuest() }
         if options.windowed {
             win.installBar(on: screen, machine: options.bundled ? Machines.current : nil) { [weak self] action in

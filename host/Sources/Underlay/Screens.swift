@@ -14,6 +14,17 @@ struct ScreenMode: Equatable {
     var hz: Int
     var widthMM: Int
     var heightMM: Int
+    var topInset: CGFloat = 0
+
+    func belowNotch(_ inset: CGFloat, screenHeight: CGFloat) -> Self {
+        guard inset > 0, inset < screenHeight else { return self }
+        var mode = self
+        let fraction = (screenHeight - inset) / screenHeight
+        mode.height = max(1, Int((CGFloat(height) * fraction).rounded()))
+        mode.heightMM = Int((CGFloat(heightMM) * fraction).rounded())
+        mode.topInset = inset
+        return mode
+    }
 
     /// A scaled macOS desktop can have a backing store much larger than
     /// the actual panel. Keep its aspect ratio, rotation, refresh and EDID.
@@ -112,7 +123,21 @@ enum Screens {
         return "display-\(CGDisplayVendorNumber(d))-\(CGDisplayModelNumber(d))-\(CGDisplaySerialNumber(d))"
     }
 
-    static func mode(_ screen: NSScreen) -> ScreenMode {
+    static func notchInset(_ screen: NSScreen) -> CGFloat {
+        max(0, screen.safeAreaInsets.top)
+    }
+
+    static var notchedDisplays: [String] {
+        var seen = Set<String>()
+        return NSScreen.screens.filter { notchInset($0) > 0 }.map(\.localizedName).filter { seen.insert($0).inserted }
+    }
+
+    static func mode(_ screen: NSScreen, hideNotch: Bool = false) -> ScreenMode {
+        let mode = fullMode(screen)
+        return hideNotch ? mode.belowNotch(notchInset(screen), screenHeight: screen.frame.height) : mode
+    }
+
+    private static func fullMode(_ screen: NSScreen) -> ScreenMode {
         let scale = screen.backingScaleFactor
         let display = id(screen)
         let mm = CGDisplayScreenSize(display)
@@ -138,7 +163,7 @@ enum Screens {
     /// corners, as deep as the safe area's top inset. Nil for a screen
     /// without one.
     static func notch(_ screen: NSScreen) -> (x: Int, width: Int, height: Int)? {
-        let top = screen.safeAreaInsets.top
+        let top = notchInset(screen)
         guard top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else {
             return nil
         }

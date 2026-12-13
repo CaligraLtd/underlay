@@ -37,6 +37,7 @@ final class AppPreferences: ObservableObject {
     /// As the app's settings have them, for every machine without its own.
     @Published var defaultDisplays = Screens.connected(defaults: true)
     @Published var newDisplayOwner = Screens.newOwner { didSet { Screens.newOwner = newDisplayOwner } }
+    @Published var hideNotch = Config.hideNotch { didSet { Config.hideNotch = hideNotch } }
 
     init() {
         let flag = { (key: String, value: Bool) in UserDefaults.standard.object(forKey: key) as? Bool ?? value }

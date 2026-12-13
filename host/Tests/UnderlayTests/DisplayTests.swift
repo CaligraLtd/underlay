@@ -27,6 +27,19 @@ import Testing
     #expect(wide.capped(to: panel).arg == "3840x1620@100")
 }
 
+@Test func notchInsetPreservesPanelCapAndRefreshRate() {
+    let source = ScreenMode(width: 6400, height: 3600, hz: 30, widthMM: 940, heightMM: 530)
+    let capped = source.capped(to: CGSize(width: 3840, height: 2160))
+    let cropped = capped.belowNotch(30, screenHeight: 1800)
+    #expect(cropped.arg == "3840x2124@30/940x521")
+    #expect(cropped.topInset == 30)
+    #expect(capped.belowNotch(0, screenHeight: 1800) == capped)
+    #expect(capped.belowNotch(-1, screenHeight: 1800) == capped)
+    #expect(capped.belowNotch(1800, screenHeight: 1800) == capped)
+    let builtIn = ScreenMode(width: 3024, height: 1964, hz: 120, widthMM: 302, heightMM: 196)
+    #expect(builtIn.belowNotch(32, screenHeight: 982).arg == "3024x1900@120/302x190")
+}
+
 @Test @MainActor func wakeResetsTrackpad() {
     var events = [Proto.Event]()
     let pad = TrackpadInput(size: (14000, 8000)) { events += $0 }

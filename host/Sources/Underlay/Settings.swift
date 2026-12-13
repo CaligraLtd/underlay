@@ -17,6 +17,7 @@ struct MachineSettings: Equatable {
     var forwardPorts = Config.forwardPorts
     var openOnMac = Config.openOnMac
     var appIDs = MacApps.ids
+    var hideNotch = Config.hideNotch
 }
 
 final class SettingsModel: ObservableObject {
@@ -138,6 +139,9 @@ final class SettingsModel: ObservableObject {
         }
         if running.forwardPorts != next.forwardPorts || running.openOnMac != next.openOnMac || running.appIDs != next.appIDs {
             sections.append(LibraryModel.SettingsTab.integrations.title)
+        }
+        if running.hideNotch != next.hideNotch {
+            sections.append(LibraryModel.Tab.displays.title)
         }
         return sections
     }
@@ -407,7 +411,8 @@ struct DisplaysTab: View {
                     Text(model.ownDisplays ? "Only new displays follow the defaults." : "Turn this off to customize the layout for this machine.")
                 }
             }
-            DisplayAssignment(displays: model.displays, following: !model.ownDisplays, give: model.give)
+            DisplayAssignment(displays: model.displays, following: !model.ownDisplays,
+                              hideNotch: model.booted?.hideNotch ?? Config.hideNotch, give: model.give)
         }
     }
 }
@@ -417,13 +422,19 @@ struct DefaultDisplaysTab: View {
 
     var body: some View {
         SettingsPage {
-            DisplayAssignment(displays: model.defaultDisplays, following: false, give: model.give)
+            DisplayAssignment(displays: model.defaultDisplays, following: false, hideNotch: model.hideNotch, give: model.give)
             SettingsGroup("New displays") {
                 Picker("Assign new displays to", selection: $model.newDisplayOwner) {
                     Text("Linux").tag(Owner.linux)
                     Text("macOS").tag(Owner.mac)
                 }
                 if model.defaultDisplays.count > 1 { LabeledContent(GuestShortcut.display.title) { GuestShortcut.display.keys } }
+            }
+            SettingsGroup("Notch") {
+                Toggle(isOn: $model.hideNotch) {
+                    Text("Hide the notch")
+                    Text("Keep Linux below the camera notch in full screen. Applies the next time Linux starts.")
+                }
             }
         }
     }
@@ -432,6 +443,7 @@ struct DefaultDisplaysTab: View {
 private struct DisplayAssignment: View {
     let displays: [ConnectedDisplay]
     let following: Bool
+    let hideNotch: Bool
     let give: (String, Owner) -> Void
 
     private func arrangement(in size: CGSize) -> some View {
@@ -496,7 +508,7 @@ private struct DisplayAssignment: View {
                         .disabled(following)
                     } label: {
                         Text(d.name)
-                        let m = Screens.mode(d.screen)
+                        let m = Screens.mode(d.screen, hideNotch: hideNotch)
                         Text(verbatim: "\(m.width) × \(m.height)")
                     }
                 }
