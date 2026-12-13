@@ -3,14 +3,16 @@
 // it is one act:
 //
 //   onboard NAME PASSWORD [plasma|hyprland|gnome] [arch|fedora|ubuntu|debian|/a/disk.img]
-//                           fill in the first run's window and start
-//   settings | linux | mac | suspend | restart | stop | keys
+//                           make a new Linux, as the library's sheet does
+//   start                   the library's Start, for the machine chosen
+//   library | settings | linux | mac | suspend | restart | stop | keys | edge
+//   state                   how the guest and its set-up are, in the log
 //   blink [fix]             the guest's windows away for three seconds
 //   shot FILE               a picture of the main screen (screencapture)
 //   snap DIR                each screen's newest frame and the guest's cursor, as PNGs
 //
-// UNDERLAY_ACCOUNT="NAME PASSWORD [DESKTOP]" beside it is the first run's
-// answer without its window: the account a new disk's first boot makes.
+// UNDERLAY_ACCOUNT="NAME PASSWORD [DESKTOP]" beside it is the account a
+// new disk's first boot makes, for a run that has no library.
 import AppKit
 
 final class Remote {
@@ -39,10 +41,25 @@ final class Remote {
         NSLog("Underlay: remote: %@", w.first ?? "")
         switch w.first {
         case "onboard" where w.count >= 3:
-            app.onboarding?.fill(name: w[1], password: w[2], desktop: w.count > 3 ? Desktop(name: w[3]) ?? .none : .none,
-                                 distro: w.count > 4 ? Distro(rawValue: w[4]) : nil,
-                                 image: w.count > 4 && w[4].hasPrefix("/") ? URL(fileURLWithPath: w[4]) : nil)
-        case "settings": app.showSettings(tab: w.count > 1 ? Int(w[1]) : nil)
+            // A new Linux, as the library's sheet makes one.
+            guard let model = app.library?.model else { break }
+            var d = LibraryModel.Draft()
+            if w.count > 4, w[4].hasPrefix("/") { d.image = URL(fileURLWithPath: w[4]) }
+            d.distro = (w.count > 4 ? Distro(rawValue: w[4]) : nil) ?? .arch
+            d.desktop = w.count > 3 ? Desktop(name: w[3]) ?? .none : .none
+            d.name = w[1]
+            d.password = w[2]
+            d.again = w[2]
+            model.draft = d
+            model.create()
+        case "start": app.library?.model.start()
+        case "library": app.showLibrary()
+        case "settings": app.showLibrary(settings: true)
+        case "edge": app.edgeBar == nil ? app.windows.values.first.map { app.showEdgeBar(over: $0) } : app.hideEdgeBar()
+        case "state":
+            let m = app.library?.model
+            NSLog("Underlay: state: run %@, setup %@, tip %d", String(describing: app.guestState.run),
+                  String(describing: m?.setup?.phase), m?.tip == true ? 1 : 0)
         case "linux": app.goToLinux()
         case "displays":
             for d in Screens.connected() {

@@ -1,0 +1,1031 @@
+// The library: the app's one window. Every Linux the app keeps is in its
+// sidebar; the one chosen shows as it was left, with one button to start
+// it or go to it, and its own settings in tabs beside that. A new Linux
+// is asked for in one sheet and set up here, where it can be watched,
+// while the Mac stays the user's. With no Linux yet the window asks which.
+// The app's own settings are a page of the same window.
+//
+// One guest runs in a run of the app. Until it does, the machine chosen
+// here is the current one (Machines.use), so its tabs change its own
+// settings; once one runs, the others can be looked at and started, which
+// powers the running one off and opens the app again on them.
+import AppKit
+import SwiftUI
+
+/// The questions the app asks in an alert.
+enum Ask {
+    static func text(_ title: String, _ text: String, field: String? = nil, button: String, destructive: Bool = false) -> String? {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.addButton(withTitle: button).hasDestructiveAction = destructive
+        alert.addButton(withTitle: "Cancel")
+        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        if let field {
+            input.stringValue = field
+            alert.accessoryView = input
+            alert.window.initialFirstResponder = input
+        }
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return input.stringValue
+    }
+
+    static func failed(_ what: String, _ error: Error) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = what
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
+    }
+}
+
+final class LibraryModel: ObservableObject {
+    enum Tab: Int, CaseIterable {
+        case overview, sharing, resources, snapshots
+
+        var title: String { ["Overview", "Sharing", "Resources", "Snapshots"][rawValue] }
+    }
+
+    enum Pane { case machine, settings }
+    enum Run { case off, starting, running, suspended, stopping }
+
+    /// What the sheet for a new Linux has in it.
+    struct Draft {
+        var distro = Distro.arch
+        var image: URL?
+        var desktop = Desktop.plasma
+        var name = FirstAccount.nameProblem(NSUserName()) == nil ? NSUserName() : ""
+        var password = ""
+        var again = ""
+        var autologin = true
+
+        /// Why the account will not do; "" when it is only unfinished.
+        var problem: String? {
+            if image != nil { return nil }
+            if let why = FirstAccount.nameProblem(name) { return why }
+            if password.isEmpty { return "" }
+            if password.contains(where: \.isNewline) { return "The password cannot have a line break." }
+            if password != again { return again.isEmpty ? "" : "The passwords differ." }
+            return nil
+        }
+    }
+
+    /// A Linux being made: its disk first, then its own first start.
+    struct Setup {
+        enum Phase: Equatable { case disk, firstBoot, failed(String) }
+
+        var machine: String
+        var source: String
+        var desktop: Desktop
+        var imported: Bool
+        var phase = Phase.disk
+        var progress = 0.0
+        var status = "Getting ready"
+        var firstBootAt = Date()
+    }
+
+    @Published var machines: [Machine] = []
+    @Published var selected: String?
+    @Published var pane = Pane.machine
+    @Published var tab = Tab.overview
+    @Published var settingsTab = 0
+    /// The machine this run of the app has a guest for, and how it is.
+    @Published var guest: String?
+    @Published var run = Run.off
+    @Published var draft = Draft()
+    @Published var asking = false
+    @Published var setup: Setup?
+    @Published var previews: [String: NSImage] = [:]
+    @Published var tip = false
+    @Published var keysAllowed = Permissions.keys
+    @Published var snapshots: [DiskSnapshot] = []
+    /// The current machine's settings; none until there is a machine.
+    @Published private(set) var settings: SettingsModel?
+    /// The machine the tabs change: the current one.
+    private(set) var current: String?
+    let offered = Distro.offered
+    /// Pictures of the window are being taken: nothing is read from disk.
+    var staged = false
+    private var account: FirstAccount?
+    private var cancelled = false
+
+    /// Start the current machine with the screen, or behind the library
+    /// for a first start; go to the running one; and the rest.
+    var onStart: () -> Void = {}
+    var onStartBehind: (FirstAccount?) -> Void = { _ in }
+    var onGo: () -> Void = {}
+    var onStop: () -> Void = {}
+    var onRestart: () -> Void = {}
+    /// Power the guest off, if one runs, and open the app again on this
+    /// machine with these arguments.
+    var onReopen: (Machine, [String]) -> Void = { _, _ in }
+    var wire: (SettingsModel) -> Void = { _ in }
+    /// Ask for the guest's screen as it is now, into `previews`.
+    var onPicture: () -> Void = {}
+    /// The guest of this run, as the app has it.
+    var state: () -> (guest: String?, run: Run) = { (nil, .off) }
+
+    /// For pictures of the window: what it shows, with nothing behind it.
+    func stage(_ machines: [Machine], selected: String?, guest: String? = nil, run: Run = .off, setup: Setup? = nil) {
+        staged = true
+        self.machines = machines
+        self.selected = selected
+        self.guest = guest
+        self.run = run
+        self.setup = setup
+        current = selected
+        pane = .machine
+        asking = false
+        if settings == nil, selected != nil { settings = SettingsModel() }
+    }
+
+    var chosen: Machine? { machines.first { $0.id == selected } }
+    var editable: Bool { selected != nil && selected == current && setup == nil }
+    var running: Machine? { run == .off ? nil : machines.first { $0.id == guest } }
+
+    func load() {
+        guard !staged else { return }
+        Machines.prune(keeping: setup?.machine)
+        reload()
+        if let guest, current == nil {
+            // Opened over a running guest: its machine is the current one.
+            current = guest
+            makeSettings()
+        }
+        let wanted = guest ?? UserDefaults.standard.string(forKey: "machine")
+        select(machines.first { $0.id == wanted }?.id ?? machines.first?.id)
+    }
+
+    func reload() {
+        guard !staged else { return }
+        let all = Machines.all.filter { $0.installed || $0.id == setup?.machine }
+        if all != machines { machines = all }
+        for m in all where previews[m.id] == nil {
+            if let image = NSImage(contentsOf: m.preview) { previews[m.id] = image }
+        }
+        if let s = selected, !all.contains(where: { $0.id == s }) { select(all.first?.id) }
+    }
+
+    func select(_ id: String?) {
+        selected = id
+        pane = .machine
+        guard let id, !staged else { return }
+        if guest == nil, setup == nil || setup?.machine == id, current != id {
+            Machines.use(id)
+            current = id
+            makeSettings()
+        }
+        if !editable { tab = .overview }
+        snapshots = chosen?.snapshots ?? []
+    }
+
+    private func makeSettings() {
+        let s = SettingsModel()
+        wire(s)
+        settings = s
+    }
+
+    /// Once a second while the window shows.
+    func refresh() {
+        guard !staged else { return }
+        let keys = Permissions.keys
+        if keys != keysAllowed { keysAllowed = keys }
+        let now = state()
+        if now.guest != guest { guest = now.guest }
+        if now.run != run { run = now.run }
+        reload()
+        settings?.refresh()
+        // The running one is shown live.
+        if run == .running || run == .starting, guest != nil, selected == guest, pane == .machine { onPicture() }
+    }
+
+    // MARK: Starting and stopping
+
+    func start() {
+        guard let m = chosen else { return }
+        if guest == m.id, run != .off { return onGo() }
+        if let r = running {
+            guard Ask.text("Start \(m.name)?", "\(r.name) powers off first.", button: "Start") != nil else { return }
+            return onReopen(m, ["--start"])
+        }
+        if guest != nil { return onReopen(m, ["--start"]) }
+        guest = m.id
+        run = .starting
+        onStart()
+    }
+
+    func powerOff() {
+        run = .stopping
+        onStop()
+    }
+
+    // MARK: A new Linux
+
+    func new(_ distro: Distro? = nil, image: URL? = nil) {
+        if let r = running {
+            guard Ask.text("Add another Linux?", "\(r.name) powers off first.", button: "Power Off") != nil else { return }
+            return onReopen(r, ["--new"])
+        }
+        if guest != nil, let m = machines.first(where: { $0.id == guest }) { return onReopen(m, ["--new"]) }
+        var d = Draft()
+        d.distro = distro ?? offered.first ?? .arch
+        d.image = image
+        d.desktop = d.distro.desktops[0]
+        draft = d
+        asking = true
+    }
+
+    func chooseImage(in window: NSWindow?) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Use"
+        panel.message = "Pick a raw or qcow2 image of an arm64 Linux. Underlay copies it and leaves the original alone."
+        let use = { [weak self] (r: NSApplication.ModalResponse) in
+            guard r == .OK, let url = panel.url else { return }
+            self?.new(image: url)
+        }
+        if let window { panel.beginSheetModal(for: window, completionHandler: use) } else { use(panel.runModal()) }
+    }
+
+    func create() {
+        guard draft.problem == nil else { return }
+        let d = draft
+        let m = Machines.create(name: d.image == nil ? d.distro.short : "Linux")
+        Machines.use(m.id)
+        current = m.id
+        Machines.update {
+            $0.distro = d.image == nil ? d.distro.rawValue : nil
+            $0.desktop = d.image == nil ? "\(d.desktop)" : nil
+            $0.importing = d.image?.path
+        }
+        // A disk image of the user's has its own account.
+        makeSettings()
+        account = d.image != nil ? nil : FirstAccount(name: d.name, password: d.password, autologin: d.autologin,
+                                                      desktop: d.desktop, host: Machines.current.hostName, distro: d.distro)
+        UserDefaults.standard.set(true, forKey: "askedAccessibility")
+        draft = Draft()
+        asking = false
+        setup = Setup(machine: m.id, source: d.image == nil ? d.distro.source : "the disk image",
+                      desktop: d.image == nil ? d.desktop : .none, imported: d.image != nil)
+        reload()
+        selected = m.id
+        pane = .machine
+        tab = .overview
+        prepare()
+    }
+
+    func prepare() {
+        guard var s = setup else { return }
+        s.phase = .disk
+        setup = s
+        cancelled = false
+        var shown = ""
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
+            do {
+                try Bundled.prepareDisk { fraction, status in
+                    // A report per megabyte; the window needs one per change.
+                    let text = "\(Int(fraction * 100)) \(status)"
+                    guard text != shown else { return }
+                    shown = text
+                    DispatchQueue.main.async { [self] in
+                        setup?.progress = fraction
+                        setup?.status = status
+                    }
+                }
+                DispatchQueue.main.async { [self] in
+                    guard !cancelled, setup != nil else { return }
+                    reload()
+                    makeSettings()
+                    guest = setup?.machine
+                    run = .starting
+                    let first = account
+                    account = nil
+                    if setup?.imported == true {
+                        // It asks for its account on its own console.
+                        setup = nil
+                        tip = true
+                    } else {
+                        setup?.phase = .firstBoot
+                        setup?.firstBootAt = Date()
+                    }
+                    onStartBehind(first)
+                }
+            } catch {
+                DispatchQueue.main.async { [self] in
+                    guard !cancelled else { return }
+                    setup?.phase = .failed(error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    /// The guest's first start has set itself up.
+    func setupDone() {
+        guard setup != nil else { return }
+        setup = nil
+        tip = true
+        reload()
+        NSApp.requestUserAttention(.informationalRequest)
+    }
+
+    func cancelSetup() {
+        guard let s = setup, s.phase != .firstBoot else { return }
+        cancelled = true
+        account = nil
+        ImageBuild.cancel()
+        setup = nil
+        current = nil
+        settings = nil
+        Machines.discard(s.machine)
+        reload()
+        select(machines.first?.id)
+    }
+
+    // MARK: Looking after one
+
+    func rename() {
+        guard let m = chosen, let name = Ask.text("Rename \(m.name)", "Just the name shown here. The host name in Linux stays.",
+                                                  field: m.name, button: "Rename") else { return }
+        Machines.rename(m.id, to: name)
+        Machines.renamed()
+        reload()
+    }
+
+    func duplicate() {
+        guard let m = chosen else { return }
+        do { _ = try Machines.duplicate(m.id) } catch { Ask.failed("\(m.name) was not copied", error) }
+        reload()
+    }
+
+    func delete() {
+        guard let m = chosen, guest != m.id else { return }
+        guard Ask.text("Delete \(m.name)?", "This removes its disk (\(Config.gigabytes(m.diskUsedBytes))), its snapshots and everything in it. There's no undo.",
+                       button: "Delete", destructive: true) != nil else { return }
+        if current == m.id { current = nil; settings = nil }
+        Machines.discard(m.id)
+        previews[m.id] = nil
+        reload()
+        select(machines.first?.id)
+    }
+
+    func takeSnapshot() {
+        guard let m = chosen, let name = Ask.text("Take a snapshot of \(m.name)", "Saves the whole disk as it is now. Takes no space until things change.",
+                                                  field: "Snapshot", button: "Take") else { return }
+        do { try m.takeSnapshot(named: name) } catch { Ask.failed("The snapshot was not taken", error) }
+        snapshots = m.snapshots
+    }
+
+    func restore(_ s: DiskSnapshot) {
+        guard let m = chosen, Ask.text("Go back to \(s.name)?", "\(m.name) goes back to how it was then. Anything newer is lost unless you snapshot it first.",
+                                       button: "Restore", destructive: true) != nil else { return }
+        do { try m.restore(s) } catch { Ask.failed("\(m.name) was not restored", error) }
+    }
+
+    func delete(_ s: DiskSnapshot) {
+        guard let m = chosen, Ask.text("Delete the snapshot \(s.name)?", "Your disk isn't touched.", button: "Delete",
+                                       destructive: true) != nil else { return }
+        m.delete(s)
+        snapshots = m.snapshots
+    }
+}
+
+// MARK: The window
+
+private enum Layout {
+    static let size = NSSize(width: 1040, height: 680)
+    static let sidebar: CGFloat = 232
+}
+
+final class LibraryWindow: NSObject, NSWindowDelegate {
+    let model = LibraryModel()
+    let window: NSWindow
+    var onClose: () -> Void = {}
+
+    override init() {
+        window = NSWindow(contentRect: NSRect(origin: .zero, size: Layout.size),
+                          styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+        super.init()
+        window.title = "Underlay"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = Theme.inkNS
+        // The window keeps its size; the view fills it, title bar included.
+        let host = NSHostingController(rootView: LibraryView(model: model, window: window))
+        host.sizingOptions = []
+        window.contentViewController = host
+        window.setContentSize(Layout.size)
+        window.contentMinSize = Layout.size
+        window.contentMaxSize = Layout.size
+        window.delegate = self
+        window.center()
+    }
+
+    var isVisible: Bool { window.isVisible }
+
+    func show() {
+        model.refresh()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) { onClose() }
+}
+
+private struct LibraryView: View {
+    @ObservedObject var model: LibraryModel
+    let window: NSWindow
+    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    var body: some View {
+        ZStack {
+            if model.machines.isEmpty {
+                Welcome(model: model, window: window)
+            } else {
+                HStack(spacing: 0) {
+                    Sidebar(model: model)
+                    Rectangle().fill(Theme.line).frame(width: 1)
+                    Group {
+                        if model.pane == .settings, let s = model.settings {
+                            AppSettings(model: model, settings: s)
+                        } else if let s = model.setup, s.machine == model.selected {
+                            SetupPage(model: model, setup: s)
+                        } else if let m = model.chosen {
+                            MachinePage(model: model, machine: m)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+            }
+            if model.asking {
+                Color(hex: 0x08090B).opacity(0.6).onTapGesture {}
+                NewLinux(model: model)
+            }
+        }
+        .frame(width: Layout.size.width, height: Layout.size.height)
+        .background(Theme.ink)
+        .tint(Theme.accent)
+        .preferredColorScheme(.dark)
+        .ignoresSafeArea()
+        .onReceive(tick) { _ in model.refresh() }
+    }
+}
+
+private struct Sidebar: View {
+    @ObservedObject var model: LibraryModel
+
+    private func state(_ m: Machine) -> (String, Badge.Tone) {
+        if model.setup?.machine == m.id { return ("Setting up", .busy) }
+        guard model.guest == m.id else { return ("Off", .off) }
+        switch model.run {
+        case .off: return ("Off", .off)
+        case .starting: return ("Starting", .busy)
+        case .running: return ("Running", .on)
+        case .suspended: return ("Suspended", .busy)
+        case .stopping: return ("Powering off", .busy)
+        }
+    }
+
+    private func link(_ title: String, _ symbol: String, on: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).font(.system(size: 12, weight: .medium)).frame(width: 16)
+                Text(title).font(.system(size: 13, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(on ? Theme.text : Theme.text2)
+            .padding(.horizontal, 9).frame(height: 32)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? Theme.raised : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(model.machines) { m in
+                let on = model.pane == .machine && model.selected == m.id
+                let (word, tone) = state(m)
+                Button { model.select(m.id) } label: {
+                    HStack(spacing: 10) {
+                        DistroMark(distro: m.distro, size: 30)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(m.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                            Text(word).font(.system(size: 11.5)).foregroundStyle(Theme.text2)
+                        }
+                        Spacer(minLength: 0)
+                        if tone != .off { Circle().fill(tone == .on ? Theme.green : Theme.accent).frame(width: 7, height: 7) }
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(on ? Theme.raised : .clear))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(on ? Theme.edge : .clear, lineWidth: 1))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+                .contextMenu {
+                    Button("Rename…") { model.select(m.id); model.rename() }
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([m.disk]) }
+                }
+            }
+            Spacer(minLength: 0)
+            link("New Linux", "plus") { model.new() }.disabled(model.setup != nil)
+            link("Settings", "gearshape", on: model.pane == .settings) { model.pane = .settings }
+                .disabled(model.settings == nil)
+        }
+        .padding(.horizontal, 10).padding(.top, 50).padding(.bottom, 10)
+        .frame(width: Layout.sidebar)
+        .frame(maxHeight: .infinity)
+        .background(Theme.side)
+    }
+}
+
+/// A page's top: what it is, how it is, and what can be done.
+private struct PageHead<Actions: View>: View {
+    let distro: String?
+    let name: String
+    let line: String
+    let badge: (String, Badge.Tone)?
+    var rename: (() -> Void)?
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        HStack(spacing: 14) {
+            DistroMark(distro: distro, size: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 10) {
+                    Text(name).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+                    if let rename {
+                        Button(action: rename) { Image(systemName: "pencil").font(.system(size: 12, weight: .semibold)) }
+                            .buttonStyle(.plain).foregroundStyle(Theme.text3).help("Rename").accessibilityLabel("Rename")
+                            .padding(.leading, -4)
+                    }
+                    if let badge { Badge(text: badge.0, tone: badge.1) }
+                }
+                Text(line).font(.system(size: 13)).foregroundStyle(Theme.text2).lineLimit(1)
+            }
+            Spacer(minLength: 12)
+            HStack(spacing: 8) { actions }
+        }
+    }
+}
+
+private struct TabBar: View {
+    let titles: [String]
+    @Binding var selection: Int
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 22) {
+                ForEach(Array(titles.enumerated()), id: \.offset) { i, title in
+                    Button { selection = i } label: {
+                        Text(title).font(.system(size: 13, weight: i == selection ? .semibold : .medium))
+                            .foregroundStyle(i == selection ? Theme.text : Theme.text2)
+                            .padding(.bottom, 10)
+                            .overlay(alignment: .bottom) { Rectangle().fill(i == selection ? Theme.accent : .clear).frame(height: 2) }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(i == selection ? .isSelected : [])
+                }
+                Spacer(minLength: 0)
+            }
+            Rectangle().fill(Theme.line).frame(height: 1)
+        }
+    }
+}
+
+private struct MachinePage: View {
+    @ObservedObject var model: LibraryModel
+    let machine: Machine
+
+    private var mine: Bool { model.guest == machine.id && model.run != .off }
+
+    private var badge: (String, Badge.Tone) {
+        guard mine else { return ("Off", .off) }
+        switch model.run {
+        case .starting: return ("Starting", .busy)
+        case .suspended: return ("Suspended", .busy)
+        case .stopping: return ("Powering off", .busy)
+        default: return ("Running", .on)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            PageHead(distro: machine.distro, name: machine.name, line: machine.summary.replacingOccurrences(of: ", ", with: " with "),
+                     badge: badge, rename: { model.rename() }) {
+                Menu {
+                    Button("Rename…") { model.rename() }
+                    Button("Duplicate") { model.duplicate() }.disabled(mine)
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([machine.disk]) }
+                    Divider()
+                    Button("Delete…", role: .destructive) { model.delete() }.disabled(mine)
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 32, height: 32)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.raised))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
+                .accessibilityLabel("More")
+                if mine {
+                    Button { model.powerOff() } label: { Label("Power off", systemImage: "power") }
+                        .ubutton(.secondary).disabled(model.run == .stopping)
+                    Button { model.onGo() } label: { Label("Go to Linux", systemImage: "arrow.right.to.line") }
+                        .ubutton(.primary).keyboardShortcut(.defaultAction).disabled(model.run == .stopping)
+                } else {
+                    Button { model.start() } label: { Label("Start", systemImage: "play.fill") }
+                        .ubutton(.primary).keyboardShortcut(.defaultAction)
+                }
+            }
+            if model.editable {
+                TabBar(titles: LibraryModel.Tab.allCases.map(\.title),
+                       selection: Binding(get: { model.tab.rawValue }, set: { model.tab = LibraryModel.Tab(rawValue: $0) ?? .overview }))
+            } else {
+                Rectangle().fill(Theme.line).frame(height: 1)
+            }
+            switch model.editable ? model.tab : .overview {
+            case .overview: Overview(model: model, machine: machine, mine: mine)
+            case .sharing: model.settings.map { SharingTab(model: $0).padding(.horizontal, -40).padding(.top, -18) }
+            case .resources: model.settings.map { MachineTab(model: $0).padding(.horizontal, -40).padding(.top, -18) }
+            case .snapshots: SnapshotsPage(model: model, machine: machine, mine: mine)
+            }
+        }
+        .padding(.horizontal, 32).padding(.top, 26).padding(.bottom, 24)
+    }
+}
+
+private struct Overview: View {
+    @ObservedObject var model: LibraryModel
+    let machine: Machine
+    let mine: Bool
+
+    private func stat(_ title: String, _ value: String, _ rest: String = "") -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Rectangle().fill(Theme.line).frame(height: 1).padding(.bottom, 10)
+            Text(title).font(.system(size: 11.5)).foregroundStyle(Theme.text2)
+            (Text(value).font(.system(size: 14, weight: .semibold)).foregroundColor(Theme.text)
+             + Text(rest).font(.system(size: 14)).foregroundColor(Theme.text2))
+        }
+        .padding(.bottom, 12)
+    }
+
+    private var shared: String {
+        var parts = machine.shares.prefix(2).map { ($0.path as NSString).lastPathComponent }
+        if machine.shares.count > 2 { parts.append("\(machine.shares.count - 2) more") }
+        if Config.clipboardToLinux || Config.clipboardToMac { parts.append(parts.isEmpty ? "The clipboard" : "clipboard") }
+        return parts.isEmpty ? "Nothing" : parts.joined(separator: ", ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            if model.tip, mine {
+                Card {
+                    HStack(spacing: 14) {
+                        Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.accent)
+                        (Text("\(machine.name) is ready. ").fontWeight(.semibold).foregroundColor(Theme.text)
+                         + Text("Linux takes the whole screen. Come back with").foregroundColor(Theme.text2))
+                            .font(.system(size: 13))
+                        Keys.home
+                        Spacer(minLength: 0)
+                        Button("Got it") { model.tip = false }.ubutton(.quiet, .small)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                }
+            }
+            HStack(alignment: .top, spacing: 28) {
+                VStack(alignment: .leading, spacing: 9) {
+                    ScreenPreview(image: model.previews[machine.id], distro: machine.distro, dimmed: !mine)
+                        .frame(width: 440, height: 275)
+                    Note(mine ? "Live. Linux keeps running while you're on the Mac."
+                         : model.previews[machine.id] == nil ? "Not started yet." : "Where you left off.")
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    if let s = model.settings, model.editable {
+                        stat("Processors", "\(Int(s.cpus))", " of \(s.maxCPUs)")
+                        stat("Memory", "\(Int(s.memoryGB)) GB", " of \(s.maxMemoryGB) GB")
+                        stat("Disk", Config.gigabytes(machine.diskUsedBytes), " used of \(s.diskGB) GB")
+                        stat("Shared with Linux", shared)
+                    } else {
+                        stat("Disk", Config.gigabytes(machine.diskUsedBytes), " on the Mac")
+                        if let r = model.running {
+                            Note("One Linux runs at a time. Starting \(machine.name) powers \(r.name) off.")
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+private struct SnapshotsPage: View {
+    @ObservedObject var model: LibraryModel
+    let machine: Machine
+    let mine: Bool
+    private static let date: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "EEEE d MMMM, HH:mm"
+        return f
+    }()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Snapshots").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                    Note(mine ? "Power \(machine.name) off to take or restore one." : "Save the whole disk now. Come back to it any time.")
+                }
+                Spacer()
+                Button { model.takeSnapshot() } label: { Label("Take a snapshot", systemImage: "camera") }
+                    .ubutton(.secondary).disabled(mine)
+            }
+            if model.snapshots.isEmpty {
+                Card { Note("No snapshots yet.").padding(16) }
+            } else {
+                ScrollView {
+                    Card {
+                        ForEach(Array(model.snapshots.enumerated()), id: \.element.id) { i, s in
+                            CardRow(symbol: "camera", title: s.name, note: Self.date.string(from: s.date), first: i == 0) {
+                                Button("Restore") { model.restore(s) }.ubutton(.secondary, .small).disabled(mine)
+                                Button("Delete") { model.delete(s) }.ubutton(.quiet, .small)
+                            }
+                        }
+                    }
+                }
+                .frame(maxHeight: 290)
+            }
+            Spacer(minLength: 0)
+            Card {
+                CardRow(title: "Rename", note: "Just the name shown here.", first: true) {
+                    Button("Rename") { model.rename() }.ubutton(.secondary, .small)
+                }
+                CardRow(title: "Delete \(machine.name)", note: mine ? "Power it off first." : "Removes its disk and snapshots from this Mac for good.") {
+                    Button { model.delete() } label: { Label("Delete", systemImage: "trash") }.ubutton(.careful, .small).disabled(mine)
+                }
+            }
+        }
+    }
+}
+
+// MARK: The first time, and a new Linux
+
+private struct Welcome: View {
+    @ObservedObject var model: LibraryModel
+    let window: NSWindow
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Mark(size: 104)
+            Text("Pick your Linux").font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 14)
+            Text("Full screen, full speed, right on your Mac. Add more any time.")
+                .font(.system(size: 14.5)).foregroundStyle(Theme.text2).padding(.top, 8)
+            HStack(spacing: 12) {
+                ForEach(model.offered) { d in
+                    Button { model.new(d) } label: {
+                        VStack(alignment: .leading, spacing: 14) {
+                            DistroMark(distro: d.rawValue, size: 44)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(d.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                                Text(d.release).font(.system(size: 12.5)).foregroundStyle(Theme.text2)
+                            }
+                        }
+                        .padding(18).frame(width: 176, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.surface))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.top, 30)
+            Button("Use a disk image instead") { model.chooseImage(in: window) }
+                .buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent).padding(.top, 22)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct Field<Content: View>: View {
+    let label: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text2)
+            content.textFieldStyle(.plain).font(.system(size: 13.5)).foregroundStyle(Theme.text)
+                .padding(.horizontal, 11).frame(height: 34)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.ink))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
+        }
+    }
+}
+
+private struct NewLinux: View {
+    @ObservedObject var model: LibraryModel
+    @FocusState private var focus: Int?
+
+    private func label(_ text: String) -> some View {
+        Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text2)
+    }
+
+    var body: some View {
+        let d = model.draft
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("New Linux").font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.text)
+                if let image = d.image {
+                    VStack(alignment: .leading, spacing: 6) {
+                        label("Disk image")
+                        Text((image.path as NSString).abbreviatingWithTildeInPath)
+                            .font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                        Note("Underlay copies it and leaves the original alone. Its accounts and desktop stay as they are.")
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        label("Distribution")
+                        HStack(spacing: 8) {
+                            ForEach(model.offered) { k in
+                                Button {
+                                    model.draft.distro = k
+                                    if !k.desktops.contains(model.draft.desktop) { model.draft.desktop = k.desktops[0] }
+                                } label: {
+                                    HStack(spacing: 9) {
+                                        DistroMark(distro: k.rawValue, size: 26)
+                                        VStack(alignment: .leading, spacing: 0) {
+                                            Text(k.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.text)
+                                            Text(k.release).font(.system(size: 11)).foregroundStyle(Theme.text2)
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.horizontal, 10).frame(height: 46).frame(maxWidth: .infinity)
+                                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(k == d.distro ? Theme.accentSoft : Theme.ink))
+                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .strokeBorder(k == d.distro ? Theme.accent : Theme.line, lineWidth: 1))
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(k == d.distro ? .isSelected : [])
+                            }
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        label("Desktop")
+                        HStack(spacing: 2) {
+                            ForEach(d.distro.desktops, id: \.self) { k in
+                                Button { model.draft.desktop = k } label: {
+                                    Text(k == .none ? "No desktop" : k.title)
+                                        .font(.system(size: 12.5, weight: k == d.desktop ? .semibold : .medium))
+                                        .foregroundStyle(k == d.desktop ? Theme.text : Theme.text2)
+                                        .frame(maxWidth: .infinity).frame(height: 28)
+                                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(k == d.desktop ? Theme.edge : .clear))
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(k == d.desktop ? .isSelected : [])
+                            }
+                        }
+                        .padding(2)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.ink))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+                        Note(d.distro.line(for: d.desktop))
+                    }
+                    HStack(alignment: .top, spacing: 14) {
+                        Field(label: "User name") { TextField("", text: $model.draft.name).focused($focus, equals: 0) }
+                        Field(label: "Password") { SecureField("", text: $model.draft.password).focused($focus, equals: 1) }
+                        Field(label: "Confirm password") { SecureField("", text: $model.draft.again).focused($focus, equals: 2) }
+                    }
+                    HStack(spacing: 10) {
+                        Toggle("", isOn: $model.draft.autologin).toggleStyle(.switch).controlSize(.small).labelsHidden()
+                        Text("Log in automatically").font(.system(size: 13)).foregroundStyle(Theme.text)
+                        Text("sudo still asks.").font(.system(size: 12.5)).foregroundStyle(Theme.text2)
+                        Spacer(minLength: 0)
+                        Text(d.problem ?? "").font(.system(size: 12.5)).foregroundStyle(Theme.red)
+                    }
+                }
+            }
+            .padding(.horizontal, 26).padding(.top, 22).padding(.bottom, 20)
+            Rectangle().fill(Theme.line).frame(height: 1)
+            HStack(spacing: 10) {
+                Note(d.image != nil ? "Takes a few minutes." : "Straight from \(d.distro.short)'s servers. Takes a few minutes.")
+                Spacer(minLength: 0)
+                Button("Cancel") { model.asking = false; model.draft = LibraryModel.Draft() }
+                    .ubutton(.secondary).keyboardShortcut(.cancelAction)
+                Button(d.image != nil ? "Create" : "Create \(d.distro.short)") { model.create() }
+                    .ubutton(.primary).keyboardShortcut(.defaultAction).disabled(d.problem != nil)
+            }
+            .padding(.horizontal, 26).padding(.vertical, 14)
+            .background(Theme.side)
+        }
+        .frame(width: 700)
+        .background(Theme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
+        .shadow(color: .black.opacity(0.6), radius: 40, y: 20)
+        .onAppear { focus = d.name.isEmpty ? 0 : 1 }
+    }
+}
+
+private struct SetupPage: View {
+    @ObservedObject var model: LibraryModel
+    let setup: LibraryModel.Setup
+
+    var body: some View {
+        let m = model.machines.first { $0.id == setup.machine }
+        let name = m?.name ?? "Linux"
+        let first = setup.phase == .firstBoot
+        let what = setup.desktop == .none ? "Finishing up" : "Installing \(setup.desktop.title)"
+        VStack(alignment: .leading, spacing: 20) {
+            PageHead(distro: m?.distro, name: name,
+                     line: setup.imported ? "From a disk image" : setup.desktop == .none ? setup.source : "\(setup.source) with \(setup.desktop.title)",
+                     badge: ("Setting up", .busy)) {
+                if first {
+                    Button { model.onGo() } label: { Label("Go to Linux", systemImage: "arrow.right.to.line") }
+                        .ubutton(.primary).keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Cancel") { model.cancelSetup() }.ubutton(.secondary)
+                }
+            }
+            Rectangle().fill(Theme.line).frame(height: 1)
+            HStack(alignment: .top, spacing: 28) {
+                VStack(alignment: .leading, spacing: 12) {
+                    ZStack {
+                        if first, let live = model.previews[setup.machine] {
+                            ScreenPreview(image: live, distro: m?.distro)
+                        } else {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.surface)
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+                            VStack(spacing: 16) {
+                                DistroMark(distro: m?.distro, size: 56)
+                                if case .failed(let why) = setup.phase {
+                                    Text(why).font(.system(size: 13)).foregroundStyle(Theme.red).multilineTextAlignment(.center)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    Button("Try again") { model.prepare() }.ubutton(.primary).keyboardShortcut(.defaultAction)
+                                } else if first {
+                                    ProgressView().controlSize(.small)
+                                    Text("Starting \(name)").font(.system(size: 13)).foregroundStyle(Theme.text2)
+                                } else {
+                                    ProgressView(value: setup.progress).progressViewStyle(.linear).tint(Theme.accent).frame(width: 260)
+                                    Text(setup.status).font(.system(size: 13)).foregroundStyle(Theme.text2).monospacedDigit().lineLimit(1)
+                                }
+                            }
+                            .padding(24)
+                        }
+                    }
+                    .frame(width: 440, height: 275)
+                    if case .failed = setup.phase {} else {
+                        Note(first ? "\(what). This is \(name), live. Jump in any time." : "\(name) starts as soon as its disk is here.")
+                    }
+                }
+                Card(padding: 16) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("One permission").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text)
+                        Note("Let ⌘Tab, ⌘Space and Mission Control work inside Linux. macOS lists it under Accessibility.")
+                        if model.keysAllowed {
+                            Label("Allowed", systemImage: "checkmark").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.green)
+                        } else {
+                            Button("Allow") { Permissions.askKeys() }.ubutton(.secondary)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 4)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 32).padding(.top, 26).padding(.bottom, 24)
+    }
+}
+
+// MARK: The app's own settings
+
+private struct AppSettings: View {
+    @ObservedObject var model: LibraryModel
+    @ObservedObject var settings: SettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            HStack(spacing: 14) {
+                Mark(size: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Settings").font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text)
+                    Text("For every Linux").font(.system(size: 13)).foregroundStyle(Theme.text2)
+                }
+                Spacer()
+            }
+            TabBar(titles: ["General", "Displays", "Keys", "Advanced"], selection: $model.settingsTab)
+            Group {
+                switch model.settingsTab {
+                case 1: DisplaysTab(model: settings)
+                case 2: KeysTab(model: settings)
+                case 3: AdvancedTab(model: settings)
+                default: FollowsTab(model: settings)
+                }
+            }
+            .padding(.horizontal, -40).padding(.top, -18)
+        }
+        .padding(.horizontal, 32).padding(.top, 26).padding(.bottom, 24)
+    }
+}

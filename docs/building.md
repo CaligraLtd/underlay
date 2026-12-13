@@ -68,8 +68,10 @@ service.
 |---|---|
 | `--windowed` | Runs in a window. The pointer stays with macOS and is sent to the guest as an absolute pointer. |
 | `--background` | Starts behind other applications |
-| `--onboarding` | Shows the first-run window |
-| `--ui-snapshots DIR` | Writes images of the first-run pages, the settings tabs and the shortcut overlay without starting a guest |
+| `--onboarding` | Shows the library as a new installation does |
+| `--start` | From the bundle: starts the machine last chosen without showing the library |
+| `--new` | From the bundle: opens the library asking for a new machine |
+| `--ui-snapshots DIR` | Writes images of the library in each of its states and of the shortcut overlay without starting a guest |
 | `--build-image DISK` | Builds a machine's disk from the terminal, as the first run does |
 | `--pack-image` | Compresses a disk image with LZFSE for inclusion in a bundle |
 
@@ -242,7 +244,7 @@ cargo fmt --all --check
 
 ### User defaults
 
-Settings that have no control in the settings window can be changed with
+Settings that have no control in the app can be changed with
 `defaults write <bundle id> KEY -bool NO`:
 
 | Key | Effect when disabled |

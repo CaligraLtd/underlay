@@ -34,7 +34,7 @@ from its own servers, builds the disk and boots it.
 | Networking | A server that listens in Linux is reachable at `localhost` on the Mac. |
 | Command line | `underlay CMD` runs a command in Linux from the Mac's terminal. `mac-open` in Linux opens a URL, a shared file or a Mac application. |
 | Desktop integration | Mac applications in the Linux launcher, Linux notifications on the Mac, the Mac's media player exposed over MPRIS, and Touch ID for `sudo` and polkit. |
-| Machines | Several independent Linux installations, of different distributions if you like, one running at a time. The first run offers GNOME, KDE Plasma or a plain console, and Hyprland on Arch Linux. |
+| Machines | Several independent Linux installations, of different distributions if you like, one running at a time, kept in one window that starts them, shows each as it was left and holds its settings and snapshots. A new one offers GNOME, KDE Plasma or a plain console, and Hyprland on Arch Linux. |
 
 ### Known limitations
 
@@ -83,7 +83,7 @@ Control-Option-Command:
 Holding Control-Option-Command shows this list on screen.
 
 From the Mac's terminal, once the command-line tool is installed from
-the settings window:
+Underlay's settings:
 
 ```sh
 underlay                  # a login shell in Linux

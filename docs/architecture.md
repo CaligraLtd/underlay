@@ -324,8 +324,7 @@ can take up to one second to appear in Linux.
 
 ## Host and guest integration
 
-Each feature in this section has a switch in the Sharing tab of the
-settings window. [security.md](security.md) lists what the host accepts
+Each feature in this section has a switch in the machine's Sharing tab. [security.md](security.md) lists what the host accepts
 from the guest for each of them.
 
 ### Port forwarding
@@ -458,10 +457,22 @@ its full size until the guest's next `fstrim`.
 A machine is one Linux installation. Its directory holds the disk image
 and `machine.json`, which stores the name, the distribution, the desktop,
 the kernel arguments of a machine that boots directly, processor count,
-memory, disk size and shared folders. The Machines tab of the settings creates,
-renames, duplicates and deletes machines. A duplicate is an APFS clone
-and takes no additional space until the two diverge. One machine runs at
-a time.
+memory, disk size and shared folders. The library, the app's window,
+lists the machines and creates, starts, renames, duplicates and deletes
+them. The machine selected there shows its sharing, its resources and its
+snapshots in tabs; the app's own settings are a page of the same window.
+A duplicate is an APFS clone and takes no additional space until the two
+diverge. A snapshot is an APFS clone of the disk as well, kept in the
+machine's `snapshots` directory, taken and restored while the machine is
+off. One machine runs at a time: starting another powers the running one
+off and opens the app again on the new one.
+
+The app opens on the library and starts a machine when asked to. A new
+machine is set up there too: its disk is built, then the guest starts
+behind the window and installs its desktop, and the window reports
+progress until the guest's first-boot service has ended. Powering a
+machine off from the library returns to the library; powering it off from
+within Linux quits the app.
 
 | Setting | Default |
 |---|---|
@@ -469,7 +480,7 @@ a time.
 | `memoryMiB` | Half of the Mac's memory |
 | `diskGiB` | 128. The disk can be enlarged but not shrunk. |
 
-These values are read when the guest starts. The settings window
+These values are read when the guest starts. The Resources tab
 indicates when a change requires a restart.
 
 ### Building the disk

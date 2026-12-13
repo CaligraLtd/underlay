@@ -61,6 +61,9 @@ swift "$root/dist/icon/icon.swift" "$root/dist/icon/tux.svg" "$iconset"
 iconutil -c icns "$iconset" -o "$c/Resources/AppIcon.icns"
 rm -rf "$(dirname "$iconset")"
 cp "$root/dist/icon/tux.svg" "$c/Resources/logo.svg"
+# Each distribution's logo, where the app has one; Tux stands for the rest.
+mkdir -p "$c/Resources/distros"
+cp "$root"/dist/distros/*.svg "$c/Resources/distros/"
 
 # Libraries: the vendored ones and, transitively, whatever they load from
 # outside the system, each referred to as @rpath/<name>.

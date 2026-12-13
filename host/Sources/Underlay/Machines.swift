@@ -66,6 +66,9 @@ struct Machine: Codable, Equatable, Identifiable {
         return UInt64(st.st_blocks) * 512
     }
 
+    /// The screen as it last was, kept for the library.
+    var preview: URL { folder.appendingPathComponent("preview.png") }
+
     /// A host name from the machine's: letters, digits and hyphens.
     var hostName: String {
         let mapped = name.lowercased().unicodeScalars.map { s -> Character in
@@ -153,6 +156,36 @@ enum Machines {
     /// The machine the app opens next.
     static func select(_ id: String) {
         if kept { UserDefaults.standard.set(id, forKey: "machine") }
+    }
+
+    /// The machine the library shows and starts, while no guest runs in
+    /// this run of the app: it is the current one from here on.
+    /// A machine's name changed: the current one is read again.
+    static func renamed() { cached = nil }
+
+    static func use(_ id: String) {
+        guard kept, cached?.id != id else { return }
+        UserDefaults.standard.set(id, forKey: "machine")
+        cached = nil
+    }
+
+    /// Machines that never got a disk (a first run that was closed) are
+    /// only a name: they go, except `keeping`.
+    static func prune(keeping: String? = nil) {
+        guard kept else { return }
+        for m in all where !m.installed && m.id != keeping && m.id != cached?.id
+            && !fm.fileExists(atPath: m.disk.appendingPathExtension("partial").path) {
+            try? fm.removeItem(at: m.folder)
+        }
+    }
+
+    /// Removes a machine the library made and gave up on, the current one
+    /// included.
+    static func discard(_ id: String) {
+        guard kept else { return }
+        if cached?.id == id { cached = nil }
+        try? fm.removeItem(at: root.appendingPathComponent(id))
+        if UserDefaults.standard.string(forKey: "machine") == id { UserDefaults.standard.removeObject(forKey: "machine") }
     }
 
     static func name(free wanted: String, among taken: [String]) -> String {
@@ -246,5 +279,52 @@ enum Machines {
         } catch {
             NSLog("Underlay: the earlier disk was not taken over: %@", error.localizedDescription)
         }
+    }
+}
+
+/// A machine's whole disk as it was, to go back to: a copy beside the
+/// disk, which APFS makes in a moment and which takes no room until the
+/// two differ. Taken and restored while the machine is off.
+struct DiskSnapshot: Identifiable, Equatable {
+    let url: URL
+    let name: String
+    let date: Date
+
+    var id: String { url.lastPathComponent }
+}
+
+extension Machine {
+    private var snapshotFolder: URL { folder.appendingPathComponent("snapshots") }
+
+    var snapshots: [DiskSnapshot] {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: snapshotFolder, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "img" }.compactMap { url in
+            guard let at = TimeInterval(url.deletingPathExtension().lastPathComponent) else { return nil }
+            let name = (try? String(contentsOf: url.deletingPathExtension().appendingPathExtension("txt"), encoding: .utf8)) ?? ""
+            return DiskSnapshot(url: url, name: name.isEmpty ? "Snapshot" : name, date: Date(timeIntervalSince1970: at))
+        }.sorted { $0.date > $1.date }
+    }
+
+    func takeSnapshot(named name: String) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: snapshotFolder, withIntermediateDirectories: true)
+        let base = snapshotFolder.appendingPathComponent(String(Int(Date().timeIntervalSince1970)))
+        try fm.copyItem(at: disk, to: base.appendingPathExtension("img"))
+        try name.trimmingCharacters(in: .whitespacesAndNewlines).write(to: base.appendingPathExtension("txt"), atomically: true, encoding: .utf8)
+    }
+
+    /// The disk becomes the snapshot's; what it was is gone.
+    func restore(_ snapshot: DiskSnapshot) throws {
+        let fm = FileManager.default
+        let next = disk.appendingPathExtension("restoring")
+        try? fm.removeItem(at: next)
+        try fm.copyItem(at: snapshot.url, to: next)
+        _ = try fm.replaceItemAt(disk, withItemAt: next)
+    }
+
+    func delete(_ snapshot: DiskSnapshot) {
+        try? FileManager.default.removeItem(at: snapshot.url)
+        try? FileManager.default.removeItem(at: snapshot.url.deletingPathExtension().appendingPathExtension("txt"))
     }
 }

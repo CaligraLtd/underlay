@@ -91,6 +91,21 @@ final class DisplayChannel {
         }
     }
 
+    /// The first screen as it shows now, for the library's picture of it.
+    func picture(_ done: @escaping (CGImage?) -> Void) {
+        queue.async { [self] in
+            var image: CGImage?
+            if let scanout = shown.keys.sorted().first {
+                image = layer(scanout)?.tiles.composite()
+                if image == nil, let surface = shown[scanout] {
+                    let ci = CIImage(ioSurface: surface)
+                    image = CIContext().createCGImage(ci, from: ci.extent)
+                }
+            }
+            DispatchQueue.main.async { done(image) }
+        }
+    }
+
     private func write(_ image: CGImage, to url: URL) {
         guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else { return }
         CGImageDestinationAddImage(dest, image, nil)
