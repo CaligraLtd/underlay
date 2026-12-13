@@ -114,6 +114,11 @@ dist/dev-build.sh   # underlayd and the app
 | [Patches](docs/patches.md) | The patches carried on libkrun, virglrenderer, Mesa and the Linux kernel |
 | [Benchmarking](docs/benchmarking.md) | The measurement harness and its suites |
 
+## Support
+
+Underlay is free. If it is useful to you, you can support its development on
+[Ko-fi](https://ko-fi.com/seg6_).
+
 ## Licence
 
 Underlay is licensed under the GNU General Public License, version 3. See
