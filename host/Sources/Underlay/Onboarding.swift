@@ -547,9 +547,10 @@ private struct Keys: View {
     }
 
     var body: some View {
-        Heading("Keys", "Every key goes to Linux, ⌘Q too. These stay with Underlay. Hold ⌃⌥⌘ and it shows them.")
+        Heading("Getting back to macOS",
+                "Linux takes the whole screen and every key, ⌘Q too. These stay with Underlay. Hold ⌃⌥⌘ in Linux and it shows them.")
         Rows {
-            row("H", "macOS, and back")
+            row("H", "Back to macOS, and to Linux again")
             Hairline()
             row(",", "Settings")
             Hairline()
@@ -584,6 +585,12 @@ private struct SetUp: View {
                 Text(model.downloads ? "Arch Linux is downloaded and installed: a few minutes, once. Then the screen goes to Linux."
                     : "About a minute, once. Then the screen goes to Linux.")
                     .font(.system(size: 11)).foregroundStyle(.tertiary).padding(.top, 4)
+                // The wait is when the way back is read; the page of keys
+                // before it is clicked through.
+                HStack(spacing: 8) {
+                    Chord(key: "H")
+                    Text("brings macOS back, from anywhere in Linux.").font(.system(size: 12)).foregroundStyle(.secondary)
+                }.padding(.top, 26)
             }
         }
         .frame(maxWidth: .infinity)
