@@ -25,6 +25,13 @@ final class SettingsModel: ObservableObject {
     @Published var clipToMac: Bool { didSet { Config.clipboardToMac = clipToMac } }
     @Published var forwardPorts: Bool { didSet { Config.forwardPorts = forwardPorts } }
     @Published var openOnMac: Bool { didSet { Config.openOnMac = openOnMac } }
+    @Published var shareCamera: Bool {
+        didSet {
+            saveCameraSetting()
+            onCamera()
+            requestCameraAccess()
+        }
+    }
     @Published var macApps = MacApps.all
     @Published var touchID = Touch.enabled { didSet { if touchID != Touch.enabled { Touch.enabled = touchID } } }
     @Published var noticesOnMac = Notices.enabled { didSet { Notices.enabled = noticesOnMac } }
@@ -39,6 +46,10 @@ final class SettingsModel: ObservableObject {
 
     @Published var keysAllowed = Permissions.keys
     @Published var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+    @Published var cameraPermission = AVCaptureDevice.authorizationStatus(for: .video)
+    @Published var cameraRelayAvailable = false
+    @Published private(set) var cameraSaveFailed = false
+    @Published var cameraProblem: String?
     @Published var diskUsed = Config.diskUsedBytes
     /// What the running guest has; nil when none runs.
     @Published var booted: MachineSettings?
@@ -69,6 +80,7 @@ final class SettingsModel: ObservableObject {
 
     var onPrefs: () -> Void = {}
     var onHUD: () -> Void = {}
+    var onCamera: () -> Void = {}
     var onRestart: () -> Void = {}
     var onLogs: () -> Void = {}
     /// Shut the running machine down and open the app on this one.
@@ -88,6 +100,7 @@ final class SettingsModel: ObservableObject {
         clipToMac = Config.clipboardToMac
         forwardPorts = Config.forwardPorts
         openOnMac = Config.openOnMac
+        shareCamera = Machines.current.shareCamera ?? false
         followTimeZone = flag("followTimeZone", true)
         followScrolling = flag("followScrolling", true)
         guestSleepsMac = SleepWatch.guestSleepsMac
@@ -101,6 +114,20 @@ final class SettingsModel: ObservableObject {
 
     var needsRestart: Bool { booted.map { $0 != machine } ?? false }
 
+    func saveCameraSetting() {
+        // Retry even if the in-memory setting already matches.
+        var machine = Machines.current
+        machine.shareCamera = shareCamera
+        cameraSaveFailed = !Machines.save(machine)
+    }
+
+    func requestCameraAccess() {
+        guard shareCamera, AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined else { return }
+        AVCaptureDevice.requestAccess(for: .video) { [weak self] _ in
+            DispatchQueue.main.async { self?.refresh() }
+        }
+    }
+
     /// Once a second while the window shows. Only what changed is set:
     /// setting a published value redraws the window whether or not it
     /// differs.
@@ -110,6 +137,11 @@ final class SettingsModel: ObservableObject {
         if keys != keysAllowed { keysAllowed = keys }
         let mic = AVCaptureDevice.authorizationStatus(for: .audio)
         if mic != microphone { microphone = mic }
+        let camera = AVCaptureDevice.authorizationStatus(for: .video)
+        if camera != cameraPermission {
+            cameraPermission = camera
+            onCamera()
+        }
         let used = Config.diskUsedBytes
         if used != diskUsed { diskUsed = used }
         let h = d.bool(forKey: "hud")
@@ -421,6 +453,33 @@ private struct SharingTab: View {
             Section("Clipboard") {
                 Toggle("What I copy on the Mac can be pasted in Linux", isOn: $model.clipToLinux)
                 Toggle("What I copy in Linux can be pasted on the Mac", isOn: $model.clipToMac)
+            }
+            if model.cameraRelayAvailable || Bundled.isBundle {
+                Section("Camera") {
+                    Toggle(isOn: $model.shareCamera) {
+                        Text("Share the built-in camera with Linux")
+                        Text("The camera turns on while a Linux app captures video.")
+                    }
+                    if model.cameraSaveFailed {
+                        Text(model.shareCamera
+                             ? "Camera sharing is on, but the setting couldn’t be saved."
+                             : "Camera sharing is off, but may turn back on when Underlay reopens. The setting couldn’t be saved.")
+                            .font(.callout).foregroundStyle(.orange)
+                        Button("Retry Save", action: model.saveCameraSetting)
+                    }
+                    if model.shareCamera {
+                        switch model.cameraPermission {
+                        case .notDetermined:
+                            Button("Allow Camera Access…", action: model.requestCameraAccess)
+                        case .denied, .restricted:
+                            Button("Open Camera Privacy Settings…") { Permissions.openCameraSettings() }
+                        default:
+                            if let problem = model.cameraProblem {
+                                Text(problem).font(.callout).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
             }
             Section {
                 Toggle("Servers in Linux answer at localhost on the Mac", isOn: $model.forwardPorts)

@@ -163,6 +163,7 @@ extension App: NSMenuDelegate {
             let s = SettingsWindow()
             s.model.onPrefs = { [weak self] in self?.prefs.resend() }
             s.model.onHUD = { [weak self] in self?.windows.keys.forEach { self?.showHUD($0) } }
+            s.model.onCamera = { [weak self] in self?.refreshWebcam() }
             s.model.onRestart = { [weak self] in self?.restartGuest() }
             s.model.onLogs = { [weak self] in self?.showLogs() }
             s.model.onDisplays = { [weak self] in self?.syncScreens() }
@@ -171,6 +172,8 @@ extension App: NSMenuDelegate {
             settings = s
         }
         settings?.model.booted = vm?.isRunning == true ? bootedWith : nil
+        settings?.model.cameraRelayAvailable = webcamSocket != nil
+        settings?.model.cameraProblem = cameraProblem
         if let tab { settings?.model.tab = tab }
         hideEscape()
         if !away && !options.windowed {
@@ -244,6 +247,7 @@ extension App: NSMenuDelegate {
         if sleep.manual {
             sleep.manual = false
             control?.send(Proto.wake())
+            refreshWebcam()
         }
         // Not from under a window of the app's own that has them (an alert).
         if NSApp.keyWindow == nil, NSApp.modalWindow == nil {
@@ -260,6 +264,7 @@ extension App: NSMenuDelegate {
         guard vm?.isRunning == true, !sleep.manual else { return }
         NSLog("Underlay: suspending the guest")
         sleep.manual = true
+        refreshWebcam()
         control?.send(Proto.sleep())
         hideEscape()
         if !away { NSApp.hide(nil) }
@@ -271,6 +276,7 @@ extension App: NSMenuDelegate {
         guard vm?.isRunning == true, !restarting, !stopping else { return }
         NSLog("Underlay: restarting the guest")
         restarting = true
+        refreshWebcam()
         sleep.manual = false
         hideEscape()
         control?.send(Proto.stop())

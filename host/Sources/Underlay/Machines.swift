@@ -25,6 +25,8 @@ struct Machine: Codable, Equatable, Identifiable {
     var memoryMiB = 0
     var diskGiB = 0
     var shares: [SharedFolder] = []
+    /// Older machines have no camera setting and start with sharing off.
+    var shareCamera: Bool?
     var created = Date()
 
     var folder: URL { Machines.root.appendingPathComponent(id) }
@@ -80,14 +82,17 @@ enum Machines {
         return d
     }
 
-    static func save(_ m: Machine) {
+    @discardableResult
+    static func save(_ m: Machine) -> Bool {
         if cached?.id == m.id { cached = m }
-        guard kept else { return }
+        guard kept else { return true }
         do {
             try fm.createDirectory(at: m.folder, withIntermediateDirectories: true)
             try encoder.encode(m).write(to: file(m.id), options: .atomic)
+            return true
         } catch {
             NSLog("Underlay: machine %@ not saved: %@", m.id, error.localizedDescription)
+            return false
         }
     }
 
@@ -161,7 +166,8 @@ enum Machines {
     }
 
     static func rename(_ id: String, to name: String) {
-        guard var m = load(id) else { return }
+        // Preserve live changes, including a camera opt-out that failed to save.
+        guard var m = cached?.id == id ? cached : load(id) else { return }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != m.name else { return }
         m.name = Self.name(free: name, among: all.filter { $0.id != id }.map(\.name))
@@ -176,6 +182,7 @@ enum Machines {
         var m = src
         m.name = name(free: "\(src.name) copy", among: all.map(\.name))
         m.id = freeID(m.name)
+        m.shareCamera = nil
         m.created = Date()
         try fm.createDirectory(at: m.folder, withIntermediateDirectories: true)
         if src.installed {
