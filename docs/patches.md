@@ -133,6 +133,7 @@ Hypervisor.framework maps. Without it, `hv_vm_map` fails.
 | `0103` Power supplies | Adds the `underlay_power` module: a mains supply `AC` and a battery `BAT0` whose state root writes through sysfs | Module load |
 | `0104` Damage across page flips | Recomputes `ignore_damage_clips` on each plane check. Previously it stayed set after the first flip, so every flush covered the whole plane. | Always |
 | `0105` Additional scanout formats | The primary plane accepts ARGB8888, XBGR8888 and ABGR8888 in addition to XRGB8888, which allows direct scanout of a full-screen client's buffer | Always |
+| `0106` Blob sizes rounded up | A blob whose size is not a multiple of the host's alignment (the Mac's 16K pages) is rounded up instead of refused with `EINVAL`. Mesa aligns its requests since 26.2; a guest with an older Mesa, such as Debian 13, otherwise has no Vulkan. | Always |
 
 Patches `0001` to `0005` in the same directory come from Arch Linux ARM's
 recipe and are not part of Underlay.

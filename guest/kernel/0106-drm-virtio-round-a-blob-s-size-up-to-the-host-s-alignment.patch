@@ -1,0 +1,39 @@
+From: seg6 <hi@seg6.space>
+Date: Sun, 13 Dec 2026 19:10:00 +0100
+Subject: [PATCH] drm/virtio: round a blob's size up to the host's alignment
+
+A host whose pages are larger than the guest's says so with
+VIRTIO_GPU_F_BLOB_ALIGNMENT, and a blob whose size is not a multiple of
+that is refused with EINVAL. Mesa asks for aligned sizes since 26.2. A
+guest with an older Mesa (Debian 13 has 25.0, and 26.1 in backports)
+cannot create its first blob, the ring it talks to the host through, and
+has no Vulkan and so no GPU at all.
+
+Round the size up instead. The host gets a size it can map, and the
+guest an object at least as large as it asked for.
+---
+ drivers/gpu/drm/virtio/virtgpu_ioctl.c | 12 +++++++++---
+ 1 file changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/virtio/virtgpu_ioctl.c b/drivers/gpu/drm/virtio/virtgpu_ioctl.c
+--- a/drivers/gpu/drm/virtio/virtgpu_ioctl.c
++++ b/drivers/gpu/drm/virtio/virtgpu_ioctl.c
+@@ -539,9 +539,15 @@ static int verify_blob(struct virtio_gpu
+ 	params->blob_flags = rc_blob->blob_flags;
+ 	params->blob_hints = rc_blob->blob_hints;
+ 
+-	if (vgdev->has_blob_alignment &&
+-	    !IS_ALIGNED(params->size, vgdev->blob_alignment))
+-		return -EINVAL;
++	/*
++	 * Userspace that knows of the host's alignment asks for aligned sizes.
++	 * Userspace that predates it asks for whatever it needs, and worked on
++	 * hosts with pages as small as the guest's: round its request up
++	 * rather than refuse it. The object is then larger than what was asked
++	 * for, which is all userspace can observe.
++	 */
++	if (vgdev->has_blob_alignment)
++		params->size = ALIGN(params->size, vgdev->blob_alignment);
+ 
+ 	return 0;
+ }
