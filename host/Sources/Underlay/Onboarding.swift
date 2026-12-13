@@ -102,7 +102,17 @@ final class OnboardingModel: ObservableObject {
         return nil
     }
 
-    var canContinue: Bool { page != 1 || accountProblem == nil }
+    /// The way back to macOS was pressed on its page: Linux does not start
+    /// for someone who has not found the key that leaves it.
+    @Published var pressedBack = false
+
+    var canContinue: Bool {
+        switch page {
+        case 1: accountProblem == nil
+        case Self.setup - 1: pressedBack
+        default: true
+        }
+    }
 
     var shared: [(path: String, mount: String)] {
         var taken: [String] = []
@@ -178,6 +188,7 @@ final class Onboarding: NSObject, NSWindowDelegate {
 
     /// For Remote.swift: the account given, every other page as it comes.
     func fill(name n: String, password p: String, desktop d: Desktop) {
+        model.pressedBack = true
         model.desktop = d
         model.name = n
         model.password = p
@@ -262,7 +273,7 @@ private struct OnboardingView: View {
                 case 2: DesktopPage(model: model)
                 case 3: PermissionsPage(model: model)
                 case 4: Sharing(model: model, window: window)
-                case 5: Keys()
+                case 5: Keys(model: model)
                 default: SetUp(model: model)
                 }
             }
@@ -537,6 +548,9 @@ private struct Sharing: View {
 }
 
 private struct Keys: View {
+    @ObservedObject var model: OnboardingModel
+    @State private var monitor: Any?
+
     private func row(_ key: String, _ what: String) -> some View {
         HStack {
             Text(what).font(.system(size: 13))
@@ -550,7 +564,14 @@ private struct Keys: View {
         Heading("Getting back to macOS",
                 "Linux takes the whole screen and every key, ⌘Q too. These stay with Underlay. Hold ⌃⌥⌘ in Linux and it shows them.")
         Rows {
-            row("H", "Back to macOS, and to Linux again")
+            HStack {
+                Text("Back to macOS, and to Linux again").font(.system(size: 13))
+                if model.pressedBack { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                Spacer()
+                Chord(key: "H")
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(model.pressedBack ? Color.clear : Brand.accent.opacity(0.12))
             Hairline()
             row(",", "Settings")
             Hairline()
@@ -560,8 +581,22 @@ private struct Keys: View {
             Hairline()
             row("Q", "Shut down and quit")
         }
-        Text("Linux starts without a desktop; which one is yours to choose.")
-            .font(.system(size: 11)).foregroundStyle(.tertiary).padding(.top, 14)
+        Text(model.pressedBack ? "That is the way back. Linux can start."
+             : "Press ⌃⌥⌘H now to go on. It is the key that brings macOS back.")
+            .font(.system(size: 12)).foregroundStyle(model.pressedBack ? .secondary : .primary).padding(.top, 14)
+            .onAppear {
+                // The hot key itself is registered when Linux starts; here
+                // the chord is an ordinary key press to the window.
+                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+                    guard e.keyCode == 4, e.modifierFlags.isSuperset(of: [.control, .option, .command]) else { return e }
+                    model.pressedBack = true
+                    return nil
+                }
+            }
+            .onDisappear {
+                monitor.map(NSEvent.removeMonitor)
+                monitor = nil
+            }
     }
 }
 
@@ -585,12 +620,6 @@ private struct SetUp: View {
                 Text(model.downloads ? "Arch Linux is downloaded and installed: a few minutes, once. Then the screen goes to Linux."
                     : "About a minute, once. Then the screen goes to Linux.")
                     .font(.system(size: 11)).foregroundStyle(.tertiary).padding(.top, 4)
-                // The wait is when the way back is read; the page of keys
-                // before it is clicked through.
-                HStack(spacing: 8) {
-                    Chord(key: "H")
-                    Text("brings macOS back, from anywhere in Linux.").font(.system(size: 12)).foregroundStyle(.secondary)
-                }.padding(.top, 26)
             }
         }
         .frame(maxWidth: .infinity)
