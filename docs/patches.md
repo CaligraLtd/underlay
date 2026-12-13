@@ -6,7 +6,7 @@ applied to the base listed below.
 
 | Project | Base | Patches | Applied by |
 |---|---|---|---|
-| [libkrun](#libkrun) | `stable-1.19.x` at `9624b41` (v1.19.8) | 17 | `vendor/build.sh`, with `git am` |
+| [libkrun](#libkrun) | `stable-1.19.x` at `9624b41` (v1.19.8) | 18 | `vendor/build.sh`, with `git am` |
 | [virglrenderer](#virglrenderer) | `main` at `b3a13ac` | 1 | `vendor/build.sh`, with `git am` |
 | [Mesa](#mesa-kosmickrisp) | `mesa-26.3.1` | 9 | `vendor/build.sh`, with `git apply` |
 | [Linux](#linux-kernel) | Arch Linux ARM's `linux-aarch64` 7.3.8 | 5 | `guest/kernel/PKGBUILD` |
@@ -50,6 +50,7 @@ described below.
 |---|---|
 | `0012` Core Audio playback | Adds a Core Audio backend to virtio-snd, which previously had only a PipeWire backend that does not build on macOS. |
 | `0013` Core Audio capture | Records from the Mac's default input through an audio queue that exists only while the guest is recording. |
+| `0018` Late PCM buffers | A buffer the guest queued before its stream stopped, and that is handled after, is returned unused. It used to end the sound worker, and the guest had no audio until the VM was started again. |
 
 ### Other
 
