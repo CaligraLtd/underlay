@@ -119,7 +119,17 @@ case $distro in
             plasma) packages+=(kde-plasma-desktop plasma-nm) ;;
             *) echo "setup-desktop: gnome or plasma on Debian" >&2; exit 2 ;;
         esac
-        install_packages() { apt_install "${packages[@]}"; } ;;
+        # Plasma's compositor as Debian 13 has it draws nothing on the
+        # Mesa beside it; it does on the one in Debian's backports.
+        install_packages() {
+            apt_install "${packages[@]}" || return 1
+            [[ $desktop == plasma ]] || return 0
+            local suite
+            suite=$(. /etc/os-release && echo "${VERSION_CODENAME:-}")-backports
+            grep -rqs -- "$suite" /etc/apt/sources.list /etc/apt/sources.list.d ||
+                echo "deb http://deb.debian.org/debian $suite main" > /etc/apt/sources.list.d/backports.list
+            apt-get update && apt-get install -y -t "$suite" mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 libgbm1 libglx-mesa0
+        } ;;
     *)
         echo "setup-desktop: no desktop set-up for $distro; install one with its own tools" >&2; exit 2 ;;
 esac
@@ -153,6 +163,10 @@ if systemctl is-enabled --quiet systemd-networkd.service 2>/dev/null; then
 fi
 systemctl enable NetworkManager.service >/dev/null 2>&1
 systemctl restart NetworkManager.service
+
+# A virtual disk has no health to watch; Debian's Plasma brings the
+# watcher, which fails at every start.
+systemctl disable smartmontools.service >/dev/null 2>&1
 
 # The sound server, for every user: sockets that start it at first use.
 systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service >/dev/null 2>&1
