@@ -1,0 +1,60 @@
+#!/bin/sh
+# Installs Underlay's side of a guest that is not Arch Linux (which has
+# packages for it): the agent, the settings and the services of
+# root.tar.gz, beside this file. Run as root in the system itself or
+# chrooted into it, by the image builder when a machine is made and by
+# kit-sync when the app has a newer one.
+#
+#   install [KIT]
+set -eu
+kit=${1:-$(cd "$(dirname "$0")" && pwd)}
+# In /etc: /var may be a file system of its own, not mounted this early.
+state=/etc/underlay
+release=$(cat "$kit/release")
+
+# The modules of the app's kernel, and none of a kernel it no longer has.
+if [ ! -e "/usr/lib/modules/$release/modules.dep" ]; then
+    echo "underlay-kit: unpacking the modules of $release"
+    tar -xzf "$kit/modules.tar.gz" -C / --no-same-owner --no-overwrite-dir
+    depmod "$release"
+    for d in /usr/lib/modules/*-underlay*; do
+        [ "$d" = "/usr/lib/modules/$release" ] || rm -rf "$d"
+    done
+fi
+
+cmp -s "$kit/version" "$state/kit-version" && exit 0
+echo "underlay-kit: installing $(head -1 "$kit/version")"
+tar -xzf "$kit/root.tar.gz" -C / --no-same-owner --no-overwrite-dir
+
+# What the services run is a program to SELinux, not a library: under the
+# stock policy a service started from /usr/lib/underlay would otherwise
+# keep init's own domain.
+if [ -d /etc/selinux/targeted/contexts/files ]; then
+    local=/etc/selinux/targeted/contexts/files/file_contexts.local
+    grep -qs '^/usr/lib/underlay' "$local" ||
+        echo '/usr/lib/underlay(/.*)?    system_u:object_r:bin_t:s0' >> "$local"
+    if command -v restorecon >/dev/null 2>&1; then
+        restorecon -RF /usr/lib/underlay /usr/lib/systemd/system /usr/lib/modprobe.d /usr/lib/modules-load.d \
+            /usr/share/underlay /usr/share/libinput /usr/share/dbus-1/system.d /etc/environment.d \
+            /etc/profile.d /usr/bin/mac-open "$local" 2>/dev/null || true
+    fi
+    # Our few rules, where they are not the ones loaded already. Without
+    # a running SELinux (an image being made) they are only stored, and
+    # loaded with the rest of the policy at the first start.
+    cil=/usr/share/underlay/underlay.cil
+    if command -v semodule >/dev/null 2>&1 && ! cmp -s "$cil" "$state/underlay.cil"; then
+        mkdir -p "$state"
+        if [ -e /sys/fs/selinux/enforce ]; then semodule -i "$cil"; else semodule -n -i "$cil"; fi &&
+            cp "$cil" "$state/underlay.cil"
+    fi
+fi
+
+# As links only, without a word to systemd: this also runs early in a
+# boot, where it would wait for an answer. A unit changed here is read
+# at the next start.
+for unit in underlay-kit.service underlay-agent.service underlay-firstboot.service underlay-shares.service fstrim.timer; do
+    systemctl --root=/ enable "$unit" >/dev/null 2>&1 || true
+done
+
+mkdir -p "$state"
+cp "$kit/version" "$state/kit-version"

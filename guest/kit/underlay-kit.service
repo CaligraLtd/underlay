@@ -1,0 +1,18 @@
+# The kernel's modules and Underlay's own files, from the app that booted
+# this guest (see /usr/lib/underlay/kit-sync). Before anything loads a
+# module: the app may have started a kernel this disk has never seen.
+[Unit]
+Description=Bring this guest up to the Underlay app's version
+Documentation=https://github.com/seg6/underlay
+DefaultDependencies=no
+After=systemd-remount-fs.service
+Before=systemd-modules-load.service kmod-static-nodes.service systemd-udev-trigger.service systemd-udevd.service sysinit.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/underlay/kit-sync
+
+[Install]
+WantedBy=sysinit.target

@@ -19,9 +19,13 @@ fi
 
 # make_account NAME PASSWORD AUTOLOGIN
 make_account() {
-    useradd -m -G wheel -s /bin/bash "$1" || return 1
+    # The group that may use sudo: wheel, or sudo where the distribution
+    # has that one instead (Debian, Ubuntu).
+    local admin=wheel
+    getent group wheel >/dev/null || { getent group sudo >/dev/null && admin=sudo; }
+    useradd -m -G "$admin" -s /bin/bash "$1" || return 1
     printf '%s:%s\n' "$1" "$2" | chpasswd || return 1
-    install -m 440 /dev/stdin /etc/sudoers.d/10-wheel <<<'%wheel ALL=(ALL:ALL) ALL'
+    install -m 440 /dev/stdin "/etc/sudoers.d/10-$admin" <<<"%$admin ALL=(ALL:ALL) ALL"
     if [[ $3 == 1 ]]; then
         install -Dm644 /dev/stdin /etc/systemd/system/getty@tty1.service.d/50-underlay-autologin.conf <<CONF
 # Underlay's first run: $1 is logged in on the first console without a
@@ -29,7 +33,7 @@ make_account() {
 # to be asked again.
 [Service]
 ExecStart=
-ExecStart=-/usr/bin/agetty -o '-p -f -- \\\\u' --noclear --autologin $1 %I \$TERM
+ExecStart=-$(command -v agetty) -o '-p -f -- \\\\u' --noclear --autologin $1 %I \$TERM
 CONF
         systemctl daemon-reload
     fi
@@ -66,12 +70,13 @@ if [[ -e $account ]]; then
 fi
 
 clear
-cat <<'TEXT'
+system=$(. /etc/os-release 2>/dev/null && echo "${NAME:-Linux}")
+cat <<TEXT
 
-  Arch Linux ARM, running on Underlay.
+  ${system:-Linux}, running on Underlay.
 
   Make your account. It can use sudo; root has no password and cannot
-  log in. Install whatever you like with pacman from there.
+  log in. Install whatever you like from there.
 
 TEXT
 
