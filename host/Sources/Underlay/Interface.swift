@@ -208,9 +208,10 @@ extension App: NSMenuDelegate {
         }
         guard let library else { return }
         library.model.settings?.booted = vm?.isRunning == true ? bootedWith : nil
-        if settings, library.model.settings != nil { library.model.pane = .settings } else if let tab, library.model.editable {
+        NSLog("Underlay: the library shows%@", settings ? ", on the settings" : "")
+        if settings { library.model.showSettings() } else {
             library.model.pane = .machine
-            library.model.tab = tab
+            if let tab, library.model.editable { library.model.tab = tab }
         }
         hideEscape()
         hideEdgeBar()

@@ -179,6 +179,17 @@ final class LibraryModel: ObservableObject {
         snapshots = chosen?.snapshots ?? []
     }
 
+    /// The app's settings page, whatever the window was showing.
+    func showSettings() {
+        asking = false
+        if settings == nil, !staged, let id = guest ?? selected ?? machines.first?.id {
+            if guest == nil { Machines.use(id) }
+            current = id
+            makeSettings()
+        }
+        if settings != nil { pane = .settings }
+    }
+
     private func makeSettings() {
         let s = SettingsModel()
         wire(s)
@@ -420,6 +431,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         window.setContentSize(Layout.size)
         window.contentMinSize = Layout.size
         window.contentMaxSize = Layout.size
+        // Wherever it was left, it comes to the Space that is in front.
+        window.collectionBehavior = [.moveToActiveSpace]
         window.delegate = self
         window.center()
     }
@@ -428,6 +441,9 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
 
     func show() {
         model.refresh()
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        // On a screen that is still there.
+        if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) { window.center() }
         window.makeKeyAndOrderFront(nil)
     }
 
@@ -469,7 +485,9 @@ private struct LibraryView: View {
         .tint(Theme.accent)
         .preferredColorScheme(.dark)
         .ignoresSafeArea()
-        .onReceive(tick) { _ in model.refresh() }
+        // Only while it shows: behind Linux it has nothing to keep current,
+        // and asking for the guest's picture each second costs frames.
+        .onReceive(tick) { _ in if window.isVisible, !window.isMiniaturized { model.refresh() } }
     }
 }
 
