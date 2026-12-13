@@ -33,15 +33,13 @@ from its own servers, builds the disk and boots it.
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |
 | Networking | A server that listens in Linux is reachable at `localhost` on the Mac. |
 | Command line | `underlay CMD` runs a command in Linux from the Mac's terminal. `mac-open` in Linux opens a URL, a shared file or a Mac application. |
-| Desktop integration | Mac applications in the Linux launcher, Linux notifications on the Mac, the Mac's media player exposed over MPRIS, and Touch ID for `sudo` and polkit. |
+| Desktop integration | Mac applications in the Linux launcher, Linux notifications on the Mac, the Mac's media player exposed over MPRIS, and Touch ID for `sudo`, polkit and the lock screen. |
 | Machines | Several independent Linux installations, of different distributions if you like, one running at a time, kept in one window that starts them, shows each as it was left and holds its settings and snapshots. A new one offers GNOME, KDE Plasma or a plain console, and Hyprland on Arch Linux. |
 
 ### Known limitations
 
 - The camera is not available in Linux.
 - Video decoding is not hardware accelerated.
-- Touch ID does not unlock Linux screen lockers.
-- GNOME does not share its clipboard with the Mac.
 - Disk encryption is available on Arch Linux only.
 
 ## Requirements

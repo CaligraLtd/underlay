@@ -401,13 +401,17 @@ images are supported, up to 32 MiB.
 
 In the guest, the helper uses the data-control protocol (the `ext` or
 `wlr` variant). Compositors that implement it, including Hyprland, sway,
-niri and KWin, need no configuration. GNOME does not implement it, so the
-clipboard is not shared there.
+niri and KWin, need no configuration. GNOME does not implement it. There
+the helper is an X client of Xwayland instead: Mutter keeps the X
+selection and the Wayland one the same, and an X client can watch, read
+and own the selection without a window or focus. Large copies move in
+pieces with ICCCM's `INCR`.
 
 ### Touch ID
 
 When Touch ID is enabled, the agent adds one line ahead of the password
-line in `/etc/pam.d/sudo` and `/etc/pam.d/polkit-1`:
+line in `/etc/pam.d/sudo`, `/etc/pam.d/polkit-1` and the services screen
+lockers use (`gdm-password` for GNOME, `kde` for Plasma, `hyprlock`):
 
 ```
 auth sufficient pam_exec.so quiet /usr/lib/underlay/underlay-agent touch
@@ -417,6 +421,12 @@ The command asks the agent, the agent asks the app, and the app requests
 a fingerprint with LocalAuthentication while Linux is in front. A
 successful check satisfies PAM. Any other outcome falls through to the
 Linux password, which is never removed from the stack.
+
+A locker's service is answered only for a user who has a session, so
+logging in still takes the password. A locker can start asking the moment
+it locks, which is when the person leaves, so its request waits in the app
+until a key or a click arrives in Linux, and only then is the fingerprint
+requested. Dismissing the prompt leaves the password.
 
 ### Scrolling direction
 
