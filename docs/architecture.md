@@ -12,6 +12,7 @@ reasons behind the larger choices are in [design.md](design.md).
 - [Display](#display)
 - [Input](#input)
 - [Sound](#sound)
+- [Camera](#camera)
 - [Power, sleep and the clock](#power-sleep-and-the-clock)
 - [Shared folders](#shared-folders)
 - [Host and guest integration](#host-and-guest-integration)
@@ -239,6 +240,36 @@ and holds the microphone only while something in the guest is recording.
 
 The base image has no sound server. PipeWire with WirePlumber, installed
 by the desktop setup, detects the card as a stereo sink and source.
+
+## Camera
+
+The host app captures the Mac's built-in camera with AVFoundation. Camera
+sharing is off by default and is enabled separately for each machine in
+**Settings → Sharing**. The Linux camera appears as **Underlay Camera**.
+Listing devices leaves the physical camera idle.
+
+At boot, systemd listens on vsock port 905. When sharing is enabled and
+macOS grants camera access, the app connects through a Unix socket in the
+VM's private runtime directory. libkrun forwards the connection to the
+guest, where systemd starts a receiver for that connection. The receiver
+checks the host address and greeting, then loads `v4l2loopback` and
+prepares the camera before a Linux app opens it. A udev rule holds back
+desktop access until the receiver attaches its producer, so PipeWire
+first sees a capture device.
+
+The receiver requests one frame at a time while a client is streaming.
+The receiver clears both mapped buffers when streaming stops. Each new
+reader waits for a fresh frame. If the last reader leaves while a request
+is pending, the receiver sends stop immediately and discards the reply.
+The Mac fills that reply with zeros if it has yet to send a frame.
+The Mac allows ten seconds for the first frame and two seconds for each
+subsequent frame. When the built-in camera is missing or suspended, the
+app waits for macOS to report that the camera is available again.
+Turning sharing off disconnects the app and the receiver exits. The
+module stays loaded and the next connection reuses the loopback device.
+The host sends 1280 × 720 NV12 and the guest writes
+planar YUV420 to the device. `linux-underlay` ships the matching loopback
+module and `underlay-agent` ships the receiver.
 
 ## Power, sleep and the clock
 
