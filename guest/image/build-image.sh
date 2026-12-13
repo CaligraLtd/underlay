@@ -8,6 +8,8 @@
 #   /share/image.conf         optional: settings below, as shell variables
 #   /share/customize.sh       optional: run last, chrooted in the new system,
 #                             with the share at /share (development images)
+#   /share/import-image.sh    takes over when image.conf has DISTRO= set to
+#                             anything but arch (import-image.sh here)
 #
 # The ALARM build system's key, which signs the tarball, is in the
 # initramfs at /etc/underlay/archlinuxarm.gpg (archlinuxarm.asc here).
@@ -50,6 +52,8 @@ if [ -z "${UNDERLAY_IMAGE_SCRIPT:-}" ] && [ -f /share/build-image.sh ]; then
     UNDERLAY_IMAGE_SCRIPT=1 exec /bin/sh /share/build-image.sh
 fi
 [ -f /share/image.conf ] && . /share/image.conf
+# Another distribution, or a disk image of the user's: see there.
+[ "${DISTRO:-arch}" = arch ] || exec /bin/sh /share/import-image.sh
 
 # Network: the VMM's network answers DHCP.
 for i in /sys/class/net/*; do

@@ -43,7 +43,7 @@ setup() {
     # linux-underlay takes the kernel's place.
     pacman -Rdd --noconfirm linux-aarch64 linux-firmware 2>/dev/null || true
     pacman -Syu --noconfirm --needed base-devel git rust bc kmod inetutils python xmlto docbook-xsl \
-        mkinitcpio dosfstools e2fsprogs gnupg libarchive curl iproute2 util-linux zstd
+        mkinitcpio dosfstools e2fsprogs gnupg libarchive curl iproute2 util-linux zstd qemu-img
     echo "MAKEFLAGS=\"-j$(nproc)\"" >> /etc/makepkg.conf
     mkdir -p /build /out
     (cd /src && cp -r Cargo.toml Cargo.lock rustfmt.toml crates guest /build/)
