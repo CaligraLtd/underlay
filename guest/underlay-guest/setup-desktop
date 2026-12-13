@@ -119,11 +119,11 @@ case $distro in
             plasma) packages+=(kde-plasma-desktop plasma-nm) ;;
             *) echo "setup-desktop: gnome or plasma on Debian" >&2; exit 2 ;;
         esac
-        # Plasma's compositor as Debian 13 has it draws nothing on the
-        # Mesa beside it; it does on the one in Debian's backports.
+        # Debian 13's Mesa is a year behind the driver the guest draws
+        # with: Plasma's compositor draws nothing on it and Firefox under
+        # GNOME draws wrongly. The one in Debian's backports does both.
         install_packages() {
             apt_install "${packages[@]}" || return 1
-            [[ $desktop == plasma ]] || return 0
             local suite
             suite=$(. /etc/os-release && echo "${VERSION_CODENAME:-}")-backports
             grep -rqs -- "$suite" /etc/apt/sources.list /etc/apt/sources.list.d ||
