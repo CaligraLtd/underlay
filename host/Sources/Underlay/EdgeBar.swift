@@ -14,7 +14,9 @@ private final class FirstClickHost<Content: View>: NSHostingView<Content> {
 final class EdgeBar {
     private let panel: NSPanel
     private var watch: Timer?
-    private let shown = Date()
+    /// The pill itself, in screen coordinates: where the Mac's cursor is
+    /// put when the bar comes.
+    let pill: NSRect
 
     init(over window: NSWindow, machine: Machine, library: @escaping () -> Void, folder: (() -> Void)?,
          mac: @escaping () -> Void, gone: @escaping () -> Void) {
@@ -34,12 +36,20 @@ final class EdgeBar {
         panel.contentView = host
         panel.alphaValue = 0
         panel.orderFront(nil)
+        pill = panel.frame.insetBy(dx: 30, dy: 0).offsetBy(dx: 0, dy: 15).insetBy(dx: 0, dy: 15)
         NSAnimationContext.runAnimationGroup { $0.duration = 0.12; panel.animator().alphaValue = 1 }
-        // Away from the bar, the pointer is Linux's again.
-        let zone = NSRect(x: panel.frame.minX - 120, y: panel.frame.minY - 60, width: panel.frame.width + 240,
-                          height: f.maxY - panel.frame.minY + 60)
-        watch = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [shown] _ in
-            guard Date().timeIntervalSince(shown) > 0.3, !zone.contains(NSEvent.mouseLocation) else { return }
+        // It stays while the pointer is anywhere near the top of the
+        // screen, and for a while after it has left: time to read it and
+        // to come back to it. Well away for a second, the pointer is
+        // Linux's again.
+        let zone = NSRect(x: f.minX, y: panel.frame.minY - 140, width: f.width, height: f.maxY - panel.frame.minY + 140)
+        let shown = Date()
+        var left: Date?
+        watch = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
+            if zone.contains(NSEvent.mouseLocation) { left = nil; return }
+            let since = left ?? Date()
+            left = since
+            guard Date().timeIntervalSince(shown) > 2.5, Date().timeIntervalSince(since) > 1 else { return }
             gone()
         }
     }
@@ -111,9 +121,9 @@ extension App {
     func showEdgeBar(over w: NSWindow) {
         guard edgeBar == nil, !away, vm?.isRunning == true else { return }
         let machine = Machines.current
-        releasePointer()
         let share = machine.shares.first
-        edgeBar = EdgeBar(over: w, machine: machine,
+        NSLog("Underlay: the bar at the top shows")
+        let bar = EdgeBar(over: w, machine: machine,
                           library: { [weak self] in self?.showLibrary() },
                           folder: share.map { s in { [weak self] in
                               self?.hideEdgeBar()
@@ -127,9 +137,16 @@ extension App {
                               self?.hideEdgeBar()
                               if NSApp.isActive, self?.away == false { self?.takePointer() }
                           })
+        edgeBar = bar
+        // The Mac's cursor comes out on the bar, under where the pointer
+        // was pushed.
+        let at = cursorWindow().flatMap { w in w.view.overlay.hotSpot().map { w.convertPoint(toScreen: w.view.convert($0, to: nil)).x } }
+        let x = min(max(at ?? bar.pill.midX, bar.pill.minX + 24), bar.pill.maxX - 24)
+        releasePointer(at: globalPoint(NSPoint(x: x, y: bar.pill.midY)))
     }
 
     func hideEdgeBar() {
+        if edgeBar != nil { NSLog("Underlay: the bar at the top goes") }
         edgeBar?.close()
         edgeBar = nil
         edgePush = 0
