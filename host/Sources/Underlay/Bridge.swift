@@ -262,14 +262,24 @@ final class Touch {
         if !Touch.enabled {
             held.forEach { Bridge.post("touch-result", [$0[0], "no"]) }
             held = []
+            holding = false
         }
     }
 
-    /// A key or the pointer in Linux: someone is there.
+    /// Read from any thread; set on the main one.
+    private var holding = false
+
+    /// A key, a touch or the pointer in Linux: someone is there. From any
+    /// thread, and often: it does nothing unless a locker waits.
     func presence() {
         lastInput = ProcessInfo.processInfo.systemUptime
-        guard !held.isEmpty, current == nil, NSApp.isActive else { return }
-        show(held.removeFirst())
+        guard holding else { return }
+        DispatchQueue.main.async { [self] in
+            guard !held.isEmpty, current == nil, NSApp.isActive else { return }
+            let f = held.removeFirst()
+            holding = !held.isEmpty
+            show(f)
+        }
     }
 
     private static func word(_ s: String) -> String {
@@ -286,6 +296,7 @@ final class Touch {
         // Linux is not trusted to keep the Mac busy: a few at most.
         if held.count >= 4 { Bridge.post("touch-result", [held.removeFirst()[0], "no"]) }
         held.append(f)
+        holding = true
     }
 
     private func show(_ f: [String]) {
@@ -315,6 +326,7 @@ final class Touch {
     /// Whoever asked in Linux gave up.
     func cancel(_ id: String) {
         held.removeAll { $0[0] == id }
+        holding = !held.isEmpty
         if current?.id == id { current?.context.invalidate() }
     }
 }

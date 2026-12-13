@@ -213,7 +213,9 @@ impl Clipboard {
                 }
             }
             Event::PropertyNotify(e) if e.window == self.window => {
-                if e.atom != self.atoms.here || e.state != Property::NEW_VALUE {
+                // Only a copy that comes in pieces is read here; any other
+                // answer is read when the owner says it is whole.
+                if e.atom != self.atoms.here || e.state != Property::NEW_VALUE || !matches!(self.reading, Reading::Pieces(..)) {
                     return Ok(());
                 }
                 let Reading::Pieces(mime, mut data) = std::mem::replace(&mut self.reading, Reading::Nothing) else {

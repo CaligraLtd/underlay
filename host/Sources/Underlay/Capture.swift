@@ -97,7 +97,7 @@ final class TrackpadInput {
         guard enabled else { return }
         if !raw { NSLog("Underlay: trackpad contacts from MultitouchSupport") }
         raw = true
-        if !contacts.isEmpty { lastReal = Date() }
+        if !contacts.isEmpty { lastReal = Date(); Touch.shared.presence() }
         if synthetic { synthetic = false; update([]) }
         update(contacts)
     }

@@ -599,6 +599,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// stops at the edge of its outputs; pushed on against an edge with a
     /// display of macOS's behind it, the pointer goes over to macOS there.
     func pointerMoved(dx: CGFloat, dy: CGFloat) {
+        Touch.shared.presence()
         guard capture.on, !options.windowed else { return }
         if pushedAtTop(dx: dx, dy: dy) { return }
         guard mixed else { return }
