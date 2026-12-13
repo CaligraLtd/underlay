@@ -1,3 +1,19 @@
+enable_webcam_socket() {
+    systemctl enable underlay-webcam.socket >/dev/null 2>&1 || true
+    # Reserve the port immediately on a running guest as well as next boot.
+    if [ -d /run/systemd/system ]; then
+        systemctl start underlay-webcam.socket || true
+    fi
+}
+
 post_install() {
     systemctl enable underlay-agent.service >/dev/null 2>&1 || true
+    enable_webcam_socket
+}
+
+post_upgrade() {
+    if (( $(vercmp "$2" 0.1.0-17) < 0 )); then
+        systemctl disable --now underlay-webcam.service >/dev/null 2>&1 || true
+        enable_webcam_socket
+    fi
 }
