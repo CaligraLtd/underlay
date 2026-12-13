@@ -13,6 +13,9 @@
 //                                         (ImageBuild.swift)
 //   Contents/Resources/repo/              our guest packages, shared read-only
 //                                         as underlay-repo (dist/repo.py)
+//   Contents/Resources/kit/               the same for a guest that is not
+//                                         Arch, with the kernel's modules,
+//                                         shared as underlay-kit (guest/kit)
 //   Contents/Resources/shaders/           Metal shader sources compiled at
 //                                         start, so a new install's first
 //                                         frames find them cached
@@ -39,6 +42,28 @@ enum Bundled {
     static var packedImage: URL { contents.appendingPathComponent("Resources/disk.img.lzfse") }
     static var repo: URL { contents.appendingPathComponent("Resources/repo") }
     static var shaderSeeds: URL { contents.appendingPathComponent("Resources/shaders") }
+    static var kit: URL { contents.appendingPathComponent("Resources/kit") }
+    static var packedKernel: URL { contents.appendingPathComponent("Resources/builder/Image.lzfse") }
+
+    /// The app's kernel, unpacked: what a machine that is not Arch boots.
+    static var kernel: URL { support.appendingPathComponent("kernel/Image") }
+
+    /// Unpacks the bundle's kernel beside the machines, once for each
+    /// kernel a bundle has brought.
+    static func prepareKernel() throws {
+        let fm = FileManager.default
+        let attributes = try fm.attributesOfItem(atPath: packedKernel.path)
+        let mark = "\(attributes[.size] ?? 0) \((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+        let stamp = kernel.appendingPathExtension("from")
+        if fm.fileExists(atPath: kernel.path), (try? String(contentsOf: stamp, encoding: .utf8)) == mark { return }
+        try fm.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let partial = kernel.appendingPathExtension("partial")
+        try? fm.removeItem(at: partial)
+        try ImagePack.unpack(packedKernel, to: partial)
+        try? fm.removeItem(at: kernel)
+        try fm.moveItem(at: partial, to: kernel)
+        try mark.write(to: stamp, atomically: true, encoding: .utf8)
+    }
 
     static var support: URL {
         // For trying a bundle beside an installed one.
@@ -87,17 +112,33 @@ enum Bundled {
             if fm.fileExists(atPath: packedImage.path) {
                 NSLog("Underlay: unpacking the image to %@", disk.path)
                 try ImagePack.unpack(packedImage, to: partial) { f in
-                    progress?(f, "Unpacking the disk · \(Int(f * 100))%")
+                    progress?(f, "Unpacking the disk, \(Int(f * 100))%")
+                }
+            } else if let image = Machines.current.importing {
+                NSLog("Underlay: importing %@ as %@", image, disk.path)
+                let found = try ImageBuild.adopt(URL(fileURLWithPath: image), as: partial, progress: progress)
+                Machines.update {
+                    $0.distro = found.distro
+                    $0.system = found.name
+                    $0.kernelArguments = found.arguments
+                    $0.importing = nil
                 }
             } else if ImageBuild.available {
-                NSLog("Underlay: building the system for %@", disk.path)
-                try ImageBuild.make(partial, progress: progress)
+                let distro = Machines.current.kind ?? .arch
+                NSLog("Underlay: building %@ for %@", distro.title, disk.path)
+                if let found = try ImageBuild.make(partial, distro: distro, progress: progress) {
+                    Machines.update {
+                        $0.system = found.name
+                        $0.kernelArguments = found.arguments
+                    }
+                }
             } else {
                 throw NSError(domain: "Underlay", code: 5,
                               userInfo: [NSLocalizedDescriptionKey: "the app has neither a disk image nor its builder"])
             }
             try fm.moveItem(at: partial, to: disk)
         }
+        if Machines.current.direct { try prepareKernel() }
         let size = (try fm.attributesOfItem(atPath: disk.path)[.size] as? NSNumber)?.uint64Value ?? 0
         if size < diskBytes {
             let h = try FileHandle(forWritingTo: disk)
@@ -202,7 +243,17 @@ enum Bundled {
                                                  withIntermediateDirectories: true)
         var args = ["--disk", disk.path, "--net", net.path, "--icd", icd.path, "--console", consoleLog.path,
                     "--cpus", String(cpus), "--memory", String(memoryMiB)]
-        if FileManager.default.fileExists(atPath: repo.appendingPathComponent("underlay.db").path) {
+        let machine = Machines.current
+        if machine.direct {
+            // Not Arch: the app's kernel, told where this system's root
+            // is, and the kit that goes with the kernel. The console's
+            // font is the kernel's own large one, systemd does not stop
+            // to ask a console nobody reads for a time zone, and no boot
+            // splash holds the end of a boot that takes a second.
+            args += ["--kernel", kernel.path,
+                     "--cmdline", "console=hvc0 \(machine.kernelArguments ?? "") rw quiet TERM=dumb fbcon=font:TER16x32 systemd.firstboot=off plymouth.enable=0",
+                     "--share-ro", "underlay-kit=\(kit.path)"]
+        } else if FileManager.default.fileExists(atPath: repo.appendingPathComponent("underlay.db").path) {
             args += ["--share-ro", "underlay-repo=\(repo.path)"]
         }
         // The Mac's folders the settings share, for /mnt/mac in the guest.

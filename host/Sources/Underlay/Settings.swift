@@ -143,7 +143,7 @@ final class SettingsModel: ObservableObject {
     }
 
     func newMachine() {
-        guard let name = ask("New Linux machine", "A separate installation with its own disk, account and desktop. It is set up when it first starts.",
+        guard let name = ask("New Linux machine", "A separate installation with its own disk, account and desktop. Which Linux it is, you choose when it first starts.",
                              field: Machines.name(free: "Linux", among: machines.map(\.name)), button: "Create") else { return }
         let m = Machines.create(name: name)
         machines = Machines.all
@@ -237,12 +237,16 @@ private struct MachinesTab: View {
                             .frame(width: 22).foregroundStyle(m.id == model.current ? Brand.accent : .secondary)
                         VStack(alignment: .leading) {
                             Text(m.name)
-                            Text(m.id == model.current ? "Open now · \(Config.gigabytes(m.diskUsedBytes)) on the Mac"
-                                 : m.installed ? "\(Config.gigabytes(m.diskUsedBytes)) on the Mac" : "Not set up yet")
+                            Text(m.installed ? "\(m.summary), \(Config.gigabytes(m.diskUsedBytes)) on the Mac"
+                                 : "Not set up yet")
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if m.id != model.current { Button("Open") { model.open(m) } }
+                        if m.id == model.current {
+                            Text("Open").font(.callout).foregroundStyle(.secondary)
+                        } else {
+                            Button("Open") { model.open(m) }
+                        }
                         Menu {
                             Button("Rename…") { model.rename(m) }
                             Button("Duplicate") { model.duplicate(m) }.disabled(m.id == model.current)
@@ -271,6 +275,15 @@ private struct MachineTab: View {
     var body: some View {
         Form {
             Section(model.machines.first { $0.id == model.current }?.name ?? "Linux") {
+                if let m = model.machines.first(where: { $0.id == model.current }), m.installed {
+                    LabeledContent {
+                        Text(m.summary)
+                    } label: {
+                        Text("System")
+                        Text(m.direct ? "Runs on Underlay's kernel, which the app keeps current."
+                             : "Underlay's kernel and packages come with the app. pacman -Syu installs them.")
+                    }
+                }
                 LabeledContent {
                     Slider(value: $model.cpus, in: 1...Double(model.maxCPUs), step: 1).frame(width: 190)
                     Text("\(Int(model.cpus))").monospacedDigit().frame(width: 44, alignment: .trailing)
@@ -292,7 +305,11 @@ private struct MachineTab: View {
                     Text("\(Config.gigabytes(model.diskUsed)) used on the Mac. It can grow, not shrink.")
                 }
             }
-            EncryptionSection(model: model)
+            // Arch's alone so far: the others start without the
+            // initramfs that asks for the key.
+            if !(model.machines.first { $0.id == model.current }?.direct ?? false) {
+                EncryptionSection(model: model)
+            }
             Section {
                 Toggle("Open Underlay when I log in", isOn: $model.startAtLogin)
             }

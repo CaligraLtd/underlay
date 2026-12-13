@@ -2,7 +2,7 @@
 // from a script. Off unless UNDERLAY_UI names a FIFO; each line written to
 // it is one act:
 //
-//   onboard NAME PASSWORD [plasma|hyprland|gnome]
+//   onboard NAME PASSWORD [plasma|hyprland|gnome] [arch|fedora|ubuntu|debian|/a/disk.img]
 //                           fill in the first run's window and start
 //   settings | linux | mac | suspend | restart | stop | keys
 //   blink [fix]             the guest's windows away for three seconds
@@ -39,7 +39,9 @@ final class Remote {
         NSLog("Underlay: remote: %@", w.first ?? "")
         switch w.first {
         case "onboard" where w.count >= 3:
-            app.onboarding?.fill(name: w[1], password: w[2], desktop: w.count > 3 ? Desktop(name: w[3]) ?? .none : .none)
+            app.onboarding?.fill(name: w[1], password: w[2], desktop: w.count > 3 ? Desktop(name: w[3]) ?? .none : .none,
+                                 distro: w.count > 4 ? Distro(rawValue: w[4]) : nil,
+                                 image: w.count > 4 && w[4].hasPrefix("/") ? URL(fileURLWithPath: w[4]) : nil)
         case "settings": app.showSettings(tab: w.count > 1 ? Int(w[1]) : nil)
         case "linux": app.goToLinux()
         case "displays":
@@ -67,7 +69,7 @@ final class Remote {
                 if w.count > 1 { app.pacers.forEach { slot, p in app.windows[slot].map { p.attach(to: $0.view) } } }
             }
         case "keys": app.escape == nil ? app.showEscape() : app.hideEscape()
-        case "snap" where w.count == 2: app.display.snapshot(to: URL(fileURLWithPath: w[1]))
+        case "snap" where w.count == 2: app.display?.snapshot(to: URL(fileURLWithPath: w[1]))
         case "hud": app.toggleHUD()
         case "focus":
             // Whether keys typed now would reach the guest.

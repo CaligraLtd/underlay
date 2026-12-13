@@ -1,18 +1,25 @@
 // The Linux system of a new machine, where the bundle carries no image of
 // it: the bundle has the image builder instead (a kernel, the builder's
-// initramfs and its script, guest/image/), and the app runs it in a VM of
-// its own against an empty disk. The builder downloads Arch Linux ARM,
-// checks its signature, updates it and installs the app's packages, as
-// dist/build-image.sh has it do for a development image. The app is some
-// 500 MB smaller for it, and the system is current when it is made.
+// initramfs and its scripts, guest/image/), and the app runs it in a VM of
+// its own against an empty disk. For Arch the builder downloads Arch Linux
+// ARM, checks its signature, updates it and installs the app's packages,
+// as dist/build-image.sh has it do for a development image. For another
+// distribution it downloads that distribution's own image, checks it,
+// writes it to the disk and installs the guest kit (import-image.sh); a
+// disk image of the user's goes the same way, without the download.
 //
 //   Contents/Resources/builder/Image.lzfse      the kernel, packed
 //   Contents/Resources/builder/builder.img      the builder's initramfs
 //   Contents/Resources/builder/build-image.sh   what the builder runs
+//   Contents/Resources/builder/import-image.sh  and for what is not Arch
+//   Contents/Resources/builder/keys/            what the downloads are
+//                                               signed with
 //
-// The result is kept as base.img beside the machines, so the next machine
-// is a copy of it (a clone, on APFS) and needs no network, and is made
-// anew once it is a month old: Arch's keys and mirrors move on.
+// The result is kept as base.img beside the machines (base-fedora.img and
+// so on, each with what its kernel needs to be told in a .conf beside
+// it), so the next machine is a copy of it (a clone, on APFS) and needs
+// no network, and is made anew once it is a month old: keys and mirrors
+// move on.
 import Foundation
 
 enum ImageBuild {
@@ -21,13 +28,48 @@ enum ImageBuild {
     private static var initrd: URL { dir.appendingPathComponent("builder.img") }
     private static var script: URL { dir.appendingPathComponent("build-image.sh") }
 
+    private static var importer: URL { dir.appendingPathComponent("import-image.sh") }
+    private static var keys: URL { dir.appendingPathComponent("keys") }
+
     static var available: Bool {
         let fm = FileManager.default
         return fm.fileExists(atPath: kernel.path) && fm.fileExists(atPath: initrd.path)
             && fm.fileExists(atPath: script.path)
     }
 
-    static var base: URL { Bundled.support.appendingPathComponent("base.img") }
+    /// Whether this bundle can make machines that are not Arch.
+    static var others: Bool {
+        let fm = FileManager.default
+        return available && fm.fileExists(atPath: importer.path)
+            && fm.fileExists(atPath: Bundled.kit.appendingPathComponent("install").path)
+    }
+
+    static func base(_ distro: Distro) -> URL {
+        Bundled.support.appendingPathComponent(distro == .arch ? "base.img" : "base-\(distro.rawValue).img")
+    }
+
+    /// What the builder found on a disk that is not Arch: which system,
+    /// and what the kernel has to be told to start it.
+    struct Found {
+        var distro = ""
+        var name = ""
+        var arguments = ""
+
+        init?(_ url: URL) {
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+            for line in text.split(separator: "\n") {
+                guard let eq = line.firstIndex(of: "=") else { continue }
+                let value = String(line[line.index(after: eq)...])
+                switch line[..<eq] {
+                case "distro": distro = value
+                case "name": name = value
+                case "arguments": arguments = value
+                default: break
+                }
+            }
+            guard !arguments.isEmpty else { return nil }
+        }
+    }
 
     /// A base this old is made again when a machine is next made.
     private static let fresh: TimeInterval = 30 * 24 * 3600
@@ -53,21 +95,31 @@ enum ImageBuild {
 
     /// A new disk at `disk`: a copy of the base, which is built first if
     /// there is none or it is old. Blocks until done; `progress` gets how
-    /// far (0 to 1) and what is happening.
-    static func make(_ disk: URL, progress: ((Double, String) -> Void)?) throws {
+    /// far (0 to 1) and what is happening. For a distribution that is not
+    /// Arch, returns what the builder found.
+    @discardableResult
+    static func make(_ disk: URL, distro: Distro = .arch, progress: ((Double, String) -> Void)?) throws -> Found? {
         let fm = FileManager.default
         try fm.createDirectory(at: Bundled.support, withIntermediateDirectories: true)
-        let made = (try? fm.attributesOfItem(atPath: base.path)[.modificationDate]) as? Date
+        let base = base(distro)
+        let conf = base.appendingPathExtension("conf")
+        var made = (try? fm.attributesOfItem(atPath: base.path)[.modificationDate]) as? Date
+        // A base without its .conf cannot be started.
+        if distro != .arch, Found(conf) == nil { made = nil }
         if made.map({ Date().timeIntervalSince($0) > fresh }) ?? true {
             let partial = base.appendingPathExtension("partial")
             try? fm.removeItem(at: partial)
             do {
-                try build(to: partial, progress: progress)
+                let found = try build(to: partial, distro: distro, source: nil, progress: progress)
                 try? fm.removeItem(at: base)
                 try fm.moveItem(at: partial, to: base)
+                if let found {
+                    try "distro=\(found.distro)\nname=\(found.name)\narguments=\(found.arguments)\n"
+                        .write(to: conf, atomically: true, encoding: .utf8)
+                }
             } catch {
                 try? fm.removeItem(at: partial)
-                // An old base still makes a machine, one `pacman -Syu` behind.
+                // An old base still makes a machine, some updates behind.
                 guard made != nil else { throw error }
                 NSLog("Underlay: no new base image (%@); using the one there is", error.localizedDescription)
             }
@@ -75,9 +127,32 @@ enum ImageBuild {
         progress?(1, "Copying the system")
         try? fm.removeItem(at: disk)
         try fm.copyItem(at: base, to: disk)
+        return distro == .arch ? nil : Found(conf)
     }
 
-    private static func build(to dst: URL, progress: ((Double, String) -> Void)?) throws {
+    /// A new disk at `disk` from a disk image of the user's, raw or
+    /// qcow2: written to the disk as it is, and Underlay's side installed
+    /// into the system found on it.
+    static func adopt(_ source: URL, as disk: URL, progress: ((Double, String) -> Void)?) throws -> Found {
+        guard let found = try build(to: disk, distro: nil, source: source, progress: progress) else {
+            throw failure("the installer did not say what it found on the disk")
+        }
+        return found
+    }
+
+    /// How large a disk an image needs: a qcow2 image says in its header
+    /// (the size, big-endian, at byte 24), a raw one is its own length.
+    private static func virtualSize(_ image: URL) -> UInt64 {
+        let length = ((try? FileManager.default.attributesOfItem(atPath: image.path)[.size]) as? NSNumber)?.uint64Value ?? 0
+        guard let h = try? FileHandle(forReadingFrom: image), let head = try? h.read(upToCount: 32), head.count == 32,
+              head.prefix(4) == Data([0x51, 0x46, 0x49, 0xfb])
+        else { return length }
+        return head[24..<32].reduce(0) { $0 << 8 | UInt64($1) }
+    }
+
+    /// `distro` nil is a disk image of the user's, at `source`.
+    private static func build(to dst: URL, distro: Distro?, source: URL?,
+                              progress: ((Double, String) -> Void)?) throws -> Found? {
         let fm = FileManager.default
         // Named as Bundled.sweepStale expects, so a build the app did not
         // outlive is cleaned up with its gvproxy.
@@ -95,7 +170,24 @@ enum ImageBuild {
             packages += 1
         }
         guard packages > 0 else { throw failure("the app has no guest packages") }
-        try fm.copyItem(at: script, to: work.appendingPathComponent("share/build-image.sh"))
+        let share = work.appendingPathComponent("share")
+        try fm.copyItem(at: script, to: share.appendingPathComponent("build-image.sh"))
+        var size = size
+        if distro != .arch {
+            guard others else { throw failure("this copy of the app can only make Arch Linux machines") }
+            try fm.copyItem(at: importer, to: share.appendingPathComponent("import-image.sh"))
+            try fm.copyItem(at: keys, to: share.appendingPathComponent("keys"))
+            try fm.copyItem(at: Bundled.kit, to: share.appendingPathComponent("kit"))
+            var conf = "DISTRO=\(distro?.rawValue ?? "disk")\n"
+            if let source {
+                // A clone where the image is on this disk, a copy where
+                // it is not: the builder reads it from its share.
+                try fm.copyItem(at: source, to: share.appendingPathComponent("source.img"))
+                conf += "SOURCE=source.img\n"
+                size = max(size, virtualSize(source))
+            }
+            try conf.write(to: share.appendingPathComponent("image.conf"), atomically: true, encoding: .utf8)
+        }
         let image = work.appendingPathComponent("Image")
         try ImagePack.unpack(kernel, to: image)
 
@@ -126,7 +218,7 @@ enum ImageBuild {
         let vm = Process()
         vm.executableURL = Bundled.underlayd
         vm.arguments = ["--kernel", image.path, "--initrd", initrd.path, "--cmdline", "console=hvc0 quiet",
-                        "--disk", dst.path, "--net", sock.path, "--share", "image=\(work.appendingPathComponent("share").path)",
+                        "--disk", dst.path, "--net", sock.path, "--share", "image=\(share.path)",
                         "--console", console.path, "--cpus", String(min(4, Bundled.cpus)), "--memory", "4096",
                         "--icd", Bundled.icd.path]
         vm.standardOutput = FileHandle.nullDevice
@@ -146,6 +238,7 @@ enum ImageBuild {
         }
 
         var last = ""
+        let title = distro?.source ?? "the disk image"
         var state = (fraction: 0.0, text: "Starting the installer")
         func read() -> [String] {
             guard let text = try? String(contentsOf: console, encoding: .utf8) else {
@@ -164,7 +257,7 @@ enum ImageBuild {
             usleep(300_000)
             guard let line = said(read()).last, line != last else { continue }
             last = line
-            if let s = stage(line) { state = s }
+            if let s = stage(line, title, arch: distro == .arch) { state = s }
             progress?(state.fraction, state.text)
         }
         let lines = said(read())
@@ -189,29 +282,38 @@ enum ImageBuild {
             let last = own.components(separatedBy: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
             throw failure("the installer stopped early (\(last ?? how)); see \(console.path)")
         }
+        guard distro != .arch else { return nil }
+        guard let found = Found(share.appendingPathComponent("machine.conf")) else {
+            throw failure("the installer did not say how the system starts; see \(console.path)")
+        }
+        return found
     }
 
     /// Where the builder is, from what it last said on the console.
-    private static func stage(_ line: String) -> (Double, String)? {
+    /// `title` is what is being downloaded.
+    private static func stage(_ line: String, _ title: String, arch: Bool) -> (Double, String)? {
         if line.hasPrefix("partitioning") { return (0.01, "Preparing the disk") }
-        if line.hasPrefix("downloading") { return (0.02, "Downloading Arch Linux ARM") }
+        if line.hasPrefix("downloading") { return (0.02, "Downloading \(title)") }
         if line.hasPrefix("downloaded ") {
             // "downloaded 123 of 456 MiB"
             let n = line.split(separator: " ").compactMap { Double($0) }
-            guard n.count == 2 else { return (0.02, "Downloading Arch Linux ARM") }
-            // No size from the mirror: the megabytes alone.
+            guard n.count == 2 else { return (0.02, "Downloading \(title)") }
             // No size from the mirror: the megabytes alone, against what
             // the download has weighed of late.
             guard n[1] > 0 else {
-                return (0.02 + 0.48 * min(1, n[0] / 850), "Downloading Arch Linux ARM · \(Int(n[0])) MB")
+                return (0.02 + 0.48 * min(1, n[0] / 850), "Downloading \(title), \(Int(n[0])) MB")
             }
-            return (0.02 + 0.48 * min(1, n[0] / n[1]), "Downloading Arch Linux ARM · \(Int(n[0])) of \(Int(n[1])) MB")
+            return (0.02 + 0.48 * min(1, n[0] / n[1]), "Downloading \(title), \(Int(n[0])) of \(Int(n[1])) MB")
         }
-        if line.hasPrefix("extracting") { return (0.52, "Unpacking Arch Linux ARM") }
+        if line.hasPrefix("extracting") { return (0.52, "Unpacking \(title)") }
         if line.hasPrefix("updating") { return (0.62, "Updating the system") }
-        if line.hasPrefix("installing") { return (0.86, "Installing Underlay's packages") }
+        if line.hasPrefix("installing") { return (0.86, "Installing Underlay's side") }
         if line.hasPrefix("boot loader") { return (0.93, "Installing the boot loader") }
-        if line.hasPrefix("system") { return (0.96, "Finishing") }
+        // What is not Arch: the image is checked and written whole.
+        if line.hasPrefix("verifying") { return (0.52, "Checking the download") }
+        if line.hasPrefix("writing") { return (0.56, "Writing the disk") }
+        if line.hasPrefix("labelling") { return (0.92, "Finishing") }
+        if line.hasPrefix("system") { return arch ? (0.96, "Finishing") : (0.8, "Setting up the system") }
         if line == "done" { return (0.99, "Finishing") }
         return nil
     }

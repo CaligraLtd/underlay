@@ -70,6 +70,13 @@ struct Options {
             }
         }
         if o.snapshots != nil { return o }
+        // The bundle in a window, for trying it beside whatever else is
+        // on the screen.
+        if o.underlayd.isEmpty, o.passthrough.isEmpty, Bundled.isBundle {
+            o.bundled = true
+            o.underlayd = Bundled.underlayd.path
+            return o
+        }
         if o.underlayd.isEmpty {
             FileHandle.standardError.write("usage: Underlay --underlayd PATH [--windowed] -- [underlayd arguments]\n".data(using: .utf8)!)
             exit(2)
@@ -158,7 +165,8 @@ final class App: NSObject, NSApplicationDelegate {
             UserDefaults.standard.set(true, forKey: "askedAccessibility")
             UserDefaults.standard.set(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
                                       forKey: "askedAccessibilityVersion")
-            self?.firstAccount = account
+            // A disk image of the user's has its own account.
+            self?.firstAccount = account.name.isEmpty ? nil : account
             // The machine's name in the app is the guest's host name.
             if self?.options.bundled == true { self?.firstAccount?.host = Machines.current.hostName }
             self?.onboarding = nil

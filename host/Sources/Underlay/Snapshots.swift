@@ -23,13 +23,13 @@ enum Snapshots {
         keep = [onboarding, settings, backdrop]
 
         var steps: [(String, () -> Int)] = []
-        for page in 0...6 {
+        for page in 0...7 {
             steps.append(("onboarding-\(page)", {
                 onboarding.show(page: page)
                 return onboarding.windowNumber
             }))
         }
-        for tab in 0...5 {
+        for tab in 0...6 {
             steps.append(("settings-\(tab)", {
                 settings.model.tab = tab
                 settings.window.orderBack(nil)

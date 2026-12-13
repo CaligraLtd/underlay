@@ -1,6 +1,8 @@
 // The first run: before the guest's first boot, a window that says what
-// Underlay is, asks for the Linux account (which the agent hands to the
-// guest's first-boot service, so nothing is typed on a console), walks
+// Underlay is, asks which Linux (a distribution the app installs, or a
+// disk image the user has) and for the Linux account (which the agent
+// hands to the guest's first-boot service, so nothing is typed on a
+// console), walks
 // through the two permissions the app can use, asks what of the Mac's to
 // share, names the keys that stay with the app, and then makes the disk
 // where its progress can be seen. Shown when there is no disk yet;
@@ -16,6 +18,9 @@ struct FirstAccount {
     let desktop: Desktop
     /// The guest's host name; empty leaves the image's.
     var host = ""
+    /// The distribution the machine is made of; nil for a disk image of
+    /// the user's, which has its account already.
+    var distro: Distro? = .arch
 
     /// The rules useradd and the guest's firstboot hold a name to.
     static func nameProblem(_ n: String) -> String? {
@@ -49,7 +54,7 @@ enum Desktop: UInt8, CaseIterable {
         case .plasma: "A full desktop: panel, windows, settings for everything."
         case .hyprland: "Tiling and keyboard first, with a bar, a launcher and a terminal."
         case .gnome: "Quiet and simple, made around the trackpad."
-        case .none: "The console, as Arch installs. Add what you like with pacman."
+        case .none: "The console. Add what you like from there."
         }
     }
 
@@ -60,15 +65,22 @@ enum Desktop: UInt8, CaseIterable {
 }
 
 final class OnboardingModel: ObservableObject {
-    static let steps = ["Welcome", "Account", "Desktop", "Permissions", "Sharing", "Keys"]
-    static let setup = 6
+    static let steps = ["Welcome", "Linux", "Account", "Desktop", "Permissions", "Sharing", "Keys"]
+    static let setup = 7
 
     @Published var page = 0
+    /// What the machine is made of: a distribution, or with `image` set,
+    /// that disk image.
+    @Published var distro = Machines.current.kind ?? .arch {
+        didSet { if !distro.desktops.contains(desktop) { desktop = distro.desktops[0] } }
+    }
+    @Published var image: URL?
+    let offered = Distro.offered
     @Published var name = FirstAccount.nameProblem(NSUserName()) == nil ? NSUserName() : ""
     @Published var password = ""
     @Published var again = ""
     @Published var autologin = true
-    @Published var desktop = Desktop.plasma
+    @Published var desktop = (Machines.current.kind ?? .arch).desktops[0]
 
     @Published var keysAllowed = Permissions.keys
     @Published var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -108,9 +120,20 @@ final class OnboardingModel: ObservableObject {
 
     var canContinue: Bool {
         switch page {
-        case 1: accountProblem == nil
+        case 2: accountProblem == nil
         case Self.setup - 1: pressedBack
         default: true
+        }
+    }
+
+    /// Pages that have nothing to ask: which Linux, where the app can
+    /// only make one; the account and the desktop, for a disk image that
+    /// has its own.
+    private func skipped(_ page: Int) -> Bool {
+        switch page {
+        case 1: offered.count < 2
+        case 2, 3: image != nil
+        default: false
         }
     }
 
@@ -126,8 +149,16 @@ final class OnboardingModel: ObservableObject {
 
     func next() {
         guard canContinue else { return }
-        page += 1
+        var to = page + 1
+        while to < Self.setup, skipped(to) { to += 1 }
+        page = to
         if page == Self.setup { onStart() }
+    }
+
+    func back() {
+        var to = page - 1
+        while to > 0, skipped(to) { to -= 1 }
+        page = max(0, to)
     }
 
     func refresh() {
@@ -187,8 +218,10 @@ final class Onboarding: NSObject, NSWindowDelegate {
     }
 
     /// For Remote.swift: the account given, every other page as it comes.
-    func fill(name n: String, password p: String, desktop d: Desktop) {
+    func fill(name n: String, password p: String, desktop d: Desktop, distro: Distro? = nil, image: URL? = nil) {
         model.pressedBack = true
+        if let distro { model.distro = distro }
+        model.image = image
         model.desktop = d
         model.name = n
         model.password = p
@@ -218,8 +251,16 @@ final class Onboarding: NSObject, NSWindowDelegate {
         Config.clipboardToLinux = model.clipboard
         Config.clipboardToMac = model.clipboard
 
-        let account = FirstAccount(name: model.name, password: model.password, autologin: model.autologin,
-                                   desktop: model.desktop)
+        // What the machine is, kept with it before its disk is made.
+        let image = model.image
+        Machines.update {
+            $0.distro = image == nil ? model.distro.rawValue : nil
+            $0.desktop = image == nil ? "\(model.desktop)" : nil
+            $0.importing = image?.path
+        }
+        let account = FirstAccount(name: image == nil ? model.name : "", password: image == nil ? model.password : "",
+                                   autologin: model.autologin, desktop: image == nil ? model.desktop : .none,
+                                   distro: image == nil ? model.distro : nil)
         model.password = ""
         model.again = ""
         let finish = { [self] in
@@ -269,11 +310,12 @@ private struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 0) {
                 switch model.page {
                 case 0: Welcome()
-                case 1: Account(model: model)
-                case 2: DesktopPage(model: model)
-                case 3: PermissionsPage(model: model)
-                case 4: Sharing(model: model, window: window)
-                case 5: Keys(model: model)
+                case 1: LinuxPage(model: model, window: window)
+                case 2: Account(model: model)
+                case 3: DesktopPage(model: model)
+                case 4: PermissionsPage(model: model)
+                case 5: Sharing(model: model, window: window)
+                case 6: Keys(model: model)
                 default: SetUp(model: model)
                 }
             }
@@ -290,7 +332,7 @@ private struct OnboardingView: View {
                     }
                     HStack {
                         if model.page > 0 {
-                            Button("Back") { model.page -= 1 }.buttonStyle(.plain).foregroundStyle(.secondary)
+                            Button("Back") { model.back() }.buttonStyle(.plain).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button(model.page == OnboardingModel.setup - 1 ? "Start Linux" : "Continue") { model.next() }
@@ -350,7 +392,7 @@ private struct Welcome: View {
         VStack(spacing: 0) {
             Mark(size: 112)
             Text("Underlay").font(.system(size: 28, weight: .semibold)).padding(.top, 18)
-            Text("Arch Linux on your Mac, full screen,\nas if it were installed on it.")
+            Text("Linux on your Mac, full screen,\nas if it were installed on it.")
                 .font(.system(size: 14)).foregroundStyle(.secondary).multilineTextAlignment(.center).lineSpacing(3)
                 .padding(.top, 8)
             Text("A few questions first. Nothing of your Mac's is shared unless you say so.")
@@ -358,6 +400,65 @@ private struct Welcome: View {
                 .padding(.top, 28)
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// Which Linux: a distribution the app installs, or a disk image.
+private struct LinuxPage: View {
+    @ObservedObject var model: OnboardingModel
+    let window: NSWindow
+
+    private func row(_ title: String, _ note: String, _ line: String, chosen: Bool,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(title).font(.system(size: 13, weight: .medium))
+                        Text(note).font(.system(size: 12)).foregroundStyle(.tertiary)
+                    }
+                    Text(line).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Brand.accent).opacity(chosen ? 1 : 0)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    var body: some View {
+        Heading("Which Linux", "Each is the distribution's own system, downloaded from its makers and set up to run here.")
+        Rows {
+            ForEach(Array(model.offered.enumerated()), id: \.element) { i, d in
+                if i > 0 { Hairline() }
+                row(d.title, d.release, d.line, chosen: model.image == nil && model.distro == d) {
+                    model.image = nil
+                    model.distro = d
+                }
+            }
+        }
+        Rows {
+            row("From a disk image…", "Experimental",
+                model.image.map { ($0.path as NSString).abbreviatingWithTildeInPath }
+                    ?? "A Linux you already have, as a raw or qcow2 image for arm64.",
+                chosen: model.image != nil) { choose() }
+        }
+        .padding(.top, 12)
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Use"
+        panel.message = "A disk image with a Linux system for arm64 on it. It is copied; the file itself is left as it is."
+        panel.beginSheetModal(for: window) { r in
+            guard r == .OK, let url = panel.url else { return }
+            model.image = url
+        }
     }
 }
 
@@ -402,13 +503,13 @@ private struct DesktopPage: View {
     var body: some View {
         Heading("Your desktop", "Set up for you with sound, network and a browser, and a starting configuration that is yours to change.")
         Rows {
-            ForEach(Array(Desktop.allCases.enumerated()), id: \.element) { i, d in
+            ForEach(Array(model.distro.desktops.enumerated()), id: \.element) { i, d in
                 if i > 0 { Hairline() }
                 Button { model.desktop = d } label: {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(d.title).font(.system(size: 13, weight: .medium))
-                            Text(d.line).font(.system(size: 12)).foregroundStyle(.secondary)
+                            Text(model.distro.line(for: d)).font(.system(size: 12)).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 0)
                         Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
@@ -422,7 +523,7 @@ private struct DesktopPage: View {
         }
         Text(model.desktop == .none
              ? "Nothing more is downloaded."
-             : "Downloaded from Arch's repositories when Linux first starts: a gigabyte or two, a few minutes.")
+             : "Downloaded from \(model.distro.short)'s repositories when Linux first starts: a gigabyte or two, a few minutes.")
             .font(.system(size: 12)).foregroundStyle(.tertiary).padding(.top, 12)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -617,7 +718,8 @@ private struct SetUp: View {
             } else {
                 ProgressView(value: model.progress).progressViewStyle(.linear).frame(width: 260).padding(.top, 22)
                 Text(model.status).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit().padding(.top, 10)
-                Text(model.downloads ? "Arch Linux is downloaded and installed: a few minutes, once. Then the screen goes to Linux."
+                Text(model.image != nil ? "The disk image is copied and set up: a few minutes, once. Then the screen goes to Linux."
+                    : model.downloads ? "\(model.distro.title) is downloaded and installed: a few minutes, once. Then the screen goes to Linux."
                     : "About a minute, once. Then the screen goes to Linux.")
                     .font(.system(size: 11)).foregroundStyle(.tertiary).padding(.top, 4)
             }

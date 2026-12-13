@@ -1,8 +1,9 @@
 // The Linux installations the app keeps, one folder each:
 //
-//   Application Support/Underlay/machines/ID/machine.json   name, processors,
-//                                                            memory, disk size,
-//                                                            shared folders
+//   Application Support/Underlay/machines/ID/machine.json   name, distribution,
+//                                                            processors, memory,
+//                                                            disk size, shared
+//                                                            folders
 //   Application Support/Underlay/machines/ID/disk.img       its disk
 //
 // One runs at a time: the one the defaults name ("machine"), which the
@@ -26,6 +27,31 @@ struct Machine: Codable, Equatable, Identifiable {
     var diskGiB = 0
     var shares: [SharedFolder] = []
     var created = Date()
+    /// Which distribution, as Distro names them or as the system on an
+    /// imported disk names itself; none is Arch, as every machine was
+    /// before there were others.
+    var distro: String?
+    /// The system's own name for itself ("Fedora Linux 45"), once known.
+    var system: String?
+    /// The desktop the first run set up.
+    var desktop: String?
+    /// What the app's kernel is told to start this system (its root and
+    /// the like). With it the app boots its own kernel; without it the
+    /// disk's own boot loader runs, through the firmware.
+    var kernelArguments: String?
+    /// A disk image to make the machine's disk from at its first start,
+    /// in place of a distribution.
+    var importing: String?
+
+    var kind: Distro? { Distro(rawValue: distro ?? "arch") }
+    var direct: Bool { !(kernelArguments ?? "").isEmpty }
+
+    /// What the machine runs, in a line: "Fedora Linux 45, GNOME".
+    var summary: String {
+        let name = system ?? kind?.title ?? distro ?? "Linux"
+        guard let d = desktop.flatMap(Desktop.init(name:)), d != .none else { return name }
+        return "\(name), \(d.title)"
+    }
 
     var folder: URL { Machines.root.appendingPathComponent(id) }
     var disk: URL { folder.appendingPathComponent("disk.img") }
