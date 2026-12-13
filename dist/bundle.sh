@@ -3,8 +3,9 @@
 # command as helpers, the
 # vendored libraries with every non-system library they load, the Vulkan
 # driver's manifest, the guest image packed for first run, our guest
-# packages as a pacman repository the guest updates from, and Metal shader
-# sources to compile at start. Signed ad hoc; a release signs again with a
+# packages as a pacman repository the guest updates from and as the kit a
+# guest that is not Arch takes them from, and Metal shader sources to
+# compile at start. Signed ad hoc; a release signs again with a
 # Developer ID.
 #
 #   dist/bundle.sh [-i disk.img | -k Image -b builder.img] [-p packages-dir]
@@ -14,7 +15,7 @@
 # the bundle, some 500 MB of it. -k and -b put the image builder there
 # instead (the kernel and guest/image/make-builder.sh's initramfs), and the
 # app builds the image on first run from the network, with the packages of
-# -p. With neither the bundle only runs with arguments. Without -p the guest
+# -p: Arch from its tarball, the other distributions from their own images. With neither the bundle only runs with arguments. Without -p the guest
 # keeps the packages it has. -s takes a shader log (underlayd --shader-log) gathered
 # with the same Mesa; without it a new install compiles shaders as it
 # meets them.
@@ -54,12 +55,11 @@ cat > "$c/Info.plist" <<EOF
 </plist>
 EOF
 
-# The icon, and the logo by itself for the menu bar.
+# The icon.
 iconset=$(mktemp -d)/AppIcon.iconset
-swift "$root/dist/icon/icon.swift" "$root/dist/icon/archlinux-logo.svg" "$iconset"
+swift "$root/dist/icon/icon.swift" "$iconset"
 iconutil -c icns "$iconset" -o "$c/Resources/AppIcon.icns"
 rm -rf "$(dirname "$iconset")"
-cp "$root/dist/icon/archlinux-logo.svg" "$c/Resources/logo.svg"
 
 # Libraries: the vendored ones and, transitively, whatever they load from
 # outside the system, each referred to as @rpath/<name>.
@@ -187,7 +187,11 @@ if [ -n "$kernel$builder" ]; then
     mkdir -p "$c/Resources/builder"
     "$c/MacOS/Underlay" --pack-image "$kernel" "$c/Resources/builder/Image.lzfse"
     cp "$builder" "$c/Resources/builder/builder.img"
-    cp "$root/guest/image/build-image.sh" "$c/Resources/builder/build-image.sh"
+    cp "$root/guest/image/build-image.sh" "$root/guest/image/import-image.sh" "$c/Resources/builder/"
+    cp -R "$root/guest/image/keys" "$c/Resources/builder/keys"
+    # What a guest that is not Arch has of ours, and the kernel's modules.
+    echo "guest kit from $packages"
+    "$root/guest/kit/build.sh" "$packages" "$c/Resources/kit"
 fi
 
 if [ -n "$packages" ]; then
