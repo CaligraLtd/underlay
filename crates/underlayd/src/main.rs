@@ -49,6 +49,12 @@ struct Args {
     /// Guest memory in MiB.
     #[arg(long, default_value_t = 8192)]
     memory: u32,
+    /// Gives memory the guest has freed back to the Mac. The guest reports
+    /// free pages through its balloon (a kernel with PAGE_REPORTING and
+    /// virtio_balloon), 2 MiB at a time, and faults them in again when it
+    /// next uses them.
+    #[arg(long)]
+    reclaim_memory: bool,
     /// Displays, as WIDTHxHEIGHT[@HZ][,off], one scanout each in order. The
     /// app turns them on and off as screens come and go; ",off" starts one
     /// disconnected.
@@ -240,6 +246,12 @@ fn main() -> Result<()> {
             "krun_set_vm_config",
             krun::krun_set_vm_config(ctx, args.cpus, args.memory),
         )?;
+        if args.reclaim_memory {
+            k(
+                "krun_set_balloon_free_page_reporting_mode",
+                krun::krun_set_balloon_free_page_reporting_mode(ctx, krun::KRUN_FREE_PAGE_REPORTING_MODE_REPLACE),
+            )?;
+        }
         let flags = krun::VIRGLRENDERER_VENUS
             | krun::VIRGLRENDERER_NO_VIRGL
             | krun::VIRGLRENDERER_RENDER_SERVER

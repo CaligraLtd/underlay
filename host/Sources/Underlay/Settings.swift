@@ -283,7 +283,7 @@ private struct MachineTab: View {
                     Text("\(Int(model.memoryGB)) GB").monospacedDigit().frame(width: 44, alignment: .trailing)
                 } label: {
                     Text("Memory")
-                    Text("Of \(model.maxMemoryGB) GB. Linux takes it as it needs it.")
+                    Text("Of \(model.maxMemoryGB) GB. Linux takes it as it needs it and gives it back.")
                 }
                 LabeledContent {
                     Stepper("\(model.diskGB) GB", value: $model.diskGB, in: model.minDiskGB...4096, step: 16)

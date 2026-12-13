@@ -180,6 +180,7 @@ unsafe extern "C" {
     pub fn krun_set_log_level(level: u32) -> i32;
     pub fn krun_create_ctx() -> i32;
     pub fn krun_set_vm_config(ctx: u32, vcpus: u8, ram_mib: u32) -> i32;
+    pub fn krun_set_balloon_free_page_reporting_mode(ctx: u32, mode: u32) -> i32;
     pub fn krun_set_gpu_options2(ctx: u32, virgl_flags: u32, shm_size: u64) -> i32;
     pub fn krun_add_display(ctx: u32, width: u32, height: u32) -> i32;
     pub fn krun_display_set_refresh_rate(ctx: u32, display: u32, hz: u32) -> i32;
@@ -244,6 +245,11 @@ pub unsafe fn write_name(s: &CStr, buf: *mut u8, len: usize) -> i32 {
     unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), buf, n) };
     n as i32
 }
+
+/// libkrun.h: the pages of a free page report are replaced with fresh
+/// memory, which is what gives them back to macOS; `madvise`, the default,
+/// does not release pages the guest has written to.
+pub const KRUN_FREE_PAGE_REPORTING_MODE_REPLACE: u32 = 1;
 
 /// libkrun.h: ownership is whoever asks, permissions the host's.
 pub const KRUN_SEMANTICS_LINUX_SIMPLIFIED: u32 = 1;

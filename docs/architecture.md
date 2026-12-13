@@ -452,6 +452,15 @@ a time.
 These values are read when the guest starts. The settings window
 indicates when a change requires a restart.
 
+The memory is a limit, not a reservation. The Mac backs a page of it
+when the guest first writes to it. Memory that the guest frees is given
+back: its kernel reports free blocks of 2 MiB through the virtio balloon
+(`CONFIG_PAGE_REPORTING` and the `virtio_balloon` module), and libkrun
+replaces their pages with fresh memory, which `underlayd` asks for with
+`--reclaim-memory`. A `madvise`, libkrun's default, does not release
+pages that the guest has written to. The app passes the option unless
+the `reclaimMemory` default is set to false.
+
 ### Building the disk
 
 The app bundle contains an image builder: a kernel and an initramfs that

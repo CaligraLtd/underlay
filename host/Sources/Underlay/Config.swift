@@ -91,6 +91,11 @@ enum Config {
         set { d.set(newValue, forKey: "forwardPorts") }
     }
 
+    /// Memory that Linux frees goes back to the Mac (underlayd,
+    /// --reclaim-memory). No switch in the settings; off with
+    /// `defaults write` of `reclaimMemory`. Read at each start.
+    static var reclaimMemory: Bool { flag("reclaimMemory", default: true) }
+
     /// Linux may have the Mac open a web address or show a shared file in
     /// the Finder (`mac-open` there; underlayd, hostopen.rs). Likewise.
     static var openOnMac: Bool {

@@ -202,6 +202,7 @@ enum Bundled {
                                                  withIntermediateDirectories: true)
         var args = ["--disk", disk.path, "--net", net.path, "--icd", icd.path, "--console", consoleLog.path,
                     "--cpus", String(cpus), "--memory", String(memoryMiB)]
+        if Config.reclaimMemory { args.append("--reclaim-memory") }
         if FileManager.default.fileExists(atPath: repo.appendingPathComponent("underlay.db").path) {
             args += ["--share-ro", "underlay-repo=\(repo.path)"]
         }
