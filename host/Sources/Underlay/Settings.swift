@@ -43,6 +43,23 @@ final class SettingsModel: ObservableObject {
     /// What the running guest has; nil when none runs.
     @Published var booted: MachineSettings?
     @Published var tab = 0
+    /// The displays connected now; whose each is, is kept by Screens.
+    @Published var displays = Screens.connected()
+    @Published var newDisplayOwner = Screens.newOwner { didSet { Screens.newOwner = newDisplayOwner } }
+    var onDisplays: () -> Void = {}
+
+    func give(_ display: String, to owner: Owner) {
+        Screens.setOwner(owner, of: display)
+        displays = Screens.connected()
+        onDisplays()
+    }
+
+    /// A cable in or out while the page shows.
+    func refreshDisplays() {
+        let now = Screens.connected()
+        if now.map(\.id) != displays.map(\.id) || now.map(\.owner) != displays.map(\.owner)
+            || now.map(\.screen.frame) != displays.map(\.screen.frame) { displays = now }
+    }
     @Published var machines = Machines.all
     let current = Machines.current.id
 
@@ -88,6 +105,7 @@ final class SettingsModel: ObservableObject {
     /// setting a published value redraws the window whether or not it
     /// differs.
     func refresh() {
+        if tab == 6 { refreshDisplays() }
         let keys = Permissions.keys
         if keys != keysAllowed { keysAllowed = keys }
         let mic = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -513,6 +531,92 @@ private struct FollowsTab: View {
     }
 }
 
+/// Whose each connected display is. The arrangement is the one made in
+/// System Settings, drawn to scale; a display is given over by a click on
+/// it or by its row.
+private struct DisplaysTab: View {
+    @ObservedObject var model: SettingsModel
+
+    private func arrangement(in size: CGSize) -> some View {
+        let frames = model.displays.map(\.screen.frame)
+        let all = frames.reduce(frames.first ?? .zero) { $0.union($1) }
+        let k = all.width > 0 && all.height > 0
+            ? min((size.width - 24) / all.width, (size.height - 24) / all.height) : 1
+        let ox = (size.width - all.width * k) / 2, oy = (size.height - all.height * k) / 2
+        return ZStack(alignment: .topLeading) {
+            ForEach(model.displays) { d in
+                let f = d.screen.frame
+                let linux = d.owner == .linux
+                Button {
+                    model.give(d.id, to: d.owner.other)
+                } label: {
+                    VStack(spacing: 2) {
+                        Text(d.name).font(.system(size: 11, weight: .medium)).lineLimit(1)
+                        Text(linux ? "Linux" : "macOS").font(.system(size: 10))
+                    }
+                    .padding(.horizontal, 4)
+                    .frame(width: max(f.width * k - 4, 1), height: max(f.height * k - 4, 1))
+                    .foregroundStyle(linux ? Brand.accent : Color.secondary)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(linux ? Brand.accent.opacity(0.16) : Color.primary.opacity(0.06)))
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(linux ? Brand.accent : Color.primary.opacity(0.3), lineWidth: 1.5))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!choice)
+                .accessibilityLabel("\(d.name), \(linux ? "Linux" : "macOS")")
+                .accessibilityHint("Gives the display to the other system")
+                // AppKit's y grows upwards from the main screen's bottom.
+                .offset(x: ox + (f.minX - all.minX) * k + 2, y: oy + (all.maxY - f.maxY) * k + 2)
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    private func owner(_ d: ConnectedDisplay) -> Binding<Owner> {
+        Binding(get: { d.owner }, set: { model.give(d.id, to: $0) })
+    }
+
+    /// With one display there is nothing to choose: it is Linux's, and
+    /// the way to macOS is the key for that.
+    private var choice: Bool { model.displays.count > 1 }
+
+    var body: some View {
+        Form {
+            Section {
+                GeometryReader { g in arrangement(in: g.size) }
+                    .frame(height: 170)
+                    .listRowInsets(EdgeInsets())
+                if choice { ForEach(model.displays) { d in
+                    Picker(selection: owner(d)) {
+                        Text("Linux").tag(Owner.linux)
+                        Text("macOS").tag(Owner.mac)
+                    } label: {
+                        Text(d.name)
+                        let m = Screens.mode(d.screen)
+                        Text(verbatim: "\(m.width) × \(m.height)")
+                    }
+                    .pickerStyle(.segmented)
+                } }
+            } footer: {
+                Text(choice
+                     ? "With displays of both, the pointer goes from one system to the other at the edge between them, and the keys go with it. Displays are arranged in System Settings."
+                     : "One display is connected, and it shows Linux. With another connected, each can be given to Linux or left to macOS.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("A display connected for the first time goes to", selection: $model.newDisplayOwner) {
+                    Text("Linux").tag(Owner.linux)
+                    Text("macOS").tag(Owner.mac)
+                }
+                if choice { LabeledContent("The pointer's display to the other system") { Chord(key: "D") } }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
 private struct KeysTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -528,6 +632,7 @@ private struct KeysTab: View {
                 key("S", "Suspend Linux")
                 key("R", "Restart Linux")
                 key("Q", "Shut Linux down and quit")
+                key("D", "The pointer's display to the other system")
                 key("F", "Frame rate and stutter")
             } header: {
                 Text("Keys that stay with Underlay")
@@ -604,6 +709,7 @@ private struct AdvancedTab: View {
 private let pages: [(tab: Int, name: String, symbol: String)] = [
     (0, "Machine", "cpu"),
     (1, "Sharing", "folder"),
+    (6, "Displays", "display.2"),
     (2, "Follows the Mac", "arrow.triangle.2.circlepath"),
     (3, "Keys", "keyboard"),
     (5, "Machines", "externaldrive"),
@@ -674,6 +780,7 @@ private struct SettingsView: View {
                 case 2: FollowsTab(model: model)
                 case 3: KeysTab(model: model)
                 case 5: MachinesTab(model: model)
+                case 6: DisplaysTab(model: model)
                 default: AdvancedTab(model: model)
                 }
             }

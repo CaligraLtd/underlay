@@ -1,6 +1,9 @@
-// The Mac's displays as the guest's scanouts: 0 is the built-in panel, 1 the
-// first external display. A scanout keeps its number while its display is
-// away (lid closed, cable out) and is reported to the guest as disconnected.
+// The Mac's displays as the guest's scanouts. Each display belongs to Linux
+// or to macOS, as its owner was last chosen, and one that is Linux's keeps
+// its scanout: the same monitor is the same output in the guest whenever it
+// comes back, so the layout made for it there holds. Scanout 0 is the
+// built-in panel's alone. A scanout whose display is away (lid closed,
+// cable out, given to macOS) is reported to the guest as disconnected.
 import AppKit
 import CoreGraphics
 
@@ -14,10 +17,29 @@ struct ScreenMode: Equatable {
     var arg: String { "\(width)x\(height)@\(hz)" }
 }
 
+/// Which system a display shows.
+enum Owner: String {
+    case linux, mac
+
+    var other: Owner { self == .linux ? .mac : .linux }
+}
+
+/// A display that is connected now.
+struct ConnectedDisplay: Identifiable {
+    /// What the display is known by across launches and cables.
+    let id: String
+    let name: String
+    let screen: NSScreen
+    let owner: Owner
+    /// Its scanout, while it is Linux's and one is free.
+    let slot: Int?
+}
+
 enum Screens {
-    static let count = 2
+    /// As many scanouts as the guest is started with. The guest sees that
+    /// many outputs, most of them disconnected.
+    static let count = 8
     static let builtIn = 0
-    static let external = 1
     /// What the built-in panel is assumed to be when it is not online at
     /// launch (lid closed): the 14-inch panel. Corrected when it appears.
     static let builtInFallback = ScreenMode(width: 3024, height: 1964, hz: 120, widthMM: 0, heightMM: 0)
@@ -25,6 +47,18 @@ enum Screens {
 
     static func id(_ screen: NSScreen) -> CGDirectDisplayID {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
+    }
+
+    /// The display's own identity, not its place in the list macOS gives:
+    /// that order changes with cables and with which screen has the menu
+    /// bar, and a display picked by it is a different one the next time.
+    static func key(_ screen: NSScreen) -> String {
+        let d = id(screen)
+        if CGDisplayIsBuiltin(d) != 0 { return "built-in" }
+        if let uuid = CGDisplayCreateUUIDFromDisplayID(d)?.takeRetainedValue() {
+            return CFUUIDCreateString(nil, uuid) as String
+        }
+        return "display-\(CGDisplayVendorNumber(d))-\(CGDisplayModelNumber(d))-\(CGDisplaySerialNumber(d))"
     }
 
     static func mode(_ screen: NSScreen) -> ScreenMode {
@@ -52,13 +86,119 @@ enum Screens {
         return (Int((left.width * scale).rounded()), Int((width * scale).rounded()), Int((top * scale).rounded()))
     }
 
-    /// The screen on each scanout now, if any.
-    static func current() -> [Int: NSScreen] {
-        var out: [Int: NSScreen] = [:]
-        for s in NSScreen.screens {
-            let slot = CGDisplayIsBuiltin(id(s)) != 0 ? builtIn : external
-            if out[slot] == nil { out[slot] = s }
+    // What is remembered of every display seen: its owner, the scanout it
+    // had, and when it was last connected.
+    private static let storeKey = "displays"
+    private static let newOwnerKey = "newDisplayOwner"
+
+    private struct Known {
+        var owner: Owner
+        var slot: Int?
+        var seen: Double
+
+        init(_ d: [String: Any], fallback: Owner) {
+            owner = (d["owner"] as? String).flatMap(Owner.init) ?? fallback
+            slot = d["slot"] as? Int
+            seen = d["seen"] as? Double ?? 0
         }
+
+        var dictionary: [String: Any] {
+            var d: [String: Any] = ["owner": owner.rawValue, "seen": seen]
+            if let slot { d["slot"] = slot }
+            return d
+        }
+    }
+
+    /// Whose a display is when it is connected for the first time.
+    static var newOwner: Owner {
+        get { UserDefaults.standard.string(forKey: newOwnerKey).flatMap(Owner.init) ?? .linux }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: newOwnerKey) }
+    }
+
+    private static func load() -> [String: Known] {
+        let raw = UserDefaults.standard.dictionary(forKey: storeKey) as? [String: [String: Any]] ?? [:]
+        return raw.mapValues { Known($0, fallback: newOwner) }
+    }
+
+    private static func save(_ known: [String: Known]) {
+        UserDefaults.standard.set(known.mapValues(\.dictionary), forKey: storeKey)
+    }
+
+    static func setOwner(_ owner: Owner, of key: String) {
+        var known = load()
+        var k = known[key] ?? Known([:], fallback: newOwner)
+        k.owner = owner
+        known[key] = k
+        save(known)
+    }
+
+    /// The displays connected now, each with its owner and, for Linux's,
+    /// its scanout. A display keeps the scanout it had; one that never had
+    /// any takes a scanout no known display remembers, and failing that the
+    /// one of the display that has been away longest.
+    static func connected() -> [ConnectedDisplay] {
+        var known = load()
+        let before = known.mapValues(\.dictionary) as NSDictionary
+        let now = Date().timeIntervalSince1970
+        let screens = NSScreen.screens.map { (key: key($0), screen: $0) }
+        for s in screens {
+            var k = known[s.key] ?? Known([:], fallback: newOwner)
+            // Whole days: this is for telling old from recent, and a finer
+            // time would write the defaults at every look.
+            k.seen = (now / 86400).rounded(.down) * 86400
+            known[s.key] = k
+        }
+        let present = Set(screens.map(\.key))
+        var taken = Set<Int>()
+        var slots: [String: Int] = [:]
+        let linux = screens.filter { known[$0.key]!.owner == .linux }
+        for s in linux where s.key == "built-in" {
+            slots[s.key] = builtIn
+            taken.insert(builtIn)
+        }
+        for s in linux where s.key != "built-in" {
+            if let slot = known[s.key]!.slot, (1..<count).contains(slot), !taken.contains(slot) {
+                slots[s.key] = slot
+                taken.insert(slot)
+            }
+        }
+        for s in linux where slots[s.key] == nil && s.key != "built-in" {
+            let free = (1..<count).filter { !taken.contains($0) }
+            // How recently an absent display that remembers the scanout was
+            // here; never, for a scanout nobody remembers.
+            func claim(_ slot: Int) -> Double {
+                known.filter { !present.contains($0.key) && $0.value.slot == slot }.map(\.value.seen).max() ?? 0
+            }
+            guard let slot = free.min(by: { (claim($0), $0) < (claim($1), $1) }) else {
+                NSLog("Underlay: no scanout left for %@", s.screen.localizedName)
+                continue
+            }
+            for (key, k) in known where !present.contains(key) && k.slot == slot { known[key]!.slot = nil }
+            slots[s.key] = slot
+            taken.insert(slot)
+        }
+        for (key, slot) in slots { known[key]!.slot = slot }
+        if !(known.mapValues(\.dictionary) as NSDictionary).isEqual(before) { save(known) }
+        return screens.map {
+            ConnectedDisplay(id: $0.key, name: $0.screen.localizedName, screen: $0.screen,
+                             owner: known[$0.key]!.owner, slot: slots[$0.key])
+        }
+    }
+
+    /// The display on each scanout now.
+    static func current() -> [Int: ConnectedDisplay] {
+        var out: [Int: ConnectedDisplay] = [:]
+        for d in connected() { if let slot = d.slot { out[slot] = d } }
         return out
+    }
+
+    /// Whether a connected display is macOS's: Linux and macOS are then
+    /// side by side, and the pointer goes from one to the other.
+    static var mixed: Bool { connected().contains { $0.owner == .mac } }
+
+    /// The connected display a point of the Mac's desktop is on (AppKit's
+    /// coordinates).
+    static func display(at point: NSPoint) -> ConnectedDisplay? {
+        connected().first { NSMouseInRect(point, $0.screen.frame, false) }
     }
 }

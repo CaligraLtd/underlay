@@ -10,6 +10,7 @@
 // Displays, the control socket and the display channel are added to
 // underlayd's arguments here. Ctrl+Option+Command+Q stops the guest.
 import AppKit
+import Carbon.HIToolbox
 
 struct Options {
     var underlayd = ""
@@ -119,6 +120,11 @@ final class App: NSObject, NSApplicationDelegate {
     var settings: SettingsWindow?
     var escape: EscapeOverlay?
     var escapeTimer: Timer?
+    /// The display on each scanout that has a window.
+    var slotDisplay: [Int: String] = [:]
+    /// A connected display is macOS's while others are Linux's.
+    var mixed = false
+    var flipKey: HotKey?
     /// The guest's screens are put away for the settings window.
     var away = false
     var settingsFromLinux = false
@@ -170,9 +176,12 @@ final class App: NSObject, NSApplicationDelegate {
         InputTranslator.onModifiers = { [weak self] in self?.modifiers($0) }
         hotKey = HotKey { [weak self] in
             guard let self else { return }
-            // In front with the guest showing: to macOS. Else: to Linux.
-            if NSApp.isActive, !away { hideEscape(); NSApp.hide(nil) } else { goToLinux() }
+            // In front with the guest showing: to macOS. So too with the
+            // pointer on a display of macOS's beside Linux's. Else: to Linux.
+            let beside = mixed && !NSApp.isHidden && !windows.isEmpty
+            if !away, NSApp.isActive || beside { hideEscape(); NSApp.hide(nil) } else { goToLinux() }
         }
+        flipKey = HotKey(key: kVK_ANSI_D, id: 2) { [weak self] in self?.flipDisplayUnderPointer() }
         do {
             display = try DisplayChannel()
         } catch {
@@ -311,11 +320,13 @@ final class App: NSObject, NSApplicationDelegate {
         DiskLock.shared.show = { [weak self] in self?.showSettings(tab: 0) }
         _ = Media.shared
 
+        // Launching is asking for Linux: it has a display to come up on.
+        if !options.windowed { giveLinuxADisplay() }
         let screens = Screens.current()
         var args: [String] = []
         for slot in 0..<Screens.count {
             let fallback = slot == Screens.builtIn ? Screens.builtInFallback : Screens.externalFallback
-            let mode = screens[slot].map(Screens.mode) ?? fallback
+            let mode = (screens[slot]?.screen).map(Screens.mode) ?? fallback
             modes[slot] = mode
             args += ["--display", mode.arg + (screens[slot] == nil ? ",off" : "")]
         }
@@ -384,7 +395,7 @@ final class App: NSObject, NSApplicationDelegate {
     func sendNotches() {
         let screens = Screens.current()
         for slot in 0..<Screens.count {
-            let n = options.windowed ? nil : screens[slot].flatMap(Screens.notch)
+            let n = options.windowed ? nil : (screens[slot]?.screen).flatMap(Screens.notch)
             control.send(Proto.notch(scanout: UInt32(slot), x: UInt32(n?.x ?? 0), y: 0,
                                      width: UInt32(n?.width ?? 0), height: UInt32(n?.height ?? 0)))
             if let n { NSLog("Underlay: scanout %d notch %dx%d at %d", slot, n.width, n.height, n.x) }
@@ -394,13 +405,18 @@ final class App: NSObject, NSApplicationDelegate {
     /// Gives every present screen a window and tells the guest which
     /// scanouts have a display, at what mode.
     func syncScreens(initial: Bool = false) {
-        let screens = Screens.current()
+        let displays = Screens.connected()
+        var screens: [Int: ConnectedDisplay] = [:]
+        for d in displays { if let slot = d.slot { screens[slot] = d } }
         var changes: [Proto.DisplayState] = []
+        mixed = displays.contains { $0.owner == .mac }
         for slot in 0..<Screens.count {
-            let screen = screens[slot]
-            if let screen {
+            if let shown = screens[slot] {
+                let screen = shown.screen
                 let mode = Screens.mode(screen)
-                if let w = windows[slot], w.screen != screen {
+                // By the display's identity: a window that is hidden with
+                // the app has no screen to compare.
+                if windows[slot] != nil, slotDisplay[slot] != shown.id {
                     close(slot)
                 }
                 if windows[slot] == nil {
@@ -411,11 +427,16 @@ final class App: NSObject, NSApplicationDelegate {
                 } else if modes[slot] != mode {
                     windows[slot]!.cover(screen)
                     changes.append(state(slot, mode, on: true))
+                } else if !options.windowed, windows[slot]!.frame != screen.frame {
+                    // The same display at another place in the arrangement.
+                    windows[slot]!.cover(screen)
                 }
+                slotDisplay[slot] = shown.id
                 modes[slot] = mode
                 NSLog("Underlay: scanout %d on %@ at %@", slot, screen.localizedName, mode.arg)
             } else if windows[slot] != nil {
                 close(slot)
+                slotDisplay[slot] = nil
                 changes.append(state(slot, modes[slot]!, on: false))
                 NSLog("Underlay: scanout %d disconnected", slot)
             }
@@ -429,7 +450,107 @@ final class App: NSObject, NSApplicationDelegate {
             windows.values.forEach { $0.orderOut(nil) }
             return
         }
+        if windows.isEmpty, !options.windowed, !initial, !NSApp.isHidden {
+            // Linux's last display went to macOS, or was unplugged with
+            // only macOS's left: that is being on macOS.
+            releasePointer()
+            NSApp.hide(nil)
+            return
+        }
+        // With the pointer on a display of macOS's, a change of screens
+        // does not bring it over.
+        if mixed, !NSApp.isActive, !initial { return }
         takeInput()
+    }
+
+    /// Makes sure Linux has a display to show on: with every connected one
+    /// given to macOS, the one the pointer is on becomes Linux's. Asking for
+    /// Linux is the only thing that does this.
+    func giveLinuxADisplay() {
+        let displays = Screens.connected()
+        guard !displays.isEmpty, !displays.contains(where: { $0.owner == .linux }) else { return }
+        let here = Screens.display(at: NSEvent.mouseLocation) ?? displays[0]
+        NSLog("Underlay: every display was macOS's; %@ is Linux's now", here.name)
+        Screens.setOwner(.linux, of: here.id)
+    }
+
+    /// Gives the display to the other system and has the guest see it come
+    /// or go.
+    func setOwner(_ owner: Owner, of display: String) {
+        Screens.setOwner(owner, of: display)
+        let had = capture.on
+        // The Mac's cursor may be parked on the display that is leaving.
+        if had { releasePointer() }
+        syncScreens()
+        if had, !windows.isEmpty, NSApp.isActive, !NSApp.isHidden { takePointer() }
+    }
+
+    /// Ctrl-Opt-Cmd-D: the display the pointer is on goes to the other
+    /// system. In Linux that is the display the guest's cursor is on.
+    func flipDisplayUnderPointer() {
+        // With one display there is nothing to give: H is the way to macOS.
+        guard !options.windowed, !away, !NSApp.isHidden, NSScreen.screens.count > 1 else { return }
+        if NSApp.isActive, capture.on {
+            let latest = windows.max { $0.value.view.overlay.moved < $1.value.view.overlay.moved }
+            guard let slot = latest?.key ?? windows.keys.first, let id = slotDisplay[slot] else { return }
+            setOwner(.mac, of: id)
+        } else if let d = Screens.display(at: NSEvent.mouseLocation) {
+            setOwner(d.owner.other, of: d.id)
+            if d.owner == .mac, let w = windows.values.first(where: { $0.screen == d.screen }) {
+                // It is Linux's now and the pointer is on it.
+                enterFromMac(w, at: w.view.convert(w.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil))
+            }
+        }
+    }
+
+    // MARK: Linux and macOS side by side
+
+    /// How hard the pointer has been pushed against the edge of a display of
+    /// Linux's that has one of macOS's beyond it.
+    private var edgePressure: CGFloat = 0
+
+    /// Pointer motion while the guest has the pointer. The guest's cursor
+    /// stops at the edge of its outputs; pushed on against an edge with a
+    /// display of macOS's behind it, the pointer goes over to macOS there.
+    func pointerMoved(dx: CGFloat, dy: CGFloat) {
+        guard mixed, capture.on, !options.windowed else { return }
+        guard let w = windows.values.max(by: { $0.view.overlay.moved < $1.view.overlay.moved }),
+              let hot = w.view.overlay.hotSpot() else { return }
+        let picture = w.view.tiles.rect(in: w.view.bounds)
+        // The view's y grows upwards; an event's dy grows downwards.
+        var out = CGVector.zero
+        if hot.x <= picture.minX + 1.5, dx < 0 { out.dx = -1 }
+        if hot.x >= picture.maxX - 1.5, dx > 0 { out.dx = 1 }
+        if hot.y >= picture.maxY - 1.5, dy < 0 { out.dy = 1 }
+        if hot.y <= picture.minY + 1.5, dy > 0 { out.dy = -1 }
+        guard out != .zero else {
+            edgePressure = 0
+            return
+        }
+        edgePressure += (out.dx != 0 ? abs(dx) : 0) + (out.dy != 0 ? abs(dy) : 0)
+        // A deliberate push, not a pointer that came to rest at the edge.
+        guard edgePressure > 24 else { return }
+        let at = w.convertPoint(toScreen: w.view.convert(hot, to: nil))
+        let beyond = NSPoint(x: at.x + out.dx * 3, y: at.y + out.dy * 3)
+        guard let there = Screens.display(at: beyond), there.owner == .mac else { return }
+        edgePressure = 0
+        NSLog("Underlay: the pointer goes over to macOS on %@", there.name)
+        releasePointer(at: globalPoint(beyond))
+        // The keys follow: the app before this one has them.
+        NSApp.deactivate()
+    }
+
+    /// The Mac's pointer came onto a display of Linux's while macOS had it:
+    /// Linux takes it there, and the keys with it.
+    func enterFromMac(_ w: ScreenWindow, at point: NSPoint) {
+        guard mixed, !options.windowed, !away, !NSApp.isHidden, !NSApp.isActive, !capture.on,
+              vm?.isRunning == true else { return }
+        NSLog("Underlay: the pointer comes over to Linux")
+        // The guest's cursor to where the Mac's came in, by the absolute
+        // pointer; the touchpad carries on from there.
+        w.view.input.move(to: point, in: w.view.tiles.rect(in: w.view.bounds))
+        w.makeKey()
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// What shows is what gets the keys: while the guest's screens cover
@@ -483,10 +604,10 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     /// macOS takes the pointer back, its cursor where the guest's was.
-    func releasePointer() {
+    func releasePointer(at place: CGPoint? = nil) {
         guard capture.on else { return }
         let latest = windows.values.max { $0.view.overlay.moved < $1.view.overlay.moved }
-        let point = latest.flatMap { w in
+        let point = place ?? latest.flatMap { w in
             w.view.overlay.hotSpot().map { globalPoint(w.convertPoint(toScreen: w.view.convert($0, to: nil))) }
         }
         capture.end(at: point)
@@ -549,6 +670,8 @@ final class App: NSObject, NSApplicationDelegate {
             self?.sendInput(device, events)
         }
         let win = ScreenWindow(screen: screen, input: input, capture: capture, covering: !options.windowed)
+        win.view.onCapturedMotion = { [weak self] dx, dy in self?.pointerMoved(dx: dx, dy: dy) }
+        win.view.onEntered = { [weak self, weak win] point in win.map { self?.enterFromMac($0, at: point) } }
         let pacer = Pacer(scanout: UInt32(slot), view: win.view) { [weak self] in self?.control.send($0) }
         pacers[slot] = pacer
         win.view.overlay.show(capture.on)
@@ -589,7 +712,7 @@ final class App: NSObject, NSApplicationDelegate {
         // The list of these has done its work, or was not wanted.
         escapeTimer?.invalidate()
         escapeTimer = nil
-        let ours: Set<UInt16> = [0x0C, 0x04, 0x2B, 0x01, 0x0F, 0x03, 0x11]
+        let ours: Set<UInt16> = [0x0C, 0x04, 0x2B, 0x01, 0x0F, 0x03, 0x11, 0x02]
         guard ours.contains(e.keyCode) else { return false }
         // A held chord repeats; one press is one act.
         guard !e.isARepeat else { return true }
@@ -615,6 +738,9 @@ final class App: NSObject, NSApplicationDelegate {
             toggleHUD()
         case 0x11:
             toggleTrace()
+        case 0x02:
+            hideEscape()
+            flipDisplayUnderPointer()
         default:
             return false
         }

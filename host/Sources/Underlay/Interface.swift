@@ -165,6 +165,7 @@ extension App: NSMenuDelegate {
             s.model.onHUD = { [weak self] in self?.windows.keys.forEach { self?.showHUD($0) } }
             s.model.onRestart = { [weak self] in self?.restartGuest() }
             s.model.onLogs = { [weak self] in self?.showLogs() }
+            s.model.onDisplays = { [weak self] in self?.syncScreens() }
             s.model.onOpen = { [weak self] in self?.open(machine: $0) }
             s.onClose = { [weak self] in self?.settingsClosed() }
             settings = s
@@ -224,6 +225,12 @@ extension App: NSMenuDelegate {
             settingsFromLinux = true
             settings?.window.close()
         } else {
+            if !options.windowed {
+                // Asked for, Linux shows: on the pointer's display if every
+                // one was given to macOS, and on whatever came while away.
+                giveLinuxADisplay()
+                syncScreens()
+            }
             NSApp.activate(ignoringOtherApps: true)
         }
     }
@@ -231,6 +238,9 @@ extension App: NSMenuDelegate {
     /// The guest's screens are in front again.
     func cameBack() {
         guard !away else { return }
+        // Every one of them: unhiding is left to bring back only what it
+        // remembers, and with several displays that has not been all.
+        windows.values.forEach { $0.orderFront(nil) }
         if sleep.manual {
             sleep.manual = false
             control?.send(Proto.wake())

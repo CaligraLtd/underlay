@@ -43,6 +43,16 @@ final class ScreenView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Motion while the guest has the pointer, as the event gives it.
+    var onCapturedMotion: ((CGFloat, CGFloat) -> Void)?
+    /// The Mac's pointer came onto the view, at this point of it.
+    var onEntered: ((NSPoint) -> Void)?
+
+    // Told also while another app is active (the tracking area below):
+    // with a display of macOS's beside this one, the pointer coming over
+    // is what makes the app active.
+    override func mouseEntered(with e: NSEvent) { onEntered?(convert(e.locationInWindow, from: nil)) }
+
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     /// The guest's cursor as the host's, while macOS has the pointer: it
@@ -89,7 +99,7 @@ final class ScreenView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeAlways, .inVisibleRect, .cursorUpdate], owner: self))
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect, .cursorUpdate], owner: self))
     }
 
     override func layout() {
@@ -105,6 +115,7 @@ final class ScreenView: NSView {
             // front, and the parked cursor never moves to ask again.
             if NSCursor.current != blank { blank.set() }
             capture.moved(e, scale: Double(window?.backingScaleFactor ?? 2))
+            onCapturedMotion?(e.deltaX, e.deltaY)
         } else {
             input.move(to: convert(e.locationInWindow, from: nil), in: tiles.rect(in: bounds))
         }

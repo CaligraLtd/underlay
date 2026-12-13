@@ -301,11 +301,32 @@ monitor about as often as with the lid open. Supporting only the built-in
 panel would postpone the everyday desk setup. Supporting only an external
 monitor would postpone the notch and ProMotion.
 
-**Decision.** Both are supported by the same display path. The host
-window follows the active screen, the guest receives a display hot-plug
-event when it changes, and each display is paced at its own refresh rate.
-With the lid closed, the guest's lid switch reports closed and logind is
-configured to ignore it while docked.
+**Decision.** Both are supported by the same display path, for as many
+displays as are connected. Each display belongs to Linux or to macOS, as
+chosen in the settings or with Ctrl-Option-Cmd-D for the display the
+pointer is on; one seen for the first time is Linux's unless the settings
+say otherwise. A display is known by its own identity, not by its place
+in the list macOS gives, and keeps the guest output it had, so a layout
+made for it in the guest holds when it comes back. The guest is started
+with eight outputs and sees a display come or go as a hot-plug; each is
+paced at its own refresh rate. With the lid closed, the guest's lid
+switch reports closed and logind is configured to ignore it while docked.
+
+Being in Linux or on macOS is a separate matter from whose the displays
+are, and only asking for Linux changes it: a display connected while on
+macOS shows nothing of Linux until then. Asked for with every display
+given to macOS, Linux takes the one the pointer is on. With a single
+display connected there is no choice to make: it shows Linux, and the
+settings offer none.
+
+With displays of both, the two systems are side by side. The guest's
+cursor stops at the edge of its outputs; pushed on against an edge that
+has a display of macOS's beyond it in the Mac's arrangement, the pointer
+is given to macOS there and the app stops being the active one, so the
+keys follow. The Mac's pointer coming onto a display of Linux's does the
+reverse: the guest's cursor is put where it came in and the app takes
+the pointer and the keys. Ctrl-Option-Cmd-H still puts every display
+back to macOS, from either side.
 
 ---
 
