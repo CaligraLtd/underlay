@@ -933,11 +933,29 @@ private struct SetupPage: View {
     @ObservedObject var model: LibraryModel
     let setup: LibraryModel.Setup
 
+    /// "Downloading Fedora 45, 212 of 678 MB": what, and how far.
+    private var said: (what: String, detail: String) {
+        let parts = setup.status.components(separatedBy: ", ")
+        return (parts[0], parts.dropFirst().joined(separator: ", "))
+    }
+
+    private func bar(_ fraction: Double) -> some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.raised)
+                Capsule().fill(Theme.accent)
+                    .frame(width: max(8, g.size.width * min(1, max(0, fraction))))
+                    .shadow(color: Theme.accent.opacity(0.5), radius: 6)
+                    .animation(.easeOut(duration: 0.5), value: fraction)
+            }
+        }
+        .frame(height: 6)
+    }
+
     var body: some View {
         let m = model.machines.first { $0.id == setup.machine }
         let name = m?.name ?? "Linux"
         let first = setup.phase == .firstBoot
-        let what = setup.desktop == .none ? "Finishing up" : "Installing \(setup.desktop.title)"
         VStack(alignment: .leading, spacing: 20) {
             PageHead(distro: m?.distro, name: name,
                      line: setup.imported ? "From a disk image" : setup.desktop == .none ? setup.source : "\(setup.source) with \(setup.desktop.title)",
@@ -950,50 +968,62 @@ private struct SetupPage: View {
                 }
             }
             Rectangle().fill(Theme.line).frame(height: 1)
-            HStack(alignment: .top, spacing: 28) {
-                VStack(alignment: .leading, spacing: 12) {
-                    ZStack {
-                        if first, let live = model.previews[setup.machine] {
-                            ScreenPreview(image: live, distro: m?.distro)
-                        } else {
-                            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.surface)
-                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
-                            VStack(spacing: 16) {
-                                DistroMark(distro: m?.distro, size: 56)
-                                if case .failed(let why) = setup.phase {
-                                    Text(why).font(.system(size: 13)).foregroundStyle(Theme.red).multilineTextAlignment(.center)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                    Button("Try again") { model.prepare() }.ubutton(.primary).keyboardShortcut(.defaultAction)
-                                } else if first {
-                                    ProgressView().controlSize(.small)
-                                    Text("Starting \(name)").font(.system(size: 13)).foregroundStyle(Theme.text2)
-                                } else {
-                                    ProgressView(value: setup.progress).progressViewStyle(.linear).tint(Theme.accent).frame(width: 260)
-                                    Text(setup.status).font(.system(size: 13)).foregroundStyle(Theme.text2).monospacedDigit().lineLimit(1)
-                                }
-                            }
-                            .padding(24)
+            Group {
+                if first {
+                    // Linux itself, live, as large as the page has room for.
+                    VStack(spacing: 14) {
+                        ZStack {
+                            ScreenPreview(image: model.previews[setup.machine], distro: m?.distro)
+                            if model.previews[setup.machine] == nil { ProgressView().controlSize(.small).offset(y: 52) }
+                        }
+                        .frame(width: 640, height: 416)
+                        .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
+                        HStack(spacing: 9) {
+                            ProgressView().controlSize(.small).scaleEffect(0.75)
+                            Text(setup.desktop == .none ? "Finishing up" : "Installing \(setup.desktop.title)")
+                                .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text)
+                            Text("This is \(name), live. Jump in any time.").font(.system(size: 13.5)).foregroundStyle(Theme.text2)
                         }
                     }
-                    .frame(width: 440, height: 275)
-                    if case .failed = setup.phase {} else {
-                        Note(first ? "\(what). This is \(name), live. Jump in any time." : "\(name) starts as soon as its disk is here.")
+                } else if case .failed(let why) = setup.phase {
+                    VStack(spacing: 14) {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 30)).foregroundStyle(Theme.red)
+                        Text("\(name) couldn't be set up").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.text)
+                        Text(why).font(.system(size: 13.5)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 460)
+                        Button("Try again") { model.prepare() }.ubutton(.primary, .large).keyboardShortcut(.defaultAction).padding(.top, 6)
                     }
-                }
-                Card(padding: 16) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("One permission").font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text)
-                        Note("Let ⌘Tab, ⌘Space and Mission Control work inside Linux. macOS lists it under Accessibility.")
-                        if model.keysAllowed {
-                            Label("Allowed", systemImage: "checkmark").font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.green)
-                        } else {
-                            Button("Allow") { Permissions.askKeys() }.ubutton(.secondary)
+                } else {
+                    VStack(spacing: 0) {
+                        DistroMark(distro: m?.distro, size: 76)
+                        Text(said.what).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 22)
+                        Text("\(name) starts by itself when this is done.")
+                            .font(.system(size: 13.5)).foregroundStyle(Theme.text2).padding(.top, 6)
+                        bar(setup.progress).frame(width: 440).padding(.top, 28)
+                        HStack {
+                            Text(said.detail)
+                            Spacer()
+                            Text("\(Int(setup.progress * 100))%")
                         }
+                        .font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text2).monospacedDigit()
+                        .frame(width: 440).padding(.top, 10)
                     }
+                    .padding(.bottom, 30)
                 }
             }
-            .padding(.top, 4)
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !model.keysAllowed {
+                Card {
+                    HStack(spacing: 12) {
+                        Image(systemName: "keyboard").font(.system(size: 14)).foregroundStyle(Theme.accent)
+                        (Text("While you wait: ").fontWeight(.semibold).foregroundColor(Theme.text)
+                         + Text("let ⌘Tab and ⌘Space work inside Linux.").foregroundColor(Theme.text2)).font(.system(size: 13))
+                        Spacer(minLength: 0)
+                        Button("Allow") { Permissions.askKeys() }.ubutton(.secondary, .small)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                }
+            }
         }
         .padding(.horizontal, 32).padding(.top, 26).padding(.bottom, 24)
     }
