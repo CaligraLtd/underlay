@@ -199,6 +199,7 @@ enum Screens {
     /// The connected display a point of the Mac's desktop is on (AppKit's
     /// coordinates).
     static func display(at point: NSPoint) -> ConnectedDisplay? {
-        connected().first { NSMouseInRect(point, $0.screen.frame, false) }
+        // Its top row and right column too, which a rectangle leaves out.
+        connected().first { $0.screen.frame.insetBy(dx: -0.5, dy: -0.5).contains(point) }
     }
 }

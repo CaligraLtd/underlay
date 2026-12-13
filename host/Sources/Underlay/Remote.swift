@@ -42,6 +42,19 @@ final class Remote {
             app.onboarding?.fill(name: w[1], password: w[2], desktop: w.count > 3 ? Desktop(name: w[3]) ?? .none : .none)
         case "settings": app.showSettings(tab: w.count > 1 ? Int(w[1]) : nil)
         case "linux": app.goToLinux()
+        case "displays":
+            for d in Screens.connected() {
+                NSLog("Underlay: display %@ (%@) is %@'s, scanout %@", d.name, d.id, d.owner.rawValue,
+                      d.slot.map(String.init) ?? "none")
+            }
+            NSLog("Underlay: app active %d, hidden %d, pointer with the guest %d, windows %d", NSApp.isActive ? 1 : 0,
+                  NSApp.isHidden ? 1 : 0, app.capture.on ? 1 : 0, app.windows.count)
+        case "owner" where w.count >= 3:
+            // A display by a word of its name, given to linux or mac.
+            if let d = Screens.connected().first(where: { $0.name.hasSuffix(w[1]) }), let o = Owner(rawValue: w[2]) {
+                app.setOwner(o, of: d.id)
+            }
+        case "flip": app.flipDisplayUnderPointer()
         case "mac": NSApp.hide(nil)
         case "suspend": app.suspendGuest()
         case "restart": app.restartGuest()

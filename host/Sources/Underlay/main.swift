@@ -124,6 +124,8 @@ final class App: NSObject, NSApplicationDelegate {
     var slotDisplay: [Int: String] = [:]
     /// A connected display is macOS's while others are Linux's.
     var mixed = false
+    /// The app of macOS's that was last the active one.
+    var lastOther: NSRunningApplication?
     var flipKey: HotKey?
     /// The guest's screens are put away for the settings window.
     var away = false
@@ -182,6 +184,12 @@ final class App: NSObject, NSApplicationDelegate {
             if !away, NSApp.isActive || beside { hideEscape(); NSApp.hide(nil) } else { goToLinux() }
         }
         flipKey = HotKey(key: kVK_ANSI_D, id: 2) { [weak self] in self?.flipDisplayUnderPointer() }
+        lastOther = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
+                                                          object: nil, queue: .main) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if let app, app != .current { self?.lastOther = app }
+        }
         do {
             display = try DisplayChannel()
         } catch {
@@ -491,8 +499,8 @@ final class App: NSObject, NSApplicationDelegate {
         // With one display there is nothing to give: H is the way to macOS.
         guard !options.windowed, !away, !NSApp.isHidden, NSScreen.screens.count > 1 else { return }
         if NSApp.isActive, capture.on {
-            let latest = windows.max { $0.value.view.overlay.moved < $1.value.view.overlay.moved }
-            guard let slot = latest?.key ?? windows.keys.first, let id = slotDisplay[slot] else { return }
+            let latest = cursorWindow().flatMap { w in windows.first { $0.value === w }?.key }
+            guard let slot = latest ?? windows.keys.first, let id = slotDisplay[slot] else { return }
             setOwner(.mac, of: id)
         } else if let d = Screens.display(at: NSEvent.mouseLocation) {
             setOwner(d.owner.other, of: d.id)
@@ -514,15 +522,14 @@ final class App: NSObject, NSApplicationDelegate {
     /// display of macOS's behind it, the pointer goes over to macOS there.
     func pointerMoved(dx: CGFloat, dy: CGFloat) {
         guard mixed, capture.on, !options.windowed else { return }
-        guard let w = windows.values.max(by: { $0.view.overlay.moved < $1.view.overlay.moved }),
-              let hot = w.view.overlay.hotSpot() else { return }
+        guard let w = cursorWindow(), let hot = w.view.overlay.hotSpot() else { return }
         let picture = w.view.tiles.rect(in: w.view.bounds)
         // The view's y grows upwards; an event's dy grows downwards.
         var out = CGVector.zero
-        if hot.x <= picture.minX + 1.5, dx < 0 { out.dx = -1 }
-        if hot.x >= picture.maxX - 1.5, dx > 0 { out.dx = 1 }
-        if hot.y >= picture.maxY - 1.5, dy < 0 { out.dy = 1 }
-        if hot.y <= picture.minY + 1.5, dy > 0 { out.dy = -1 }
+        if hot.x <= picture.minX + 3, dx < 0 { out.dx = -1 }
+        if hot.x >= picture.maxX - 3, dx > 0 { out.dx = 1 }
+        if hot.y >= picture.maxY - 3, dy < 0 { out.dy = 1 }
+        if hot.y <= picture.minY + 3, dy > 0 { out.dy = -1 }
         guard out != .zero else {
             edgePressure = 0
             return
@@ -536,8 +543,11 @@ final class App: NSObject, NSApplicationDelegate {
         edgePressure = 0
         NSLog("Underlay: the pointer goes over to macOS on %@", there.name)
         releasePointer(at: globalPoint(beyond))
-        // The keys follow: the app before this one has them.
-        NSApp.deactivate()
+        // The keys follow: the app that had them before this one has them
+        // again. Only stepping down leaves this app the active one.
+        let other = lastOther.flatMap { $0.isTerminated ? nil : $0 }
+            ?? NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first
+        if other?.activate() != true { NSApp.deactivate() }
     }
 
     /// The Mac's pointer came onto a display of Linux's while macOS had it:
@@ -603,11 +613,18 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The window the guest's cursor is on: of those whose output has a
+    /// cursor, the one where it moved last. The guest takes the cursor off
+    /// an output it has left, and that too arrives as news of that output.
+    func cursorWindow() -> ScreenWindow? {
+        windows.values.filter { $0.view.overlay.hotSpot() != nil }
+            .max { $0.view.overlay.moved < $1.view.overlay.moved }
+    }
+
     /// macOS takes the pointer back, its cursor where the guest's was.
     func releasePointer(at place: CGPoint? = nil) {
         guard capture.on else { return }
-        let latest = windows.values.max { $0.view.overlay.moved < $1.view.overlay.moved }
-        let point = place ?? latest.flatMap { w in
+        let point = place ?? cursorWindow().flatMap { w in
             w.view.overlay.hotSpot().map { globalPoint(w.convertPoint(toScreen: w.view.convert($0, to: nil))) }
         }
         capture.end(at: point)
@@ -678,7 +695,9 @@ final class App: NSObject, NSApplicationDelegate {
         display.setLayer(win.view.tiles, pacer: pacer, overlay: win.view.overlay, for: UInt32(slot))
         windows[slot] = win
         showHUD(slot)
-        win.makeKeyAndOrderFront(nil)
+        // Not while on macOS: showing a window would bring the app back.
+        // Coming back to Linux shows every one of them.
+        if !NSApp.isHidden { win.makeKeyAndOrderFront(nil) }
     }
 
     /// The stutter figures over a screen, as the "hud" default says.
