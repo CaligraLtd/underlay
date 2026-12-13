@@ -74,7 +74,8 @@ top-level directory.
 | `guest/kernel` | The `linux-underlay` package: Arch Linux ARM's kernel recipe with Underlay's configuration and patches |
 | `guest/underlay-agent` | The package for the agent, its systemd service and its initcpio hook |
 | `guest/underlay-guest` | The package that holds the guest's configuration |
-| `guest/image` | The image builder, which installs Arch Linux ARM onto a disk from inside a VM |
+| `guest/image` | The image builder, which installs Arch Linux ARM, or another distribution's own image, onto a disk from inside a VM |
+| `guest/kit` | The guest kit: what a guest that is not Arch has of Underlay, and how it gets it |
 | `patches/` | The patch series for libkrun, virglrenderer and Mesa, described in [patches.md](patches.md) |
 | `vendor/build.sh` | Fetches those projects at pinned commits, applies the patches and builds them into `target/vendor/` |
 | `dist/` | Entitlements, code signing, and the scripts that build the image, the app bundle, the disk image and a release |
@@ -82,8 +83,9 @@ top-level directory.
 
 ## The guest
 
-A machine's disk holds a stock Arch Linux ARM installation. Three
-packages are added to it:
+A machine is Arch Linux, Fedora, Ubuntu or Debian, or a system from a
+disk image the user imported. An Arch machine's disk holds a stock Arch
+Linux ARM installation. Three packages are added to it:
 
 | Package | Contents |
 |---|---|
@@ -91,9 +93,19 @@ packages are added to it:
 | `underlay-agent` | The agent, its service and the initcpio hook that unlocks an encrypted disk |
 | `underlay-guest` | Configuration: OpenGL through Zink, host-paced page flips, disk growth, share mounts, the first-boot service and boot-time tuning |
 
+A machine of another distribution holds that distribution's official
+cloud image, unchanged in layout. The same three packages reach it as the
+guest kit (`guest/kit`): their contents without what only Arch uses, the
+kernel's modules, and an installer script. The app shares the kit
+read-only under the tag `underlay-kit`. `underlay-kit.service` runs before
+udev and module loading, mounts the share, and runs the kit's `install`,
+which does nothing when `/etc/underlay/kit-version` matches. On a system
+with SELinux it also labels its files and loads the few policy rules in
+`guest/kit/underlay.cil`.
+
 ### Boot
 
-The guest boots through libkrun's embedded EDK2 firmware and systemd-boot
+An Arch guest boots through libkrun's embedded EDK2 firmware and systemd-boot
 from its own EFI system partition, as a physical machine would. The
 kernel belongs to the guest and is updated by pacman.
 
@@ -107,8 +119,13 @@ boot. The ESP is mounted at `/boot` by `underlay-esp.service` instead of
 a mount unit, and `var-lib-machines.mount` is masked. The comments in
 `guest/underlay-guest` explain both.
 
-For kernel development, `underlayd --kernel Image [--initrd FILE]` skips
-the firmware and loads a kernel directly.
+A machine of another distribution boots the app's kernel directly:
+`underlayd --kernel Image --cmdline ...`, with no firmware and no
+initramfs. The kernel is the one the image builder uses, unpacked from
+the bundle. `machine.json` holds what the kernel is told: the root
+partition, its file system and subvolume, and the security module to
+start (`lsm=landlock,yama,selinux` or `apparmor`). The same option serves
+kernel development on Arch.
 
 ### Disk
 
@@ -116,7 +133,9 @@ The disk is a sparse file with a GPT partition table: an EFI system
 partition and a root partition of the discoverable arm64 type. It takes
 only the space in use. When the file is enlarged on the Mac,
 `systemd-repart` extends the root partition and `systemd-growfs` extends
-the filesystem at the next boot.
+the filesystem at the next boot. On another distribution the disk keeps
+the image's layout, and the kit's service grows the root partition and
+its file system (ext4, btrfs or XFS) when the root is the last partition.
 
 ## Display
 
@@ -437,8 +456,9 @@ its full size until the guest's next `fstrim`.
 ### Machines
 
 A machine is one Linux installation. Its directory holds the disk image
-and `machine.json`, which stores the name, processor count, memory, disk
-size and shared folders. The Machines tab of the settings creates,
+and `machine.json`, which stores the name, the distribution, the desktop,
+the kernel arguments of a machine that boots directly, processor count,
+memory, disk size and shared folders. The Machines tab of the settings creates,
 renames, duplicates and deletes machines. A duplicate is an APFS clone
 and takes no additional space until the two diverge. One machine runs at
 a time.
@@ -465,8 +485,23 @@ builder:
    bundled packages
 4. installs systemd-boot
 
-The result is kept as `base.img`, so further machines are clones of it
-and need no network. A base image older than a month is rebuilt when the
+For another distribution the builder runs `guest/image/import-image.sh`
+instead, which:
+
+1. downloads the distribution's cloud image and its checksum file
+2. verifies the checksum file's signature against the keys in
+   `guest/image/keys` (Fedora and Ubuntu sign theirs; Debian's is
+   unsigned and is trusted to HTTPS), and the image against the checksum
+3. writes the image to the disk with `qemu-img`
+4. finds the root file system, installs the guest kit into it, removes
+   the distribution's kernels and cloud-init's first-boot work
+5. relabels the files it wrote where the system uses SELinux
+6. writes `machine.conf`: the system's name and the kernel arguments
+
+A disk image of the user's goes through steps 3 to 6.
+
+The result is kept as `base.img` (`base-fedora.img` and so on), so
+further machines are clones of it and need no network. A base image older than a month is rebuilt when the
 next machine is created.
 
 A bundle can instead carry a finished image, compressed with LZFSE, in
@@ -476,6 +511,7 @@ which case the first run needs no network.
 
 When no machine exists, the app shows a window that collects:
 
+- which Linux: a distribution, or a disk image to import
 - the Linux account name and password
 - the desktop to install
 - the Accessibility and microphone permissions
@@ -488,7 +524,7 @@ no account asks for one on the console.
 ### Desktop setup
 
 `firstboot` runs `/usr/lib/underlay/setup-desktop` with the chosen
-desktop. It installs the following from Arch's repositories:
+desktop. On Arch it installs the following from Arch's repositories:
 
 | Choice | Installed |
 |---|---|
@@ -497,6 +533,12 @@ desktop. It installs the following from Arch's repositories:
 | Hyprland | Hyprland with a complete starting configuration, started the same way |
 | GNOME | GNOME with GDM, because GNOME Shell requires a session that logind classifies as graphical |
 | None | Nothing further |
+
+On the other distributions it installs the distribution's own desktop
+groups and a browser: `@gnome-desktop` or `@kde-desktop` on Fedora,
+followed by the switch to the Workstation or KDE edition;
+`ubuntu-desktop-minimal` or `kubuntu-desktop` on Ubuntu; `gnome-core` or
+`kde-plasma-desktop` on Debian. Hyprland is offered on Arch only.
 
 A starting configuration is written to the account's home directory only
 where the desktop's defaults do not suit the machine. Existing files are
@@ -513,7 +555,11 @@ the guest. At boot, `underlay-repo.service` copies it to
 `/var/lib/underlay/repo` if it has changed, and the `[underlay]` section
 of `pacman.conf` points there.
 
-Installing a newer version of the app therefore updates the guest's
+A guest of another distribution has no repository. It takes the same
+packages as the guest kit at its next start, as described under
+[The guest](#the-guest).
+
+Installing a newer version of the app therefore updates an Arch guest's
 packages at the next `pacman -Syu`. The local copy keeps pacman working
 when the share is unavailable.
 

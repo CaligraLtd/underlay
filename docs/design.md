@@ -13,34 +13,35 @@ the harness described in [benchmarking.md](benchmarking.md).
 **Platform**
 
 1. [The guest is stock Arch Linux ARM, booted by EFI](#the-guest-is-stock-arch-linux-arm-booted-by-efi)
-2. [The platform exposes standard Linux interfaces only](#the-platform-exposes-standard-linux-interfaces-only)
-3. [The VMM is built on libkrun 1.19](#the-vmm-is-built-on-libkrun-119)
-4. [A guest agent handles what no device covers](#a-guest-agent-handles-what-no-device-covers)
-5. [The desktop is installed at first run](#the-desktop-is-installed-at-first-run)
+2. [Other distributions run their own image on the app's kernel](#other-distributions-run-their-own-image-on-the-apps-kernel)
+3. [The platform exposes standard Linux interfaces only](#the-platform-exposes-standard-linux-interfaces-only)
+4. [The VMM is built on libkrun 1.19](#the-vmm-is-built-on-libkrun-119)
+5. [A guest agent handles what no device covers](#a-guest-agent-handles-what-no-device-covers)
+6. [The desktop is installed at first run](#the-desktop-is-installed-at-first-run)
 
 **Graphics**
 
-6. [Vulkan through Venus and KosmicKrisp](#vulkan-through-venus-and-kosmickrisp)
-7. [Frames reach the app as IOSurfaces](#frames-reach-the-app-as-iosurfaces)
-8. [Frame pacing is driven by the Mac's display](#frame-pacing-is-driven-by-the-macs-display)
-9. [Built-in and external displays are both supported](#built-in-and-external-displays-are-both-supported)
+7. [Vulkan through Venus and KosmicKrisp](#vulkan-through-venus-and-kosmickrisp)
+8. [Frames reach the app as IOSurfaces](#frames-reach-the-app-as-iosurfaces)
+9. [Frame pacing is driven by the Mac's display](#frame-pacing-is-driven-by-the-macs-display)
+10. [Built-in and external displays are both supported](#built-in-and-external-displays-are-both-supported)
 
 **Input**
 
-10. [The trackpad is passed through raw](#the-trackpad-is-passed-through-raw)
-11. [The host draws the guest's cursor](#the-host-draws-the-guests-cursor)
-12. [Media keys go to the guest](#media-keys-go-to-the-guest)
+11. [The trackpad is passed through raw](#the-trackpad-is-passed-through-raw)
+12. [The host draws the guest's cursor](#the-host-draws-the-guests-cursor)
+13. [Media keys go to the guest](#media-keys-go-to-the-guest)
 
 **Integration**
 
-13. [The clipboard is synchronised on switching](#the-clipboard-is-synchronised-on-switching)
-14. [Suspend goes through logind](#suspend-goes-through-logind)
-15. [Idle timing belongs to the Mac](#idle-timing-belongs-to-the-mac)
+14. [The clipboard is synchronised on switching](#the-clipboard-is-synchronised-on-switching)
+15. [Suspend goes through logind](#suspend-goes-through-logind)
+16. [Idle timing belongs to the Mac](#idle-timing-belongs-to-the-mac)
 
 **Project**
 
-16. [One Cargo workspace for host and guest](#one-cargo-workspace-for-host-and-guest)
-17. [The harness uses public tools only](#the-harness-uses-public-tools-only)
+17. [One Cargo workspace for host and guest](#one-cargo-workspace-for-host-and-guest)
+18. [The harness uses public tools only](#the-harness-uses-public-tools-only)
 
 ---
 
@@ -70,6 +71,46 @@ from its own EFI system partition.
 **Alternatives.** Direct kernel boot is faster by the firmware's 0.3
 seconds but ties the guest's kernel to the app. It remains available for
 kernel development.
+
+## Other distributions run their own image on the app's kernel
+
+**Context.** Fedora, Ubuntu and Debian do not package the kernel the
+platform needs, and each has its own boot loader, initramfs generator and
+update tooling that a replaced kernel would have to be fitted into.
+
+**Decision.** A machine of another distribution is that distribution's
+official cloud image, checked against its published checksums and written
+to the disk as it is, with its own partitions and file systems. The app
+boots its own kernel directly, without firmware or an initramfs, and tells
+it where the image's root is. Underlay's side of the guest (the agent, the
+configuration and the kernel's modules) is the guest kit, a folder the
+app shares read-only. A service early in boot installs it when the app's
+copy differs from the guest's.
+
+**Consequences.**
+
+- The system is the distribution's own: its packages, its updates, its
+  security module (SELinux on Fedora, AppArmor on Ubuntu and Debian). The
+  distribution's kernels are removed, since nothing boots them.
+- The kernel is the app's. A new version of the app brings a new kernel
+  and its modules at the next start, and the two cannot fall out of step.
+- The same path takes a disk image the user already has: whatever Linux
+  is found on it gets the kit and boots on the app's kernel.
+- The kernel carries what every one of them needs built in: SELinux and
+  AppArmor, off unless the machine's kernel arguments ask for one, and
+  virtiofs, so the modules can be fetched before any module is loaded.
+- Disk encryption is not offered there, since the unlock step lives in
+  Arch's initramfs.
+- The desktop is installed by the same `setup-desktop`, from the
+  distribution's own groups: Fedora Workstation or its KDE edition,
+  Ubuntu Desktop or Kubuntu's, GNOME or Plasma on Debian.
+
+**Alternatives.** Packaging the kernel for each distribution (an RPM, a
+deb) and booting by EFI as Arch does would leave the kernel with the
+guest, at the cost of three packaging pipelines and of each
+distribution's boot tooling. Arch itself could move to the kit; it keeps
+its packages because they already work and because pacman updating the
+kernel is what an Arch user expects.
 
 ## The platform exposes standard Linux interfaces only
 
@@ -146,9 +187,10 @@ first experience. Sound needs a server, and a desktop's network settings
 need NetworkManager.
 
 **Decision.** The image contains no desktop. The first run asks which
-desktop to install (KDE Plasma, Hyprland, GNOME or none), and the guest
-installs it from Arch's repositories on its first boot, together with a
-sound server, NetworkManager, fonts and a browser.
+desktop to install (GNOME, KDE Plasma or none, and Hyprland on Arch),
+and the guest installs it from its distribution's repositories on its
+first boot, together with a sound server, NetworkManager, fonts and a
+browser.
 
 **Alternatives.** Including one desktop in the image would make the
 choice for everyone and would age with the image. Including three would

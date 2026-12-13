@@ -7,7 +7,8 @@ the guest.
 ## Threat model
 
 The guest belongs to the user, but it is the less trusted side. It runs
-whatever the user installs from the AUR, Flatpak and the web. The host
+whatever the user installs from its repositories, the AUR, Flatpak and
+the web. The host
 must therefore remain safe if the guest is fully compromised, including
 its root account and its kernel.
 
@@ -81,6 +82,24 @@ share from the app bundle. The guest's pacman accepts them without
 signature checks (`SigLevel = Optional TrustAll`), because the guest
 already trusts its host and the bundle is signed as a whole. The guest
 cannot write to the share.
+
+**The guest kit.** A guest that is not Arch takes the same files from
+another read-only share, with the kernel's modules, and installs them as
+root early in boot. The reasoning is the same: the guest trusts its host,
+and cannot write to the share.
+
+**The kernel.** A guest that is not Arch runs the kernel in the app
+bundle, which the host loads. The guest cannot replace it.
+
+**The system itself.** The app downloads what it installs over HTTPS from
+the distribution's own servers and checks it before use: Arch Linux ARM's
+tarball against its detached signature, Fedora's image against a
+checksum file signed with Fedora's release key, Ubuntu's against a
+checksum file signed with Ubuntu's cloud image key. The keys are in
+`guest/image`. Debian publishes its cloud images' checksums unsigned, so
+a Debian image is only as trusted as the HTTPS connection to
+`cloud.debian.org`. A disk image the user imports is not checked at all:
+it is the user's.
 
 **Shared folders.** Only the folders selected by the user are shared.
 None are shared by default. Root in the guest can do in a writable share
