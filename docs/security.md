@@ -119,19 +119,22 @@ reaches the disk. The guest creates the account only if it has none.
 
 Touch ID is disabled unless switched on in the settings.
 
-When enabled, PAM's `sudo` and `polkit-1` services ask the agent, which
+When enabled, PAM's `sudo` and `polkit-1` services and the screen lockers'
+ask the agent, which
 asks the app, which performs a LocalAuthentication check restricted to
 biometrics. The prompt on the Mac names the service and the account, and
 appears only while Linux is in front.
 
-- A successful check stands in for the Linux password in those two
-  services.
+- A successful check stands in for the Linux password in those services:
+  `sudo`, polkit, and the screen lockers of GNOME, Plasma and Hyprland.
 - Any other outcome leaves PAM asking for the password. The password is
   never removed from the PAM stack.
 - A guest process that requests a check on its own gains only the prompt.
   The result is returned to the requesting process and is useful only to
   PAM.
-- Touch ID does not unlock screen lockers in the guest.
+- A screen locker is answered only for a user who is logged in, and the
+  fingerprint is requested only once a key or a click arrives in Linux
+  while it is in front.
 
 ## Disk encryption
 

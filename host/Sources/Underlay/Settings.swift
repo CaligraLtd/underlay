@@ -375,7 +375,7 @@ struct SharingTab: View {
                     Text("Spotify and Music work with Linux's media keys. macOS asks once for each.")
                 }
                 Toggle(isOn: $model.touchID) {
-                    Text("Use Touch ID for sudo and password prompts")
+                    Text("Use Touch ID for sudo, password prompts and the lock screen")
                     Text(Touch.available
                         ? "For sudo and the prompts a desktop shows for system changes. Linux's password still works: dismiss the prompt, and it is asked for as before."
                         : "This Mac has no Touch ID set up, so Linux goes on asking for its password.")

@@ -124,7 +124,7 @@ nothing in it names a shell:
 |---|---|
 | Battery and mains power | `power_supply`, read by UPower |
 | Lid | `SW_LID` |
-| Touch ID | PAM, ahead of the password in `sudo` and `polkit-1` |
+| Touch ID | PAM, ahead of the password in `sudo`, `polkit-1` and the screen lockers' services |
 | Notifications | `org.freedesktop.Notifications` |
 | The Mac's media player | MPRIS |
 | Mac applications | Desktop entries |

@@ -130,14 +130,20 @@ final class ScreenView: NSView {
         }
     }
 
-    override func keyDown(with e: NSEvent) { input.key(e, down: true) }
+    override func keyDown(with e: NSEvent) {
+        Touch.shared.presence()
+        input.key(e, down: true)
+    }
     override func keyUp(with e: NSEvent) { input.key(e, down: false) }
     override func flagsChanged(with e: NSEvent) { input.flagsChanged(e) }
     override func mouseMoved(with e: NSEvent) { move(e) }
     override func mouseDragged(with e: NSEvent) { move(e) }
     override func rightMouseDragged(with e: NSEvent) { move(e) }
     override func otherMouseDragged(with e: NSEvent) { move(e) }
-    override func mouseDown(with e: NSEvent) { button(e, down: true) }
+    override func mouseDown(with e: NSEvent) {
+        Touch.shared.presence()
+        button(e, down: true)
+    }
     override func mouseUp(with e: NSEvent) { button(e, down: false) }
     override func rightMouseDown(with e: NSEvent) { button(e, down: true) }
     override func rightMouseUp(with e: NSEvent) { button(e, down: false) }

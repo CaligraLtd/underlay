@@ -252,8 +252,25 @@ final class Touch {
     }
 
     private var current: (id: String, context: LAContext)?
+    /// A screen locker's requests, which wait for someone to be at the
+    /// keyboard: a locker asks when it locks, which is when they leave.
+    private var held: [[String]] = []
+    private var lastInput = 0.0
 
-    func resend() { Bridge.post("touch-config", [Touch.enabled ? "on" : "off"]) }
+    func resend() {
+        Bridge.post("touch-config", [Touch.enabled ? "on" : "off"])
+        if !Touch.enabled {
+            held.forEach { Bridge.post("touch-result", [$0[0], "no"]) }
+            held = []
+        }
+    }
+
+    /// A key or the pointer in Linux: someone is there.
+    func presence() {
+        lastInput = ProcessInfo.processInfo.systemUptime
+        guard !held.isEmpty, current == nil, NSApp.isActive else { return }
+        show(held.removeFirst())
+    }
 
     private static func word(_ s: String) -> String {
         String(s.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0) }
@@ -263,6 +280,15 @@ final class Touch {
     /// A number, the service, the user who is to prove themself, who asks.
     func ask(_ f: [String]) {
         guard f.count >= 3 else { return }
+        guard f.count > 4, f[4] == "wait" else { return show(f) }
+        guard Touch.enabled else { return Bridge.post("touch-result", [f[0], "no"]) }
+        if NSApp.isActive, current == nil, ProcessInfo.processInfo.systemUptime - lastInput < 3 { return show(f) }
+        // Linux is not trusted to keep the Mac busy: a few at most.
+        if held.count >= 4 { Bridge.post("touch-result", [held.removeFirst()[0], "no"]) }
+        held.append(f)
+    }
+
+    private func show(_ f: [String]) {
         let id = f[0]
         let no = { Bridge.post("touch-result", [id, "no"]) }
         // Only what the person is looking at may ask for their finger,
@@ -276,7 +302,7 @@ final class Touch {
         guard !service.isEmpty, !user.isEmpty else { return no() }
         current = (id, context)
         context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
-                               localizedReason: "approve \(service) for \(user) in Linux") { [weak self] ok, _ in
+                               localizedReason: f.count > 4 ? "unlock Linux for \(user)" : "approve \(service) for \(user) in Linux") { [weak self] ok, _ in
             DispatchQueue.main.async {
                 if self?.current?.id == id { self?.current = nil }
                 Bridge.post("touch-result", [id, ok ? "ok" : "no"])
@@ -288,6 +314,7 @@ final class Touch {
 
     /// Whoever asked in Linux gave up.
     func cancel(_ id: String) {
+        held.removeAll { $0[0] == id }
         if current?.id == id { current?.context.invalidate() }
     }
 }
