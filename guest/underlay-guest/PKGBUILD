@@ -9,7 +9,7 @@
 # choice.
 pkgname=underlay-guest
 pkgver=1
-pkgrel=23
+pkgrel=24
 pkgdesc="Settings for Arch Linux ARM running under Underlay"
 arch=('any')
 url="https://github.com/seg6/underlay"
@@ -36,8 +36,9 @@ source=('50-underlay-mesa.conf'
         'underlay-shares.service'
         'setup-desktop'
         'underlay-session.sh'
-        'chromium-flags.conf')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+        'chromium-flags.conf'
+        'chromium-flags.sh')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 50-underlay-mesa.conf "$pkgdir/etc/environment.d/50-underlay-mesa.conf"
@@ -58,6 +59,15 @@ package() {
   install -Dm755 mount-shares "$pkgdir/usr/lib/underlay/mount-shares"
   install -Dm644 underlay-shares.service "$pkgdir/usr/lib/systemd/system/underlay-shares.service"
   install -Dm644 chromium-flags.conf "$pkgdir/etc/chromium-flags.conf"
+  install -Dm644 chromium-flags.conf "$pkgdir/usr/share/underlay/chromium-flags.conf"
+  install -Dm644 chromium-flags.sh "$pkgdir/etc/chromium.d/underlay"
+  install -Dm644 chromium-flags.sh "$pkgdir/etc/profile.d/underlay-chromium.sh"
+  # The same flags for sessions a display manager starts, which read no
+  # profile: environment.d takes a value, not a script.
+  install -d "$pkgdir/etc/environment.d"
+  { echo "# Underlay's Chromium flags (/usr/share/underlay/chromium-flags.conf); see /etc/profile.d/underlay-chromium.sh."
+    printf 'CHROMIUM_FLAGS=%s\n' "$(grep -v '^#' chromium-flags.conf | grep . | paste -sd ' ' -)"
+  } > "$pkgdir/etc/environment.d/50-underlay-chromium.conf"
   install -Dm755 setup-desktop "$pkgdir/usr/lib/underlay/setup-desktop"
   install -Dm644 underlay-session.sh "$pkgdir/etc/profile.d/underlay-session.sh"
   # A tree, which source= cannot name: straight from beside this file.

@@ -219,7 +219,6 @@ case $desktop in
     plasma)
         session=$(plasma_session)
         give plasma/kcminputrc .config/kcminputrc
-        give plasma/kwinrc .config/kwinrc
         give plasma/powerdevilrc .config/powerdevilrc
         give plasma/kscreenlockerrc .config/kscreenlockerrc
         give plasma/kwalletrc .config/kwalletrc
