@@ -45,20 +45,46 @@ final class SettingsModel: ObservableObject {
     @Published var booted: MachineSettings?
     /// The displays connected now; whose each is, is kept by Screens.
     @Published var displays = Screens.connected()
+    /// As the app's settings have them, for every machine without its own.
+    @Published var defaultDisplays = Screens.connected(defaults: true)
+    /// The machine has displays of its own.
+    @Published var ownDisplays = Machines.current.displays != nil
     @Published var newDisplayOwner = Screens.newOwner { didSet { Screens.newOwner = newDisplayOwner } }
     var onDisplays: () -> Void = {}
 
-    func give(_ display: String, to owner: Owner) {
-        Screens.setOwner(owner, of: display)
+    /// A display to the other system: for this machine, or for all of
+    /// them (`defaults`), which this one follows unless it has its own.
+    func give(_ display: String, to owner: Owner, defaults: Bool) {
+        if defaults { Screens.setDefaultOwner(owner, of: display) } else { Screens.setOwner(owner, of: display) }
+        changedDisplays()
+    }
+
+    /// The machine takes displays of its own, starting from how they are
+    /// now, or goes back to the app's.
+    func setOwnDisplays(_ on: Bool) {
+        guard on != ownDisplays else { return }
+        Machines.update { m in
+            m.displays = on ? Dictionary(uniqueKeysWithValues: displays.map { ($0.id, $0.owner.rawValue) }) : nil
+        }
+        ownDisplays = on
+        changedDisplays()
+    }
+
+    private func changedDisplays() {
         displays = Screens.connected()
+        defaultDisplays = Screens.connected(defaults: true)
         onDisplays()
     }
 
     /// A cable in or out while the page shows.
     func refreshDisplays() {
+        func same(_ a: [ConnectedDisplay], _ b: [ConnectedDisplay]) -> Bool {
+            a.map(\.id) == b.map(\.id) && a.map(\.owner) == b.map(\.owner) && a.map(\.screen.frame) == b.map(\.screen.frame)
+        }
         let now = Screens.connected()
-        if now.map(\.id) != displays.map(\.id) || now.map(\.owner) != displays.map(\.owner)
-            || now.map(\.screen.frame) != displays.map(\.screen.frame) { displays = now }
+        if !same(now, displays) { displays = now }
+        let all = Screens.connected(defaults: true)
+        if !same(all, defaultDisplays) { defaultDisplays = all }
     }
 
     let minDiskGB: Int
@@ -447,24 +473,35 @@ struct FollowsTab: View {
     }
 }
 
-/// Whose each connected display is. The arrangement is the one made in
-/// System Settings, drawn to scale; a display is given over by a click on
-/// it or by its row.
+/// Whose each connected display is: for every machine (the app's
+/// settings), or for one, which follows those unless it has its own. The
+/// arrangement is the one made in System Settings, drawn to scale; a
+/// display is given over by a click on it or by its row.
 struct DisplaysTab: View {
     @ObservedObject var model: SettingsModel
+    /// The machine's page, not the app's.
+    var machine = false
+
+    private var displays: [ConnectedDisplay] { machine ? model.displays : model.defaultDisplays }
+    /// The machine's page while the machine follows the app's settings.
+    private var following: Bool { machine && !model.ownDisplays }
+
+    private func give(_ d: ConnectedDisplay, to owner: Owner) {
+        model.give(d.id, to: owner, defaults: !machine)
+    }
 
     private func arrangement(in size: CGSize) -> some View {
-        let frames = model.displays.map(\.screen.frame)
+        let frames = displays.map(\.screen.frame)
         let all = frames.reduce(frames.first ?? .zero) { $0.union($1) }
         let k = all.width > 0 && all.height > 0
             ? min((size.width - 24) / all.width, (size.height - 24) / all.height) : 1
         let ox = (size.width - all.width * k) / 2, oy = (size.height - all.height * k) / 2
         return ZStack(alignment: .topLeading) {
-            ForEach(model.displays) { d in
+            ForEach(displays) { d in
                 let f = d.screen.frame
                 let linux = d.owner == .linux
                 Button {
-                    model.give(d.id, to: d.owner.other)
+                    give(d, to: d.owner.other)
                 } label: {
                     VStack(spacing: 2) {
                         Text(d.name).font(.system(size: 11, weight: .medium)).lineLimit(1)
@@ -480,7 +517,7 @@ struct DisplaysTab: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(!choice)
+                .disabled(!choice || following)
                 .accessibilityLabel("\(d.name), \(linux ? "Linux" : "macOS")")
                 .accessibilityHint("Gives the display to the other system")
                 // AppKit's y grows upwards from the main screen's bottom.
@@ -491,20 +528,31 @@ struct DisplaysTab: View {
     }
 
     private func owner(_ d: ConnectedDisplay) -> Binding<Owner> {
-        Binding(get: { d.owner }, set: { model.give(d.id, to: $0) })
+        Binding(get: { d.owner }, set: { give(d, to: $0) })
     }
 
     /// With one display there is nothing to choose: it is Linux's, and
     /// the way to macOS is the key for that.
-    private var choice: Bool { model.displays.count > 1 }
+    private var choice: Bool { displays.count > 1 }
 
     var body: some View {
         Form {
+            if machine {
+                Section {
+                    Toggle("Use the displays in Settings", isOn: Binding(get: { !model.ownDisplays },
+                                                                       set: { model.setOwnDisplays(!$0) }))
+                } footer: {
+                    Text(model.ownDisplays
+                         ? "This machine keeps its own choice of displays. Displays it has no choice for follow Settings."
+                         : "This machine shows on the displays chosen in Settings, as every machine does by default.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
             Section {
                 GeometryReader { g in arrangement(in: g.size) }
                     .frame(height: 170)
                     .listRowInsets(EdgeInsets())
-                if choice { ForEach(model.displays) { d in
+                if choice { ForEach(displays) { d in
                     Picker(selection: owner(d)) {
                         Text("Linux").tag(Owner.linux)
                         Text("macOS").tag(Owner.mac)
@@ -514,6 +562,7 @@ struct DisplaysTab: View {
                         Text(verbatim: "\(m.width) × \(m.height)")
                     }
                     .pickerStyle(.segmented)
+                    .disabled(following)
                 } }
             } footer: {
                 Text(choice
@@ -521,13 +570,16 @@ struct DisplaysTab: View {
                      : "One display is connected, and it shows Linux. Connect another to choose which system each display shows.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            Section {
+            if !machine { Section {
                 Picker("New displays go to", selection: $model.newDisplayOwner) {
                     Text("Linux").tag(Owner.linux)
                     Text("macOS").tag(Owner.mac)
                 }
                 if choice { LabeledContent("Hand this display to the other system") { Chord(key: "D") } }
-            }
+            } footer: {
+                Text("For every machine. A machine can keep its own on its Displays tab.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)
     }

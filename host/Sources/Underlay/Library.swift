@@ -41,9 +41,9 @@ enum Ask {
 
 final class LibraryModel: ObservableObject {
     enum Tab: Int, CaseIterable {
-        case overview, sharing, resources, snapshots
+        case overview, sharing, resources, displays, snapshots
 
-        var title: String { ["Overview", "Sharing", "Resources", "Snapshots"][rawValue] }
+        var title: String { ["Overview", "Sharing", "Resources", "Displays", "Snapshots"][rawValue] }
     }
 
     enum Pane { case machine, settings }
@@ -755,6 +755,7 @@ private struct MachinePage: View {
             case .overview: Overview(model: model, machine: machine, mine: mine)
             case .sharing: model.settings.map { SharingTab(model: $0).padding(.horizontal, -40).padding(.top, -18) }
             case .resources: model.settings.map { MachineTab(model: $0).padding(.horizontal, -40).padding(.top, -18) }
+            case .displays: model.settings.map { DisplaysTab(model: $0, machine: true).padding(.horizontal, -40).padding(.top, -18) }
             case .snapshots: SnapshotsPage(model: model, machine: machine, mine: mine)
             }
         }

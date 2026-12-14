@@ -124,7 +124,18 @@ enum Screens {
         UserDefaults.standard.set(known.mapValues(\.dictionary), forKey: storeKey)
     }
 
+    /// A machine with displays of its own keeps the choice in its record;
+    /// otherwise it is the app's, for every machine.
     static func setOwner(_ owner: Owner, of key: String) {
+        if var own = Machines.current.displays {
+            own[key] = owner.rawValue
+            Machines.update { $0.displays = own }
+        } else {
+            setDefaultOwner(owner, of: key)
+        }
+    }
+
+    static func setDefaultOwner(_ owner: Owner, of key: String) {
         var known = load()
         var k = known[key] ?? Known([:], fallback: newOwner)
         k.owner = owner
@@ -136,8 +147,12 @@ enum Screens {
     /// its scanout. A display keeps the scanout it had; one that never had
     /// any takes a scanout no known display remembers, and failing that the
     /// one of the display that has been away longest.
-    static func connected() -> [ConnectedDisplay] {
+    /// `defaults`: as the app's settings have it, whatever the current
+    /// machine's own say; nothing is written then.
+    static func connected(defaults: Bool = false) -> [ConnectedDisplay] {
         var known = load()
+        let own = defaults ? nil : Machines.current.displays
+        func owner(_ key: String) -> Owner { own?[key].flatMap(Owner.init) ?? known[key]!.owner }
         let before = known.mapValues(\.dictionary) as NSDictionary
         let now = Date().timeIntervalSince1970
         let screens = NSScreen.screens.map { (key: key($0), screen: $0) }
@@ -151,7 +166,7 @@ enum Screens {
         let present = Set(screens.map(\.key))
         var taken = Set<Int>()
         var slots: [String: Int] = [:]
-        let linux = screens.filter { known[$0.key]!.owner == .linux }
+        let linux = screens.filter { owner($0.key) == .linux }
         for s in linux where s.key == "built-in" {
             slots[s.key] = builtIn
             taken.insert(builtIn)
@@ -178,10 +193,10 @@ enum Screens {
             taken.insert(slot)
         }
         for (key, slot) in slots { known[key]!.slot = slot }
-        if !(known.mapValues(\.dictionary) as NSDictionary).isEqual(before) { save(known) }
+        if !defaults, !(known.mapValues(\.dictionary) as NSDictionary).isEqual(before) { save(known) }
         return screens.map {
             ConnectedDisplay(id: $0.key, name: $0.screen.localizedName, screen: $0.screen,
-                             owner: known[$0.key]!.owner, slot: slots[$0.key])
+                             owner: owner($0.key), slot: slots[$0.key])
         }
     }
 

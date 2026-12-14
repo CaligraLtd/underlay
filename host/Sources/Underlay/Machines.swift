@@ -42,6 +42,10 @@ struct Machine: Codable, Equatable, Identifiable {
     /// A disk image to make the machine's disk from at its first start,
     /// in place of a distribution.
     var importing: String?
+    /// Whose each display is (Screens' keys to "linux" or "mac") for this
+    /// machine alone; nil follows the app's settings, as does a display
+    /// missing here.
+    var displays: [String: String]?
 
     var kind: Distro? { Distro(rawValue: distro ?? "arch") }
     var direct: Bool { !(kernelArguments ?? "").isEmpty }
