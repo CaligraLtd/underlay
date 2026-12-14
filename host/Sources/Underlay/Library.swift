@@ -523,19 +523,34 @@ private struct Sidebar: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            // However many machines, the list scrolls and the window keeps
-            // its size: a taller sidebar would push every page's top away.
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: 3) { machineList }
+        VStack(spacing: 0) {
+            // However many machines, the list scrolls in the sidebar's
+            // full height, under the window's buttons, and fades at its
+            // edges rather than ending on a cut row. The window keeps its
+            // size: a taller sidebar would push every page's top away.
+            ScrollViewReader { scroller in
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 3) { machineList }
+                        .padding(.horizontal, 10).padding(.top, 50).padding(.bottom, 12)
+                }
+                .scrollIndicators(.never)
+                .mask(VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 44)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
+                })
+                .onChange(of: model.selected) { _, id in
+                    guard let id else { return }
+                    withAnimation(.easeOut(duration: 0.2)) { scroller.scrollTo(id) }
+                }
             }
-            .scrollIndicators(.automatic)
-            .frame(maxHeight: .infinity)
-            link("New Machine", "plus") { model.new() }.disabled(model.setup != nil)
-            link("Settings", "gearshape", on: model.pane == .settings) { model.pane = .settings }
-                .disabled(model.settings == nil)
+            VStack(alignment: .leading, spacing: 3) {
+                link("New Machine", "plus") { model.new() }.disabled(model.setup != nil)
+                link("Settings", "gearshape", on: model.pane == .settings) { model.pane = .settings }
+                    .disabled(model.settings == nil)
+            }
+            .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 10)
         }
-        .padding(.horizontal, 10).padding(.top, 50).padding(.bottom, 10)
         .frame(width: Layout.sidebar)
         .frame(maxHeight: .infinity)
         .background(Theme.side)
@@ -547,7 +562,7 @@ private struct Sidebar: View {
                 let (word, tone) = state(m)
                 Button { model.select(m.id) } label: {
                     HStack(spacing: 10) {
-                        DistroMark(distro: m.distro, size: 30)
+                        DistroMark(distro: m.distro, size: 28)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(m.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                             Text(word).font(.system(size: 11.5)).foregroundStyle(Theme.text2)
@@ -555,13 +570,14 @@ private struct Sidebar: View {
                         Spacer(minLength: 0)
                         if tone != .off { Circle().fill(tone == .on ? Theme.green : Theme.accent).frame(width: 7, height: 7) }
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 7)
+                    .padding(.horizontal, 8).padding(.vertical, 5)
                     .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(on ? Theme.raised : .clear))
                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(on ? Theme.edge : .clear, lineWidth: 1))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(on ? .isSelected : [])
+                .id(m.id)
                 .contextMenu {
                     Button("Rename…") { model.select(m.id); model.rename() }
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([m.disk]) }
