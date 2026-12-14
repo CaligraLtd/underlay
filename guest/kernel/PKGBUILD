@@ -9,7 +9,7 @@ _srcname=linux-7.3
 _kernelname=${pkgbase#linux}
 _desc="Underlay guest (Arch Linux ARM linux-aarch64 with virtio changes)"
 pkgver=7.3.8
-pkgrel=12
+pkgrel=13
 arch=('aarch64')
 url="http://www.kernel.org/"
 license=('GPL-2.0-only')
@@ -28,6 +28,7 @@ source=("https://www.kernel.org/pub/linux/kernel/v7.x/${_srcname}.tar.xz"
         '0104-drm-virtio-keep-a-blob-s-damage-across-page-flips.patch'
         '0105-drm-virtio-scan-out-alpha-and-RGBA-ordered-framebuffers.patch'
         '0106-drm-virtio-round-a-blob-s-size-up-to-the-host-s-alignment.patch'
+        '0107-drm-virtio-time-a-host-paced-flip-when-the-host-shows-it.patch'
         'config'
         'underlay.config'
         'linux.preset')
@@ -44,6 +45,7 @@ sha256sums=('87363c24f10e06321eb362765521094e94471f6bff8bce2d6b3e40f39f004953'
             'd516eb009e0940e97952094a2f07e98aac517b1d1b67345c6b009a3deeecb3c8'
             '3d24921a5b6036e698eb4478f4b523ffccec8953ed83de3d7f5a51a10c5edadd'
             '2369cb599c97a01dfe96d29e58004bec1aa1d2fa6b27ab5114157cc1d2c9b55d'
+            'd78725036cb226e559b8af33951f77be164a85c396f0d9cd9a20edf4fe745340'
             'ab18532b33f0d93b1b2ee2a9eaa97406eb06b3bf9c226a015808489f329d3897'
             'a9d7f94718d09b31c50ed02c05e2d2fa143d043b4c7a2124e072cf721f23f3aa'
             '73fdca55e375b3f44831b010242a0c28dd389d8085c06abb4b5d75b2ed4c2372')
@@ -74,6 +76,7 @@ prepare() {
   git apply ../0104-drm-virtio-keep-a-blob-s-damage-across-page-flips.patch
   git apply ../0105-drm-virtio-scan-out-alpha-and-RGBA-ordered-framebuffers.patch
   git apply ../0106-drm-virtio-round-a-blob-s-size-up-to-the-host-s-alignment.patch
+  git apply ../0107-drm-virtio-time-a-host-paced-flip-when-the-host-shows-it.patch
 
   cat "${srcdir}/config" > ./.config
   scripts/kconfig/merge_config.sh -m .config "${srcdir}/underlay.config"
