@@ -64,6 +64,15 @@ enum Snapshots {
                 model.stage(all, selected: "arch")
             },
             shot("other") { model.stage(all, selected: "work", guest: "fedora", run: .running) },
+            shot("many") {
+                // More machines than the sidebar has room for: it scrolls.
+                let many = (1...14).map { i -> Machine in
+                    var m = all[i % all.count]
+                    m.id = "\(m.id)-\(i)"; m.name = "\(m.name) \(i)"
+                    return m
+                }
+                model.stage(many, selected: many[0].id, guest: many[0].id, run: .running)
+            },
         ]
         for tab in [LibraryModel.Tab.sharing, .resources, .snapshots] {
             steps.append(shot("tab-\(tab.title.lowercased())") {

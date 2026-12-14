@@ -480,7 +480,8 @@ private struct LibraryView: View {
                 NewLinux(model: model)
             }
         }
-        .frame(width: Layout.size.width, height: Layout.size.height)
+        .frame(width: Layout.size.width, height: Layout.size.height, alignment: .top)
+        .clipped()
         .background(Theme.ink)
         .tint(Theme.accent)
         .preferredColorScheme(.dark)
@@ -523,6 +524,24 @@ private struct Sidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
+            // However many machines, the list scrolls and the window keeps
+            // its size: a taller sidebar would push every page's top away.
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 3) { machineList }
+            }
+            .scrollIndicators(.automatic)
+            .frame(maxHeight: .infinity)
+            link("New Machine", "plus") { model.new() }.disabled(model.setup != nil)
+            link("Settings", "gearshape", on: model.pane == .settings) { model.pane = .settings }
+                .disabled(model.settings == nil)
+        }
+        .padding(.horizontal, 10).padding(.top, 50).padding(.bottom, 10)
+        .frame(width: Layout.sidebar)
+        .frame(maxHeight: .infinity)
+        .background(Theme.side)
+    }
+
+    @ViewBuilder private var machineList: some View {
             ForEach(model.machines) { m in
                 let on = model.pane == .machine && model.selected == m.id
                 let (word, tone) = state(m)
@@ -548,15 +567,6 @@ private struct Sidebar: View {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([m.disk]) }
                 }
             }
-            Spacer(minLength: 0)
-            link("New Machine", "plus") { model.new() }.disabled(model.setup != nil)
-            link("Settings", "gearshape", on: model.pane == .settings) { model.pane = .settings }
-                .disabled(model.settings == nil)
-        }
-        .padding(.horizontal, 10).padding(.top, 50).padding(.bottom, 10)
-        .frame(width: Layout.sidebar)
-        .frame(maxHeight: .infinity)
-        .background(Theme.side)
     }
 }
 
