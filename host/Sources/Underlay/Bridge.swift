@@ -34,6 +34,7 @@ enum Bridge {
         DispatchQueue.main.async {
             switch topic {
             case "ready":
+                Focus.shared.resend()
                 Media.shared.resend()
                 Touch.shared.resend()
             case "disk": DiskLock.shared.asked(fields)
@@ -42,10 +43,36 @@ enum Bridge {
             case "touch": Touch.shared.ask(fields)
             case "touch-cancel": Touch.shared.cancel(fields.first ?? "")
             case "notice": Notices.shared.show(fields)
+            case "mesa": if let v = fields.first, !v.isEmpty { Machines.update { $0.mesa = v } }
             case "media-cmd": Media.shared.command(fields.first ?? "")
             default: break
             }
         }
+    }
+}
+
+/// Whether Linux has the person's input (`focus`: "yes" or "no"). While it
+/// has not, the agent's helper holds an idle inhibitor in each session, so
+/// time spent in macOS is not counted as idle there and Linux does not dim
+/// or lock behind it: the Mac's own idle timer and lock cover the machine.
+/// Through the desktops' common interfaces, so a disk brought from
+/// elsewhere is covered as much as one the app set up.
+final class Focus {
+    static let shared = Focus()
+    private var sent: Bool?
+    var has: () -> Bool = { false }
+
+    /// Once a second, and when Linux has just started.
+    func check() {
+        let now = has()
+        guard now != sent else { return }
+        sent = now
+        Bridge.post("focus", [now ? "yes" : "no"])
+    }
+
+    func resend() {
+        sent = nil
+        check()
     }
 }
 

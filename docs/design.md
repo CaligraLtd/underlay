@@ -18,30 +18,31 @@ the harness described in [benchmarking.md](benchmarking.md).
 4. [The VMM is built on libkrun 1.19](#the-vmm-is-built-on-libkrun-119)
 5. [A guest agent handles what no device covers](#a-guest-agent-handles-what-no-device-covers)
 6. [The desktop is installed at first run](#the-desktop-is-installed-at-first-run)
+7. [What Underlay changes in a desktop](#what-underlay-changes-in-a-desktop)
 
 **Graphics**
 
-7. [Vulkan through Venus and KosmicKrisp](#vulkan-through-venus-and-kosmickrisp)
-8. [Frames reach the app as IOSurfaces](#frames-reach-the-app-as-iosurfaces)
-9. [Frame pacing is driven by the Mac's display](#frame-pacing-is-driven-by-the-macs-display)
-10. [Built-in and external displays are both supported](#built-in-and-external-displays-are-both-supported)
+8. [Vulkan through Venus and KosmicKrisp](#vulkan-through-venus-and-kosmickrisp)
+9. [Frames reach the app as IOSurfaces](#frames-reach-the-app-as-iosurfaces)
+10. [Frame pacing is driven by the Mac's display](#frame-pacing-is-driven-by-the-macs-display)
+11. [Built-in and external displays are both supported](#built-in-and-external-displays-are-both-supported)
 
 **Input**
 
-11. [The trackpad is passed through raw](#the-trackpad-is-passed-through-raw)
-12. [The host draws the guest's cursor](#the-host-draws-the-guests-cursor)
-13. [Media keys go to the guest](#media-keys-go-to-the-guest)
+12. [The trackpad is passed through raw](#the-trackpad-is-passed-through-raw)
+13. [The host draws the guest's cursor](#the-host-draws-the-guests-cursor)
+14. [Media keys go to the guest](#media-keys-go-to-the-guest)
 
 **Integration**
 
-14. [The clipboard is synchronised on switching](#the-clipboard-is-synchronised-on-switching)
-15. [Suspend goes through logind](#suspend-goes-through-logind)
-16. [Idle timing belongs to the Mac](#idle-timing-belongs-to-the-mac)
+15. [The clipboard is synchronised on switching](#the-clipboard-is-synchronised-on-switching)
+16. [Suspend goes through logind](#suspend-goes-through-logind)
+17. [Idle timing belongs to the Mac](#idle-timing-belongs-to-the-mac)
 
 **Project**
 
-17. [One Cargo workspace for host and guest](#one-cargo-workspace-for-host-and-guest)
-18. [The harness uses public tools only](#the-harness-uses-public-tools-only)
+18. [One Cargo workspace for host and guest](#one-cargo-workspace-for-host-and-guest)
+19. [The harness uses public tools only](#the-harness-uses-public-tools-only)
 
 ---
 
@@ -210,6 +211,46 @@ triple its size.
   a session that logind classifies as graphical.
 - `setup-desktop` is a convenience. Removing it changes nothing else in
   the platform.
+
+## What Underlay changes in a desktop
+
+**Context.** Underlay runs any desktop, including one on a disk brought
+from elsewhere, and some of what it does changes what those desktops
+meet: displays move between Linux and macOS, the mouse's motion arrives
+already accelerated by macOS, and the person spends time in macOS that
+the desktop sees as idleness. Each desktop has its own settings and its
+own internals for these, and code that reaches into them breaks with the
+desktop's next release.
+
+**Decision.** In order of preference:
+
+1. What Linux is told about the machine is fixed at the device: a
+   display's physical size in its EDID, the Mac's battery as a power
+   supply, page flips paced by the Mac's display.
+2. What follows from Underlay's own behaviour is handled by the agent
+   through interfaces desktops share (an idle inhibitor while Linux does
+   not have the input, logind for suspend), so a brought disk is covered
+   as well as one the app set up.
+3. Where no shared interface exists, the agent speaks to a desktop
+   directly, only to undo what Underlay itself caused, and leaves
+   anything else alone: libinput's flat profile for the mouse, a Plasma
+   panel moved to a screen there is when none is on one.
+4. Settings that follow the Mac (scrolling, the time zone) are applied
+   the same way, and each can be switched off in the app.
+5. Preferences are the person's. A desktop the app sets up gets a
+   starting configuration, written once; a brought disk keeps its own,
+   and what it lacks (a Mesa too old for Venus) is said in the app, not
+   changed on the disk.
+
+**Alternatives.** Patching the desktops would mean carrying our own
+packages of each for every distribution. Doing nothing leaves people to
+find the setting each time (a missing panel, a locked screen on return).
+
+**Consequences.** The direct cases (3) are tied to a desktop's internals
+and are checked when a desktop's new release is tested.
+
+**Reconsider if** a desktop gains a shared interface for one of them, or
+fixes the behaviour itself.
 
 ---
 
@@ -492,8 +533,12 @@ a suspend in the guest puts the Mac to sleep.
 1. A suspend that the guest starts on its own puts the Mac to sleep only
    while the guest has the screen and the keyboard. Otherwise the suspend
    is ended immediately.
-2. The starting configurations of Plasma and GNOME disable their idle
-   timers. Screen dimming, locking and sleep are left to the Mac.
+2. While Linux does not have the input (the app is not in front, or its
+   screens are put away), the agent holds an idle inhibitor in each
+   session, through `org.freedesktop.ScreenSaver` or GNOME's session
+   manager, as a video player would. The desktop does not dim, lock or
+   sleep for time spent in macOS, whichever desktop it is. The starting
+   configurations of Plasma and GNOME also disable their idle timers.
 3. While the guest is in front and has drawn at least twenty frames per
    second for half a minute, the app keeps the Mac's display awake. This
    covers video playback in the guest, which is not input to the Mac.
@@ -501,8 +546,8 @@ a suspend in the guest puts the Mac to sleep.
 **Consequences.** An animation that never ends keeps the display on, as a
 video would. That is the cost of not inspecting each desktop's idle
 inhibitors. Users who want the guest's own timers can enable them in the
-desktop's settings. The first rule prevents them from affecting a Mac
-that is in use.
+desktop's settings; they then count only time spent in Linux. The first
+rule prevents them from affecting a Mac that is in use.
 
 ---
 

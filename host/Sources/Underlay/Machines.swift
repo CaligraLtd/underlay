@@ -46,6 +46,24 @@ struct Machine: Codable, Equatable, Identifiable {
     /// machine alone; nil follows the app's settings, as does a display
     /// missing here.
     var displays: [String: String]?
+    /// The Mesa the system draws with, as its agent last said ("none"
+    /// without a Venus driver); nil until it has.
+    var mesa: String?
+
+    /// The oldest Mesa known to draw right here, Debian 13's from its
+    /// backports: its own 25.0 leaves Plasma's compositor drawing nothing
+    /// and Firefox drawing wrongly.
+    static let oldestMesa = [26, 1]
+
+    /// The Mesa it last reported, when that is too old to draw right. No
+    /// Venus driver at all ("none") matters only where there is a desktop
+    /// to draw: a machine set up without one has none to begin with.
+    var oldMesa: String? {
+        guard let mesa, mesa != "none" || desktop.flatMap(Desktop.init(name:)) != Desktop.none else { return nil }
+        let parts = mesa.split(separator: ".").compactMap { Int($0) }
+        guard mesa == "none" || (parts.count >= 2 && parts.lexicographicallyPrecedes(Machine.oldestMesa)) else { return nil }
+        return mesa
+    }
 
     var kind: Distro? { Distro(rawValue: distro ?? "arch") }
     var direct: Bool { !(kernelArguments ?? "").isEmpty }

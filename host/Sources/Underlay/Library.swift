@@ -801,6 +801,25 @@ private struct Overview: View {
                     .padding(.horizontal, 16).padding(.vertical, 10)
                 }
             }
+            if let mesa = machine.oldMesa {
+                Card {
+                    HStack(alignment: .top, spacing: 14) {
+                        Image(systemName: "exclamationmark.triangle").font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Theme.text2)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(mesa == "none" ? "Linux has no Vulkan driver for the Mac's GPU."
+                                 : "Linux's graphics drivers are too old for the Mac's GPU.")
+                                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                            Text(mesa == "none"
+                                 ? "Install Mesa's Vulkan drivers in Linux, version \(Machine.oldestMesa.map(String.init).joined(separator: ".")) or newer. Until then, desktops may draw nothing or draw slowly."
+                                 : "This machine has Mesa \(mesa), and Underlay needs \(Machine.oldestMesa.map(String.init).joined(separator: ".")) or newer. Some desktops draw nothing and some apps draw wrongly until Mesa is updated in Linux. On Debian 13, a newer Mesa is in trixie-backports.")
+                                .font(.system(size: 13)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                }
+            }
             HStack(alignment: .top, spacing: 28) {
                 VStack(alignment: .leading, spacing: 9) {
                     ScreenPreview(image: model.previews[machine.id], distro: machine.distro, dimmed: !mine)

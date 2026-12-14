@@ -12,11 +12,19 @@
 //!   shows it and drives it. It is there only while the Mac has something
 //!   playing or paused.
 //!
-//! Both travel as [`Bridge`] messages, which the host only carries to the
+//! - holds an idle inhibitor while Linux does not have the person's input
+//!   (`focus` from the app), so time spent in macOS is not counted as idle
+//!   and the desktop does not dim, lock or sleep behind the Mac's back: the
+//!   Mac's own idle timer and lock cover the machine. Through
+//!   `org.freedesktop.ScreenSaver` (Plasma, Hyprland's hypridle, most
+//!   others) or GNOME's session manager, the interfaces a video player
+//!   uses, so it holds for any desktop, a disk brought from elsewhere too.
+//!
+//! All travel as [`Bridge`] messages, which the host only carries to the
 //! app: `notice` (application, summary, body) and `media-cmd` (play, pause,
 //! playpause, next, previous, stop) go up; `media` (state, title, artist,
 //! album, length and position in microseconds, the Mac application's name)
-//! comes down.
+//! and `focus` (yes, no) come down.
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -72,6 +80,7 @@ impl Desks {
         if inner.host.is_some() {
             drop(inner);
             self.to_host(Bridge::new("ready", Vec::new()));
+            self.to_host(Bridge::new("mesa", crate::mesa::version()));
         }
     }
 
@@ -469,6 +478,69 @@ fn changed(conn: &Connection, media: &Media) -> zbus::Result<()> {
     )
 }
 
+/// An idle inhibitor of the session's, while one is wanted. The desktop
+/// drops it by itself if this helper goes, with its bus connection.
+#[derive(Default)]
+struct IdleHold {
+    /// Wanted: Linux does not have the input.
+    want: bool,
+    /// Which interface took it, and its cookie.
+    held: Option<(&'static str, u32)>,
+}
+
+const SCREENSAVER: (&str, &str, &str) = ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver");
+const GNOME_SESSION: (&str, &str, &str) = ("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager");
+/// GNOME's flag for "do not mark the session idle".
+const GNOME_INHIBIT_IDLE: u32 = 8;
+const WHY: &str = "Linux is out of sight; the Mac times idleness";
+
+impl IdleHold {
+    fn hold(&mut self, conn: &Connection, want: bool) {
+        self.want = want;
+        self.settle(conn);
+    }
+
+    /// Takes or lets go of the inhibitor as wanted; again every few
+    /// seconds, for a desktop whose idle service was not up yet.
+    fn settle(&mut self, conn: &Connection) {
+        let want = self.want;
+        if want == self.held.is_some() {
+            return;
+        }
+        if let Some((name, cookie)) = self.held.take() {
+            let (_, path, iface) = if name == SCREENSAVER.0 { SCREENSAVER } else { GNOME_SESSION };
+            let method = if name == SCREENSAVER.0 { "UnInhibit" } else { "Uninhibit" };
+            if let Err(e) = conn.call_method(Some(name), path, Some(iface), method, &(cookie,)) {
+                eprintln!("desk: letting go of the idle inhibitor: {e}");
+            }
+            return;
+        }
+        let owned = |name: &str| {
+            conn.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "NameHasOwner", &(name,))
+                .and_then(|r| r.body().deserialize::<bool>())
+                .unwrap_or(false)
+        };
+        let taken = if owned(GNOME_SESSION.0) {
+            let (name, path, iface) = GNOME_SESSION;
+            conn.call_method(Some(name), path, Some(iface), "Inhibit", &("underlay", 0u32, WHY, GNOME_INHIBIT_IDLE))
+                .and_then(|r| r.body().deserialize::<u32>())
+                .map(|c| (name, c))
+        } else if owned(SCREENSAVER.0) {
+            let (name, path, iface) = SCREENSAVER;
+            conn.call_method(Some(name), path, Some(iface), "Inhibit", &("Underlay", WHY))
+                .and_then(|r| r.body().deserialize::<u32>())
+                .map(|c| (name, c))
+        } else {
+            // A desktop with neither has no idle timer we can reach.
+            return;
+        };
+        match taken {
+            Ok(held) => self.held = Some(held),
+            Err(e) => eprintln!("desk: holding an idle inhibitor: {e}"),
+        }
+    }
+}
+
 /// The player on the bus, following what the agent hands in on stdin.
 fn player() -> zbus::Result<()> {
     let media: Shared = Arc::default();
@@ -483,6 +555,16 @@ fn player() -> zbus::Result<()> {
         .serve_at(PLAYER_PATH, Player { media: media.clone(), up })?
         .build()?;
     let mut named = false;
+    let idle = Arc::new(Mutex::new(IdleHold::default()));
+    {
+        let (idle, conn) = (idle.clone(), conn.clone());
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(5));
+                idle.lock().unwrap().settle(&conn);
+            }
+        });
+    }
     let mut stdin = std::io::stdin().lock();
     let mut buf = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
@@ -502,6 +584,10 @@ fn player() -> zbus::Result<()> {
                 Err(Error::Short) => break,
                 Err(_) => return Ok(()),
             };
+            if b.topic == "focus" {
+                idle.lock().unwrap().hold(&conn, b.fields().first() == Some(&"no"));
+                continue;
+            }
             if b.topic != "media" {
                 continue;
             }

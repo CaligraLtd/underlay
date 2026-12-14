@@ -328,6 +328,8 @@ final class App: NSObject, NSApplicationDelegate {
         sleep.start()
         power.start()
         prefs.start()
+        Focus.shared.has = { [weak self] in NSApp.isActive && self?.away == false }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Focus.shared.check() }
         awake.start()
         if KeyTap.allowed() {
             startKeyTap()
