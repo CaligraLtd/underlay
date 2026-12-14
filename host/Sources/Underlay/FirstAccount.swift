@@ -20,7 +20,7 @@ struct FirstAccount {
         guard n.count <= 32, let first = n.unicodeScalars.first,
               CharacterSet.lowercaseLetters.contains(first) || first == "_",
               n.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "_" })
-        else { return "Lower-case letters, digits, - and _, starting with a letter." }
+        else { return "Use lowercase letters, digits, - and _, starting with a letter." }
         let taken = ["root", "bin", "daemon", "mail", "ftp", "http", "nobody", "dbus", "polkitd", "alpm", "git", "avahi"]
         if taken.contains(n) || n.hasPrefix("systemd-") { return "\(n) is one of the system's own." }
         return nil
@@ -43,10 +43,10 @@ enum Desktop: UInt8, CaseIterable {
 
     var line: String {
         switch self {
-        case .plasma: "A full desktop: panel, windows, settings for everything."
-        case .hyprland: "Tiling and keyboard first, with a bar, a launcher and a terminal."
-        case .gnome: "Quiet and simple, made around the trackpad."
-        case .none: "Just the console. Add what you like."
+        case .plasma: "A traditional desktop with a panel and detailed settings."
+        case .hyprland: "A tiling window manager, driven from the keyboard, with a bar, launcher and terminal."
+        case .gnome: "A simple desktop built around gestures and search."
+        case .none: "Command line only."
         }
     }
 

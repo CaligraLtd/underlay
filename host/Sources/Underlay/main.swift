@@ -907,8 +907,8 @@ final class App: NSObject, NSApplicationDelegate {
         } else {
             NSApp.activate()
             let alert = NSAlert()
-            alert.messageText = "The guest is already running"
-            alert.informativeText = "Another program is using the guest's disk. Quit it, then open Underlay again."
+            alert.messageText = "This machine is already running"
+            alert.informativeText = "Another program is using its disk. Quit that program, then open Underlay again."
             alert.runModal()
         }
         vmGone()
@@ -936,7 +936,7 @@ final class App: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Linux stopped unexpectedly"
-        var text = "The virtual machine ended with \(how). Its disk is as it was at that moment, like a computer that lost power."
+        var text = "The virtual machine exited with \(how). As after a power cut, anything not yet saved to disk is lost."
         if options.bundled, let log = try? String(contentsOf: Bundled.underlaydLog, encoding: .utf8) {
             let tail = log.split(separator: "\n").suffix(6).joined(separator: "\n")
             if !tail.isEmpty { text += "\n\n" + tail }

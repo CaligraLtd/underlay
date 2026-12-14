@@ -427,14 +427,14 @@ private struct EscapeView: View {
     var body: some View {
         VStack(spacing: 16) {
             HStack(spacing: 4) {
-                item("macwindow", "macOS", "H")
+                item("macwindow", "Switch to Mac", "H")
                 item("gearshape", "Settings", ",")
                 item("pause", "Suspend", "S")
                 item("arrow.clockwise", "Restart", "R")
-                item("power", stopping ? "Force stop" : "Shut down", "Q")
+                item("power", stopping ? "Force Power Off" : "Power Off", "Q")
             }
             if stopping {
-                Text("Linux is shutting down. Press Q again to stop it now.")
+                Text("Linux is powering off. Press Q again to force it off.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }

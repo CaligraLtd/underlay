@@ -89,6 +89,9 @@ enum ImageBuild {
         for p in running where p.isRunning { p.terminate() }
     }
 
+    /// The installer's console, beside Linux's own.
+    static var log: URL { Bundled.consoleLog.deletingLastPathComponent().appendingPathComponent("image-build.log") }
+
     private static func failure(_ text: String) -> NSError {
         NSError(domain: "Underlay", code: 4, userInfo: [NSLocalizedDescriptionKey: text])
     }
@@ -135,7 +138,7 @@ enum ImageBuild {
     /// into the system found on it.
     static func adopt(_ source: URL, as disk: URL, progress: ((Double, String) -> Void)?) throws -> Found {
         guard let found = try build(to: disk, distro: nil, source: source, progress: progress) else {
-            throw failure("the installer did not say what it found on the disk")
+            throw failure("The installer didn't report what it found in the image.")
         }
         return found
     }
@@ -169,12 +172,12 @@ enum ImageBuild {
             try fm.copyItem(at: Bundled.repo.appendingPathComponent(name), to: pkgs.appendingPathComponent(name))
             packages += 1
         }
-        guard packages > 0 else { throw failure("the app has no guest packages") }
+        guard packages > 0 else { throw failure("This copy of Underlay is missing its Linux packages.") }
         let share = work.appendingPathComponent("share")
         try fm.copyItem(at: script, to: share.appendingPathComponent("build-image.sh"))
         var size = size
         if distro != .arch {
-            guard others else { throw failure("this copy of the app can only make Arch Linux machines") }
+            guard others else { throw failure("This copy of Underlay can only create Arch Linux machines.") }
             try fm.copyItem(at: importer, to: share.appendingPathComponent("import-image.sh"))
             try fm.copyItem(at: keys, to: share.appendingPathComponent("keys"))
             try fm.copyItem(at: Bundled.kit, to: share.appendingPathComponent("kit"))
@@ -204,7 +207,7 @@ enum ImageBuild {
             guard gvproxy.isRunning else { break }
             usleep(20_000)
         }
-        guard gvproxy.isRunning, fm.fileExists(atPath: sock.path) else { throw failure("gvproxy did not start") }
+        guard gvproxy.isRunning, fm.fileExists(atPath: sock.path) else { throw failure("The installer's network could not be started.") }
 
         fm.createFile(atPath: dst.path, contents: nil)
         let h = try FileHandle(forWritingTo: dst)
@@ -212,7 +215,7 @@ enum ImageBuild {
         try h.close()
 
         // Kept after the build: it says why one failed.
-        let console = Bundled.consoleLog.deletingLastPathComponent().appendingPathComponent("image-build.log")
+        let console = log
         try fm.createDirectory(at: console.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? fm.removeItem(at: console)
         let vm = Process()
@@ -280,11 +283,11 @@ enum ImageBuild {
                 try? Data(note.utf8).write(to: console)
             }
             let last = own.components(separatedBy: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-            throw failure("the installer stopped early (\(last ?? how)); see \(console.path)")
+            throw failure("The installer stopped unexpectedly (\(last ?? how)).")
         }
         guard distro != .arch else { return nil }
         guard let found = Found(share.appendingPathComponent("machine.conf")) else {
-            throw failure("the installer did not say how the system starts; see \(console.path)")
+            throw failure("The installer didn't report how the system starts.")
         }
         return found
     }
@@ -307,7 +310,7 @@ enum ImageBuild {
         }
         if line.hasPrefix("extracting") { return (0.52, "Unpacking \(title)") }
         if line.hasPrefix("updating") { return (0.62, "Updating the system") }
-        if line.hasPrefix("installing") { return (0.86, "Installing Underlay's side") }
+        if line.hasPrefix("installing") { return (0.86, "Installing Underlay's tools") }
         if line.hasPrefix("boot loader") { return (0.93, "Installing the boot loader") }
         // What is not Arch: the image is checked and written whole.
         if line.hasPrefix("verifying") { return (0.52, "Checking the download") }

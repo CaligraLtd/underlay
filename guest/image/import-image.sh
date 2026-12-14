@@ -30,7 +30,7 @@ set -eu
 
 log() { echo "underlay-image: $*" > /dev/console; }
 die() { trap - EXIT; log "FAILED: $*"; sleep 2; poweroff -f; }
-trap 'rc=$?; [ "$rc" = 0 ] || die "a step failed (status $rc)"' EXIT
+trap 'rc=$?; [ "$rc" = 0 ] || die "The installer stopped unexpectedly (status $rc)."' EXIT
 
 DISK=/dev/vda
 DISTRO=
@@ -62,8 +62,8 @@ case $DISTRO in
         url=$debian/$file sums=$debian/SHA512SUMS
         signed=no key= hash=sha512sum ;;
     disk)
-        [ -n "$SOURCE" ] && [ -f "/share/$SOURCE" ] || die "no disk image to import" ;;
-    *) die "no way to install $DISTRO" ;;
+        [ -n "$SOURCE" ] && [ -f "/share/$SOURCE" ] || die "The disk image could not be found." ;;
+    *) die "This version of Underlay cannot install $DISTRO." ;;
 esac
 
 # An armoured key as the keyring gpgv reads.
@@ -91,34 +91,34 @@ else
           log "downloaded $(( $(stat -c %s "$image") >> 20 )) of $(( ${total:-0} >> 20 )) MiB"
       done ) &
     watch=$!
-    curl -fsSL --retry 3 -o "$image" "$url" || { kill $watch; die "$title could not be downloaded; is the Mac online?"; }
+    curl -fsSL --retry 3 -o "$image" "$url" || { kill $watch; die "Could not download $title. Check that the Mac is online, then try again."; }
     kill $watch 2>/dev/null || true
 
     log "verifying"
-    curl -fsSL --retry 3 -o /dl/sums "$sums" || die "the download's checksums could not be fetched"
+    curl -fsSL --retry 3 -o /dl/sums "$sums" || die "Could not download the checksums for $title. Try again."
     case $signed in
         clear)
             keyring "$key" /dl/key.gpg
-            gpgv --keyring /dl/key.gpg /dl/sums 2>/dev/null || die "bad signature on the checksums"
+            gpgv --keyring /dl/key.gpg /dl/sums 2>/dev/null || die "The checksums for $title have a bad signature, so the download was not used."
             # Only what the signature covers.
             sed -n '/^-----BEGIN PGP SIGNED MESSAGE-----/,/^-----BEGIN PGP SIGNATURE-----/p' /dl/sums > /dl/sums.signed
             mv /dl/sums.signed /dl/sums ;;
         detached)
             keyring "$key" /dl/key.gpg
-            curl -fsSL --retry 3 -o /dl/sums.gpg "$sums.gpg" || die "the checksums' signature could not be fetched"
-            gpgv --keyring /dl/key.gpg /dl/sums.gpg /dl/sums 2>/dev/null || die "bad signature on the checksums"
+            curl -fsSL --retry 3 -o /dl/sums.gpg "$sums.gpg" || die "Could not download the signature for $title's checksums. Try again."
+            gpgv --keyring /dl/key.gpg /dl/sums.gpg /dl/sums 2>/dev/null || die "The checksums for $title have a bad signature, so the download was not used."
             ;;
     esac
     have=$($hash "$image" | cut -d' ' -f1)
     # "HASH  FILE", "HASH *FILE" or "SHA256 (FILE) = HASH".
-    grep -F "$file" /dl/sums | grep -qF "$have" || die "the download does not match its checksum"
+    grep -F "$file" /dl/sums | grep -qF "$have" || die "The $title download is damaged. Try again."
 fi
 
 log "writing the disk"
 need=$(qemu-img info "$image" | sed -n 's/^virtual size:.*(\([0-9]*\) bytes)/\1/p')
 have=$(( $(cat /sys/class/block/${DISK#/dev/}/size) * 512 ))
-[ "${need:-0}" -le "$have" ] || die "the image needs a disk of $(( need >> 30 )) GB or more"
-qemu-img convert -n --target-is-zero -O raw "$image" "$DISK" || die "the image could not be written to the disk"
+[ "${need:-0}" -le "$have" ] || die "This image needs a disk of at least $(( need >> 30 )) GB."
+qemu-img convert -n --target-is-zero -O raw "$image" "$DISK" || die "Could not write the image to the disk."
 [ "$DISTRO" = disk ] || { umount /dl; }
 # A partition table's second copy belongs at the end of this disk, not of
 # the image; then the kernel reads the table again.
@@ -143,7 +143,7 @@ for dev in $(ls ${DISK}?* 2>/dev/null) "$DISK"; do
     umount /mnt
     [ -n "$root" ] && break
 done
-[ -n "$root" ] || die "no Linux system was found on the disk"
+[ -n "$root" ] || die "No Linux system was found in the image."
 if [ -n "$sub" ]; then mount -o "subvol=$sub" "$root" /mnt; else mount "$root" /mnt; fi
 
 if [ "$root" = "$DISK" ]; then
@@ -168,7 +168,7 @@ id=$(. /mnt/etc/os-release && echo "${ID:-linux}")
 # The name without the edition an image is of ("Cloud Edition"): the
 # desktop set up at the first start makes it another.
 name=$(. /mnt/etc/os-release && echo "${NAME:-Linux}${VERSION_ID:+ $VERSION_ID}")
-[ -x /mnt/usr/bin/systemctl ] || [ -x /mnt/bin/systemctl ] || die "$name does not use systemd, which Underlay's side of a guest needs"
+[ -x /mnt/usr/bin/systemctl ] || [ -x /mnt/bin/systemctl ] || die "$name does not use systemd, which Underlay needs."
 
 # cloud-init's own switch: nothing here answers its questions, and it
 # would wait for an answer.
@@ -224,7 +224,7 @@ else
 fi
 
 log "installing Underlay's side"
-chr sh /run/underlay-kit/install /run/underlay-kit || die "Underlay's side could not be installed"
+chr sh /run/underlay-kit/install /run/underlay-kit || die "Could not install Underlay's tools in the system."
 
 # The first console is the kernel's own, with a plain login prompt: the
 # first start shows its progress there, and logs the account in there

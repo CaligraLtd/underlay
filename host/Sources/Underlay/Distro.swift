@@ -35,10 +35,10 @@ enum Distro: String, CaseIterable, Identifiable {
 
     var line: String {
         switch self {
-        case .arch: "The newest of everything, set up small. Yours to build on."
-        case .fedora: "Fedora Workstation, or its KDE edition."
-        case .ubuntu: "Ubuntu Desktop, with its own look and app store."
-        case .debian: "Steady and plain, with GNOME or KDE Plasma."
+        case .arch: "Rolling release. A minimal system you build on."
+        case .fedora: "Fedora Workstation, or Fedora KDE Plasma Desktop."
+        case .ubuntu: "Ubuntu Desktop, or Kubuntu."
+        case .debian: "Stable release, with GNOME or KDE Plasma."
         }
     }
 
@@ -73,11 +73,11 @@ enum Distro: String, CaseIterable, Identifiable {
     /// A desktop as this distribution has it.
     func line(for desktop: Desktop) -> String {
         switch (self, desktop) {
-        case (.fedora, .gnome): "Fedora Workstation. Quiet and simple, made around the trackpad."
-        case (.fedora, .plasma): "Fedora's KDE edition. Panel, windows, settings for everything."
-        case (.ubuntu, .gnome): "Ubuntu Desktop. GNOME with Ubuntu's dock, look and apps."
-        case (.ubuntu, .plasma): "Kubuntu's desktop. Panel, windows, settings for everything."
-        case (_, .none): "The console alone. Add the rest with \(installer)."
+        case (.fedora, .gnome): "Fedora Workstation, with GNOME."
+        case (.fedora, .plasma): "Fedora KDE Plasma Desktop."
+        case (.ubuntu, .gnome): "Ubuntu Desktop, with Ubuntu's dock and apps."
+        case (.ubuntu, .plasma): "Kubuntu, with KDE Plasma."
+        case (_, .none): "Command line only. You can install a desktop later with \(installer)."
         default: desktop.line
         }
     }

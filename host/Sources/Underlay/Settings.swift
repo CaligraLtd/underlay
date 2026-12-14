@@ -191,13 +191,13 @@ struct MachineTab: View {
                     Text("\(Int(model.memoryGB)) GB").monospacedDigit().frame(width: 44, alignment: .trailing)
                 } label: {
                     Text("Memory")
-                    Text("Of \(model.maxMemoryGB) GB. Used only as needed.")
+                    Text("Of \(model.maxMemoryGB) GB on this Mac. Linux takes memory only as it needs it.")
                 }
                 LabeledContent {
                     Stepper("\(model.diskGB) GB", value: $model.diskGB, in: model.minDiskGB...4096, step: 16)
                 } label: {
                     Text("Disk")
-                    Text("\(Config.gigabytes(model.diskUsed)) used on the Mac. Grows, never shrinks.")
+                    Text("\(Config.gigabytes(model.diskUsed)) used on the Mac. The disk grows as Linux stores data.")
                 }
             }
             // Arch's alone so far: the others start without the
@@ -225,15 +225,15 @@ private struct EncryptionSection: View {
         Section("Encryption") {
             switch lock.state {
             case .unknown:
-                Text("Shown once Linux has started.").foregroundStyle(.secondary)
+                Text("Available while Linux is running.").foregroundStyle(.secondary)
             case .plain:
                 LabeledContent {
                     Button("Encrypt…") { asking = true }.disabled(room > DiskLock.roomFree)
                 } label: {
                     Text("The disk is not encrypted")
                     Text(room > DiskLock.roomFree
-                        ? "Encrypting writes the whole disk once: the Mac needs \(Config.gigabytes(UInt64(room))) free for it, and gets back what Linux does not use."
-                        : "Encrypted, it opens with Touch ID on this Mac, or with a passphrase anywhere.")
+                        ? "Encryption rewrites the whole disk once and needs \(Config.gigabytes(UInt64(room))) free on the Mac while it runs."
+                        : "An encrypted disk opens with Touch ID on this Mac, or with its passphrase.")
                 }
             case .preparing:
                 LabeledContent { ProgressView().controlSize(.small) } label: { Text("Getting Linux ready to encrypt…") }
@@ -241,15 +241,15 @@ private struct EncryptionSection: View {
                 LabeledContent {
                     Button("Restart Linux") { model.onRestart() }
                 } label: {
-                    Text("The disk is encrypted at the next start")
-                    Text("About a minute for each 50 GB of disk. Linux starts when it is done.")
+                    Text("The disk will be encrypted at the next start")
+                    Text("Takes about a minute per 50 GB. Linux starts when it's done.")
                 }
             case .encrypting(let percent):
                 LabeledContent {
                     ProgressView(value: Double(percent), total: 100).frame(width: 190)
                 } label: {
                     Text("Encrypting, \(percent)%")
-                    Text("Linux starts when it is done. Switched off part way, it goes on at the next start.")
+                    Text("Linux starts when it's done. If interrupted, encryption continues at the next start.")
                 }
             case .encrypted:
                 LabeledContent {
@@ -257,8 +257,8 @@ private struct EncryptionSection: View {
                 } label: {
                     Text("The disk is encrypted")
                     Text(lock.hasKey
-                        ? "This Mac's keychain opens it after Touch ID. Without that, and on any other computer, the passphrase does."
-                        : "This Mac has no key for it: the passphrase is asked for at each start.")
+                        ? "Opens with Touch ID on this Mac. Without Touch ID, or on another Mac, use the passphrase."
+                        : "This Mac has no key for it, so the passphrase is needed at each start.")
                 }
             case .failed(let why):
                 LabeledContent {
@@ -271,8 +271,8 @@ private struct EncryptionSection: View {
         }
         .sheet(isPresented: $asking) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("A passphrase for Linux's disk").font(.headline)
-                Text("It opens the disk when Touch ID or this Mac is not there to. Nothing can recover it: without it and without this Mac's key, what is on the disk is gone.")
+                Text("Choose a passphrase for the disk").font(.headline)
+                Text("You need it when Touch ID isn't available or on another Mac. It can't be recovered: without it or this Mac's key, the disk's contents are lost.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 SecureField("Passphrase", text: $first)
                 SecureField("Again", text: $second)
@@ -299,7 +299,7 @@ struct SharingTab: View {
         Form {
             Section {
                 if model.shares.isEmpty {
-                    Text("Nothing shared. Linux can't see your Mac's files.").foregroundStyle(.secondary)
+                    Text("No folders shared. Linux can't see your Mac's files.").foregroundStyle(.secondary)
                 }
                 ForEach($model.shares) { $share in
                     HStack {
@@ -324,7 +324,7 @@ struct SharingTab: View {
             } header: {
                 Text("Folders")
             } footer: {
-                Text("Shared folders show up under /mnt/mac. macOS may ask before Linux first opens Desktop, Documents or Downloads.")
+                Text("Shared folders appear in Linux under /mnt/mac. macOS may ask for permission the first time Linux opens Desktop, Documents or Downloads.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section("Clipboard") {
@@ -332,12 +332,12 @@ struct SharingTab: View {
                 Toggle("Copy in Linux, paste on the Mac", isOn: $model.clipToMac)
             }
             Section {
-                Toggle("Reach Linux servers at localhost", isOn: $model.forwardPorts)
+                Toggle("Forward Linux servers to localhost", isOn: $model.forwardPorts)
                 Toggle("Let Linux open links and files on the Mac", isOn: $model.openOnMac)
             } header: {
                 Text("Network and Finder")
             } footer: {
-                Text("A server on port 1024 or higher in Linux answers at localhost on this Mac only. In Linux, mac-open opens a link in your Mac browser or shows a shared file in Finder. Applies at the next start.")
+                Text("Servers on port 1024 and above in Linux are reachable at localhost on this Mac. In Linux, mac-open opens links in your Mac browser and shows shared files in Finder. Takes effect at the next start.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             if model.openOnMac {
@@ -361,24 +361,24 @@ struct SharingTab: View {
                 } header: {
                     Text("Mac apps")
                 } footer: {
-                    Text("Each shows up in Linux's launcher. ⌃⌥⌘H brings you back. Applies at the next start.")
+                    Text("Each appears in Linux's app launcher and opens on the Mac. ⌃⌥⌘H switches back. Takes effect at the next start.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
             Section {
                 Toggle(isOn: $model.noticesOnMac) {
                     Text("Show Linux notifications on the Mac")
-                    Text("While you're on the Mac. Click one to jump back.")
+                    Text("While you're using the Mac. Click one to switch to Linux.")
                 }
                 Toggle(isOn: $model.mediaInLinux) {
                     Text("Control Mac music from Linux")
-                    Text("Spotify and Music work with Linux's media keys. macOS asks once for each.")
+                    Text("Linux's media controls play and pause Spotify and Music. macOS asks for permission once for each app.")
                 }
                 Toggle(isOn: $model.touchID) {
                     Text("Use Touch ID for sudo, password prompts and the lock screen")
                     Text(Touch.available
-                        ? "For sudo and the prompts a desktop shows for system changes. Linux's password still works: dismiss the prompt, and it is asked for as before."
-                        : "This Mac has no Touch ID set up, so Linux goes on asking for its password.")
+                        ? "Covers sudo, system prompts and the lock screen. To type the password instead, dismiss the Touch ID prompt."
+                        : "Touch ID isn't set up on this Mac, so Linux asks for its password.")
                 }
                 .disabled(!Touch.available && !model.touchID)
             } header: {
@@ -391,7 +391,7 @@ struct SharingTab: View {
                             Text("The underlay command")
                             Text(model.commandFailure ?? (model.commandInstalled
                                 ? "Installed at \(Bundled.commandLink.path)."
-                                : "Not installed. It is linked at \(Bundled.commandLink.path)."))
+                                : "Not installed. Installing creates a link at \(Bundled.commandLink.path)."))
                                 .font(.callout).foregroundStyle(model.commandFailure == nil ? Color.secondary : Color.red)
                         }
                         Spacer()
@@ -403,7 +403,7 @@ struct SharingTab: View {
                 } header: {
                     Text("Terminal")
                 } footer: {
-                    Text("Run underlay in the Mac's terminal for a shell in Linux, or underlay CMD to run one command. Pipes work both ways.")
+                    Text("In Terminal on the Mac, underlay opens a shell in Linux and underlay COMMAND runs one command. Pipes work in both directions.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -422,7 +422,7 @@ struct FollowsTab: View {
                 Toggle("Open Underlay when I log in", isOn: $model.startAtLogin)
                 Toggle(isOn: $model.edgeBar) {
                     Text("Top bar in Linux")
-                    Text("Push the pointer against the top edge for the way back to the Mac.")
+                    Text("Move the pointer to the top edge of the screen to show a bar for switching to the Mac.")
                 }
             }
             Section {
@@ -436,7 +436,7 @@ struct FollowsTab: View {
                 }
                 Toggle(isOn: $model.guestSleepsMac) {
                     Text("Sleep")
-                    Text("Suspending Linux sleeps the Mac. The Mac's sleep always suspends Linux.")
+                    Text("Suspending Linux also puts the Mac to sleep. When the Mac sleeps, Linux is always suspended.")
                 }
             } footer: {
                 Text("Battery, displays and trackpad size always follow the Mac.")
@@ -517,8 +517,8 @@ struct DisplaysTab: View {
                 } }
             } footer: {
                 Text(choice
-                     ? "With displays of both, the pointer goes from one system to the other at the edge between them, and the keys go with it. Displays are arranged in System Settings."
-                     : "One display is connected, and it shows Linux. With another connected, each can be given to Linux or left to macOS.")
+                     ? "When Linux and macOS each have a display, the pointer and keyboard move between them at the shared edge. Arrange displays in System Settings."
+                     : "One display is connected, and it shows Linux. Connect another to choose which system each display shows.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section {
@@ -547,13 +547,13 @@ struct KeysTab: View {
                 key(",", "Settings")
                 key("S", "Suspend Linux")
                 key("R", "Restart Linux")
-                key("Q", "Power Linux off")
+                key("Q", "Power off Linux")
                 key("D", "Hand this display to the other system")
-                key("F", "Frame rate and stutter")
+                key("F", "Show frame statistics")
             } header: {
                 Text("Underlay's shortcuts")
             } footer: {
-                Text("Everything else goes to Linux. Hold ⌃⌥⌘ to see this list any time.")
+                Text("All other shortcuts go to Linux. Hold ⌃⌥⌘ to see this list.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section("Permissions") {
@@ -598,7 +598,7 @@ struct AdvancedTab: View {
             Section {
                 Toggle(isOn: $model.hud) {
                     Text("Frame statistics")
-                    Text("Frame rate and stutter, in a corner.")
+                    Text("Shows frame rate and dropped frames in a corner of the screen.")
                 }
             }
             Section {

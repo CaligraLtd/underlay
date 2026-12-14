@@ -138,7 +138,7 @@ final class DiskLock: ObservableObject {
             state = .encrypted(volume)
             hasKey = DiskLock.key(for: volume) != nil
         case "failed":
-            state = .failed("Linux could not finish encrypting; its console log says why.")
+            state = .failed("Encryption couldn't finish. The console log has the details.")
         case "encrypt":
             if let key = DiskLock.key(for: volume), let passphrase = chosen[volume] {
                 answer([key, passphrase])
@@ -176,8 +176,8 @@ final class DiskLock: ObservableObject {
 
     private func passphrase(again: Bool) -> Data? {
         let alert = NSAlert()
-        alert.messageText = again ? "That did not open Linux's disk" : "Linux's disk is locked"
-        alert.informativeText = "Type the passphrase it was encrypted with."
+        alert.messageText = again ? "Wrong passphrase" : "The disk is locked"
+        alert.informativeText = "Enter the passphrase for this machine's disk."
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
         alert.accessoryView = field
         alert.addButton(withTitle: "Unlock")

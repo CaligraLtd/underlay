@@ -64,8 +64,8 @@ final class LibraryModel: ObservableObject {
             if image != nil { return nil }
             if let why = FirstAccount.nameProblem(name) { return why }
             if password.isEmpty { return "" }
-            if password.contains(where: \.isNewline) { return "The password cannot have a line break." }
-            if password != again { return again.isEmpty ? "" : "The passwords differ." }
+            if password.contains(where: \.isNewline) { return "The password can't contain a line break." }
+            if password != again { return again.isEmpty ? "" : "The passwords don't match." }
             return nil
         }
     }
@@ -216,7 +216,7 @@ final class LibraryModel: ObservableObject {
         guard let m = chosen else { return }
         if guest == m.id, run != .off { return onGo() }
         if let r = running {
-            guard Ask.text("Start \(m.name)?", "\(r.name) powers off first.", button: "Start") != nil else { return }
+            guard Ask.text("Start \(m.name)?", "Only one machine runs at a time. \(r.name) will be powered off first.", button: "Power Off and Start") != nil else { return }
             return onReopen(m, ["--start"])
         }
         if guest != nil { return onReopen(m, ["--start"]) }
@@ -234,7 +234,7 @@ final class LibraryModel: ObservableObject {
 
     func new(_ distro: Distro? = nil, image: URL? = nil) {
         if let r = running {
-            guard Ask.text("Add another Linux?", "\(r.name) powers off first.", button: "Power Off") != nil else { return }
+            guard Ask.text("Create another machine?", "Only one machine runs at a time. \(r.name) will be powered off first.", button: "Power Off") != nil else { return }
             return onReopen(r, ["--new"])
         }
         if guest != nil, let m = machines.first(where: { $0.id == guest }) { return onReopen(m, ["--new"]) }
@@ -251,7 +251,7 @@ final class LibraryModel: ObservableObject {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Use"
-        panel.message = "Pick a raw or qcow2 image of an arm64 Linux. Underlay copies it and leaves the original alone."
+        panel.message = "Choose a raw or qcow2 disk image of an arm64 Linux system. Underlay makes a copy and leaves the original unchanged."
         let use = { [weak self] (r: NSApplication.ModalResponse) in
             guard r == .OK, let url = panel.url else { return }
             self?.new(image: url)
@@ -356,7 +356,7 @@ final class LibraryModel: ObservableObject {
     // MARK: Looking after one
 
     func rename() {
-        guard let m = chosen, let name = Ask.text("Rename \(m.name)", "Just the name shown here. The host name in Linux stays.",
+        guard let m = chosen, let name = Ask.text("Rename \(m.name)", "Changes the name in Underlay only. The hostname inside Linux stays the same.",
                                                   field: m.name, button: "Rename") else { return }
         Machines.rename(m.id, to: name)
         Machines.renamed()
@@ -365,13 +365,13 @@ final class LibraryModel: ObservableObject {
 
     func duplicate() {
         guard let m = chosen else { return }
-        do { _ = try Machines.duplicate(m.id) } catch { Ask.failed("\(m.name) was not copied", error) }
+        do { _ = try Machines.duplicate(m.id) } catch { Ask.failed("Couldn't duplicate \(m.name)", error) }
         reload()
     }
 
     func delete() {
         guard let m = chosen, guest != m.id else { return }
-        guard Ask.text("Delete \(m.name)?", "This removes its disk (\(Config.gigabytes(m.diskUsedBytes))), its snapshots and everything in it. There's no undo.",
+        guard Ask.text("Delete \(m.name)?", "This deletes its disk (\(Config.gigabytes(m.diskUsedBytes))), its snapshots and everything in them. You can't undo this.",
                        button: "Delete", destructive: true) != nil else { return }
         if current == m.id { current = nil; settings = nil }
         Machines.discard(m.id)
@@ -381,20 +381,20 @@ final class LibraryModel: ObservableObject {
     }
 
     func takeSnapshot() {
-        guard let m = chosen, let name = Ask.text("Take a snapshot of \(m.name)", "Saves the whole disk as it is now. Takes no space until things change.",
-                                                  field: "Snapshot", button: "Take") else { return }
-        do { try m.takeSnapshot(named: name) } catch { Ask.failed("The snapshot was not taken", error) }
+        guard let m = chosen, let name = Ask.text("Take a snapshot of \(m.name)", "Saves the disk as it is now. Uses space only for what changes afterwards.",
+                                                  field: "Snapshot", button: "Take Snapshot") else { return }
+        do { try m.takeSnapshot(named: name) } catch { Ask.failed("Couldn't take the snapshot", error) }
         snapshots = m.snapshots
     }
 
     func restore(_ s: DiskSnapshot) {
-        guard let m = chosen, Ask.text("Go back to \(s.name)?", "\(m.name) goes back to how it was then. Anything newer is lost unless you snapshot it first.",
+        guard let m = chosen, Ask.text("Restore \(s.name)?", "\(m.name) returns to how it was when this snapshot was taken. Changes since then are lost unless you take a snapshot first.",
                                        button: "Restore", destructive: true) != nil else { return }
-        do { try m.restore(s) } catch { Ask.failed("\(m.name) was not restored", error) }
+        do { try m.restore(s) } catch { Ask.failed("Couldn't restore \(m.name)", error) }
     }
 
     func delete(_ s: DiskSnapshot) {
-        guard let m = chosen, Ask.text("Delete the snapshot \(s.name)?", "Your disk isn't touched.", button: "Delete",
+        guard let m = chosen, Ask.text("Delete the snapshot \(s.name)?", "The machine's current disk isn't affected.", button: "Delete",
                                        destructive: true) != nil else { return }
         m.delete(s)
         snapshots = m.snapshots
@@ -549,7 +549,7 @@ private struct Sidebar: View {
                 }
             }
             Spacer(minLength: 0)
-            link("New Linux", "plus") { model.new() }.disabled(model.setup != nil)
+            link("New Machine", "plus") { model.new() }.disabled(model.setup != nil)
             link("Settings", "gearshape", on: model.pane == .settings) { model.pane = .settings }
                 .disabled(model.settings == nil)
         }
@@ -649,7 +649,7 @@ private struct MachinePage: View {
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
                 .accessibilityLabel("More")
                 if mine {
-                    Button { model.powerOff() } label: { Label("Power off", systemImage: "power") }
+                    Button { model.powerOff() } label: { Label("Power Off", systemImage: "power") }
                         .ubutton(.secondary).disabled(model.run == .stopping)
                     Button { model.onGo() } label: { Label("Go to Linux", systemImage: "arrow.right.to.line") }
                         .ubutton(.primary).keyboardShortcut(.defaultAction).disabled(model.run == .stopping)
@@ -704,11 +704,11 @@ private struct Overview: View {
                     HStack(spacing: 14) {
                         Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.accent)
                         (Text("\(machine.name) is ready. ").fontWeight(.semibold).foregroundColor(Theme.text)
-                         + Text("Linux takes the whole screen. Come back with").foregroundColor(Theme.text2))
+                         + Text("Linux uses the whole screen. To switch back to the Mac, press").foregroundColor(Theme.text2))
                             .font(.system(size: 13))
                         Keys.home
                         Spacer(minLength: 0)
-                        Button("Got it") { model.tip = false }.ubutton(.quiet, .small)
+                        Button("OK") { model.tip = false }.ubutton(.quiet, .small)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10)
                 }
@@ -717,8 +717,8 @@ private struct Overview: View {
                 VStack(alignment: .leading, spacing: 9) {
                     ScreenPreview(image: model.previews[machine.id], distro: machine.distro, dimmed: !mine)
                         .frame(width: 440, height: 275)
-                    Note(mine ? "Live. Linux keeps running while you're on the Mac."
-                         : model.previews[machine.id] == nil ? "Not started yet." : "Where you left off.")
+                    Note(mine ? "Linux keeps running while you use the Mac."
+                         : model.previews[machine.id] == nil ? "Not started yet." : "As it looked when it last ran.")
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     if let s = model.settings, model.editable {
@@ -729,7 +729,7 @@ private struct Overview: View {
                     } else {
                         stat("Disk", Config.gigabytes(machine.diskUsedBytes), " on the Mac")
                         if let r = model.running {
-                            Note("One Linux runs at a time. Starting \(machine.name) powers \(r.name) off.")
+                            Note("Only one machine runs at a time. Starting \(machine.name) powers off \(r.name).")
                         }
                     }
                 }
@@ -755,14 +755,14 @@ private struct SnapshotsPage: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Snapshots").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                    Note(mine ? "Power \(machine.name) off to take or restore one." : "Save the whole disk now. Come back to it any time.")
+                    Note(mine ? "Power off \(machine.name) to take or restore a snapshot." : "A snapshot saves the disk as it is, so you can return to it later.")
                 }
                 Spacer()
                 Button { model.takeSnapshot() } label: { Label("Take a snapshot", systemImage: "camera") }
                     .ubutton(.secondary).disabled(mine)
             }
             if model.snapshots.isEmpty {
-                Card { Note("No snapshots yet.").padding(16) }
+                Card { Note("No snapshots.").padding(16) }
             } else {
                 ScrollView {
                     Card {
@@ -778,10 +778,10 @@ private struct SnapshotsPage: View {
             }
             Spacer(minLength: 0)
             Card {
-                CardRow(title: "Rename", note: "Just the name shown here.", first: true) {
+                CardRow(title: "Rename", note: "Changes the name in Underlay only.", first: true) {
                     Button("Rename") { model.rename() }.ubutton(.secondary, .small)
                 }
-                CardRow(title: "Delete \(machine.name)", note: mine ? "Power it off first." : "Removes its disk and snapshots from this Mac for good.") {
+                CardRow(title: "Delete \(machine.name)", note: mine ? "Power it off first." : "Deletes its disk and snapshots from this Mac.") {
                     Button { model.delete() } label: { Label("Delete", systemImage: "trash") }.ubutton(.careful, .small).disabled(mine)
                 }
             }
@@ -798,8 +798,8 @@ private struct Welcome: View {
     var body: some View {
         VStack(spacing: 0) {
             Mark(size: 104)
-            Text("Pick your Linux").font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 14)
-            Text("Full screen, full speed, right on your Mac. Add more any time.")
+            Text("Choose a distribution").font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 14)
+            Text("Underlay downloads it and sets it up. You can add more later.")
                 .font(.system(size: 14.5)).foregroundStyle(Theme.text2).padding(.top, 8)
             HStack(spacing: 12) {
                 ForEach(model.offered) { d in
@@ -820,7 +820,7 @@ private struct Welcome: View {
                 }
             }
             .padding(.top, 30)
-            Button("Use a disk image instead") { model.chooseImage(in: window) }
+            Button("Use a Disk Image…") { model.chooseImage(in: window) }
                 .buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent).padding(.top, 22)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -854,13 +854,13 @@ private struct NewLinux: View {
         let d = model.draft
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 18) {
-                Text("New Linux").font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.text)
+                Text("New Machine").font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.text)
                 if let image = d.image {
                     VStack(alignment: .leading, spacing: 6) {
                         label("Disk image")
                         Text((image.path as NSString).abbreviatingWithTildeInPath)
                             .font(.system(size: 12.5, design: .monospaced)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
-                        Note("Underlay copies it and leaves the original alone. Its accounts and desktop stay as they are.")
+                        Note("Underlay makes a copy and leaves the original unchanged. Its accounts and desktop are kept.")
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 6) {
@@ -919,7 +919,7 @@ private struct NewLinux: View {
                     HStack(spacing: 10) {
                         Toggle("", isOn: $model.draft.autologin).toggleStyle(.switch).controlSize(.small).labelsHidden()
                         Text("Log in automatically").font(.system(size: 13)).foregroundStyle(Theme.text)
-                        Text("sudo still asks.").font(.system(size: 12.5)).foregroundStyle(Theme.text2)
+                        Text("sudo still asks for the password.").font(.system(size: 12.5)).foregroundStyle(Theme.text2)
                         Spacer(minLength: 0)
                         Text(d.problem ?? "").font(.system(size: 12.5)).foregroundStyle(Theme.red)
                     }
@@ -928,11 +928,11 @@ private struct NewLinux: View {
             .padding(.horizontal, 26).padding(.top, 22).padding(.bottom, 20)
             Rectangle().fill(Theme.line).frame(height: 1)
             HStack(spacing: 10) {
-                Note(d.image != nil ? "Takes a few minutes." : "Straight from \(d.distro.short)'s servers. Takes a few minutes.")
+                Note(d.image != nil ? "This takes a few minutes." : "Downloads \(d.distro.source) and sets it up. This takes a few minutes.")
                 Spacer(minLength: 0)
                 Button("Cancel") { model.asking = false; model.draft = LibraryModel.Draft() }
                     .ubutton(.secondary).keyboardShortcut(.cancelAction)
-                Button(d.image != nil ? "Create" : "Create \(d.distro.short)") { model.create() }
+                Button("Create Machine") { model.create() }
                     .ubutton(.primary).keyboardShortcut(.defaultAction).disabled(d.problem != nil)
             }
             .padding(.horizontal, 26).padding(.vertical, 14)
@@ -1000,22 +1000,27 @@ private struct SetupPage: View {
                             ProgressView().controlSize(.small).scaleEffect(0.75)
                             Text(setup.desktop == .none ? "Finishing up" : "Installing \(setup.desktop.title)")
                                 .font(.system(size: 13.5, weight: .semibold)).foregroundStyle(Theme.text)
-                            Text("This is \(name), live. Jump in any time.").font(.system(size: 13.5)).foregroundStyle(Theme.text2)
+                            Text("\(name) is running. You can open it now.").font(.system(size: 13.5)).foregroundStyle(Theme.text2)
                         }
                     }
                 } else if case .failed(let why) = setup.phase {
                     VStack(spacing: 14) {
                         Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 30)).foregroundStyle(Theme.red)
-                        Text("\(name) couldn't be set up").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.text)
+                        Text("Couldn't set up \(name)").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.text)
                         Text(why).font(.system(size: 13.5)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 460)
-                        Button("Try again") { model.prepare() }.ubutton(.primary, .large).keyboardShortcut(.defaultAction).padding(.top, 6)
+                        HStack(spacing: 10) {
+                            Button("Show Log") { NSWorkspace.shared.activateFileViewerSelecting([ImageBuild.log]) }
+                                .ubutton(.secondary, .large)
+                            Button("Try Again") { model.prepare() }.ubutton(.primary, .large).keyboardShortcut(.defaultAction)
+                        }
+                        .padding(.top, 6)
                     }
                 } else {
                     VStack(spacing: 0) {
                         DistroMark(distro: m?.distro, size: 76)
                         Text(said.what).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 22)
-                        Text("\(name) starts by itself when this is done.")
+                        Text("\(name) starts when setup is complete.")
                             .font(.system(size: 13.5)).foregroundStyle(Theme.text2).padding(.top, 6)
                         bar(setup.progress).frame(width: 440).padding(.top, 28)
                         HStack {
@@ -1034,10 +1039,10 @@ private struct SetupPage: View {
                 Card {
                     HStack(spacing: 12) {
                         Image(systemName: "keyboard").font(.system(size: 14)).foregroundStyle(Theme.accent)
-                        (Text("While you wait: ").fontWeight(.semibold).foregroundColor(Theme.text)
-                         + Text("let ⌘Tab and ⌘Space work inside Linux.").foregroundColor(Theme.text2)).font(.system(size: 13))
+                        (Text("System shortcuts. ").fontWeight(.semibold).foregroundColor(Theme.text)
+                         + Text("Allow Underlay to send ⌘Tab, ⌘Space and Mission Control to Linux.").foregroundColor(Theme.text2)).font(.system(size: 13))
                         Spacer(minLength: 0)
-                        Button("Allow") { Permissions.askKeys() }.ubutton(.secondary, .small)
+                        Button("Allow…") { Permissions.askKeys() }.ubutton(.secondary, .small)
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10)
                 }
@@ -1059,7 +1064,7 @@ private struct AppSettings: View {
                 Mark(size: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Settings").font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text)
-                    Text("For every Linux").font(.system(size: 13)).foregroundStyle(Theme.text2)
+                    Text("For all machines").font(.system(size: 13)).foregroundStyle(Theme.text2)
                 }
                 Spacer()
             }
