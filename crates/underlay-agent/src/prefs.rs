@@ -12,6 +12,12 @@
 //! (`underlay-agent scroll`), once per session bus. Others keep their own
 //! setting.
 //!
+//! Plasma keeps a panel on the screen it was made on and hides it while
+//! that screen is away, which here is whenever a display goes to macOS:
+//! a desktop could be left with no panel at all. When the outputs change,
+//! and at a new login, Plasma is asked (`underlay-agent panels`) to put
+//! its panels on the first screen if none is on a screen there is.
+//!
 //! The same way, and whatever the Mac's settings, the mouse (Underlay
 //! Mouse) gets libinput's flat profile: its motion comes already sped up
 //! as macOS does it, and speeding it up again made it run away. The
@@ -46,6 +52,11 @@ struct Inner {
     /// last asked.
     buses: HashMap<PathBuf, (u64, Option<bool>)>,
     asked: HashMap<PathBuf, Instant>,
+    /// The connected outputs, and since when they are these.
+    outputs: Option<(String, Instant)>,
+    /// Session buses whose panels were seen to with the outputs as they
+    /// were then, by the socket's inode.
+    panels: HashMap<PathBuf, (u64, String)>,
 }
 
 #[derive(Clone, Default)]
@@ -105,7 +116,48 @@ impl Follow {
                 inner.asked.insert(bus, Instant::now());
             }
         }
+        self.panels(&mut inner);
     }
+
+    /// Once the outputs have held still for a moment: Plasma moves its
+    /// screens about as they come and go.
+    fn panels(&self, inner: &mut Inner) {
+        let now = connected_outputs();
+        if inner.outputs.as_ref().map(|o| &o.0) != Some(&now) {
+            inner.outputs = Some((now, Instant::now()));
+            return;
+        }
+        let Some((outputs, since)) = inner.outputs.clone() else { return };
+        if since.elapsed() < SETTLE {
+            return;
+        }
+        let buses = session_buses();
+        inner.panels.retain(|b, _| buses.iter().any(|(bus, _, _)| bus == b));
+        for (bus, uid, inode) in buses {
+            if inner.panels.get(&bus) == Some(&(inode, outputs.clone())) {
+                continue;
+            }
+            // 0: seen to; 3: no Plasma in this session. Otherwise Plasma
+            // is not up yet, and the next scan asks again.
+            if matches!(as_user(&bus, uid, &["panels"]), Some(0 | 3)) {
+                inner.panels.insert(bus, (inode, outputs.clone()));
+            }
+        }
+    }
+}
+
+/// How long the outputs hold still before Plasma's panels are looked at.
+const SETTLE: Duration = Duration::from_secs(4);
+
+/// The DRM connectors that are connected, as one string.
+fn connected_outputs() -> String {
+    let mut out: Vec<String> = read_dir("/sys/class/drm")
+        .into_iter()
+        .filter(|p| std::fs::read_to_string(p.join("status")).is_ok_and(|s| s.trim() == "connected"))
+        .filter_map(|p| p.file_name()?.to_str().map(str::to_owned))
+        .collect();
+    out.sort();
+    out.join(",")
 }
 
 fn set_timezone(tz: &str) {
@@ -172,7 +224,21 @@ fn session_buses() -> Vec<(PathBuf, u32, u64)> {
 /// KWin and GNOME, told as the session's user; false when the session has
 /// neither (yet), or could not be asked.
 fn bus_scroll(bus: &Path, uid: u32, natural: Option<bool>) -> bool {
-    let Some(runtime) = bus.parent() else { return false };
+    let natural = match natural {
+        Some(true) => "true",
+        Some(false) => "false",
+        None => "keep",
+    };
+    let told = as_user(bus, uid, &["scroll", natural]) == Some(0);
+    if told {
+        eprintln!("natural scrolling {natural}, mouse flat, in the desktop at {}", bus.display());
+    }
+    told
+}
+
+/// `underlay-agent ARGS` as the session's user, on its bus; its exit code.
+fn as_user(bus: &Path, uid: u32, args: &[&str]) -> Option<i32> {
+    let runtime = bus.parent()?;
     // SAFETY: getpwuid returns a pointer into static storage or null; only
     // the gid is read from it, before any other call could reuse it.
     let gid = unsafe {
@@ -180,13 +246,9 @@ fn bus_scroll(bus: &Path, uid: u32, natural: Option<bool>) -> bool {
         if pw.is_null() { uid } else { (*pw).pw_gid }
     };
     // A session that does not answer must not hold up the rest.
-    let natural = match natural {
-        Some(true) => "true",
-        Some(false) => "false",
-        None => "keep",
-    };
     let status = Command::new("timeout")
-        .args(["5", "/usr/lib/underlay/underlay-agent", "scroll", natural])
+        .args(["5", "/usr/lib/underlay/underlay-agent"])
+        .args(args)
         .env_clear()
         .env("PATH", "/usr/bin")
         .env("XDG_RUNTIME_DIR", runtime)
@@ -194,11 +256,7 @@ fn bus_scroll(bus: &Path, uid: u32, natural: Option<bool>) -> bool {
         .uid(uid)
         .gid(gid)
         .status();
-    let told = status.is_ok_and(|s| s.success());
-    if told {
-        eprintln!("natural scrolling {natural}, mouse flat, in the desktop at {}", bus.display());
-    }
-    told
+    status.ok()?.code()
 }
 
 fn read_dir(dir: impl AsRef<Path>) -> Vec<PathBuf> {

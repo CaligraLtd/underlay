@@ -29,6 +29,8 @@ mod macapps;
 #[cfg(target_os = "linux")]
 mod open;
 #[cfg(target_os = "linux")]
+mod panels;
+#[cfg(target_os = "linux")]
 mod ports;
 #[cfg(target_os = "linux")]
 mod power;
@@ -77,6 +79,8 @@ fn main() {
         },
         // One session's scrolling direction, as that session's user.
         Some("scroll") => scroll::main(),
+        // One session's Plasma panels, after the outputs changed.
+        Some("panels") => panels::main(),
         // In place of the sleep systemd-suspend.service would do.
         Some("suspend") => suspend::main(),
         _ => linux::main(),
