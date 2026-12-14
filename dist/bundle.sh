@@ -196,6 +196,11 @@ if [ -n "$kernel$builder" ]; then
     # What a guest that is not Arch has of ours, and the kernel's modules.
     echo "guest kit from $packages"
     "$root/guest/kit/build.sh" "$packages" "$c/Resources/kit"
+    # The app boots the kernel of -k with the modules of -p's package: a
+    # guest whose kernel has none of its modules has no display and no agent.
+    release=$(cat "$c/Resources/kit/release")
+    grep -aq "Linux version $release " "$kernel" || {
+        echo "$kernel is not the kernel of $packages ($release)" >&2; exit 1; }
 fi
 
 if [ -n "$packages" ]; then
