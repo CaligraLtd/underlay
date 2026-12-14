@@ -84,7 +84,8 @@ else
     image=/dl/$file
     log "downloading $url"
     size() { grep -i '^content-length:' | tail -1 | grep -o '[0-9]*'; }
-    total=$(curl -fsSLI "$url" 2>/dev/null | size)
+    # Only for the progress: a mirror that will not say leaves it unknown.
+    total=$(curl -fsSLI --retry 3 "$url" 2>/dev/null | size) || total=
     ( while sleep 1; do
           [ -f "$image" ] || continue
           log "downloaded $(( $(stat -c %s "$image") >> 20 )) of $(( ${total:-0} >> 20 )) MiB"
