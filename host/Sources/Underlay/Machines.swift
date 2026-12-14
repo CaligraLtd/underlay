@@ -120,11 +120,22 @@ enum Machines {
         }
     }
 
-    /// Every machine, oldest first.
+    /// Every machine, in the order the library was given by hand, and
+    /// after those, oldest first.
     static var all: [Machine] {
         guard kept else { return [current] }
         let ids = (try? fm.contentsOfDirectory(atPath: root.path)) ?? []
-        return ids.compactMap(load).sorted { ($0.created, $0.id) < ($1.created, $1.id) }
+        let byAge = ids.compactMap(load).sorted { ($0.created, $0.id) < ($1.created, $1.id) }
+        let place = Dictionary(order.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        return byAge.enumerated().sorted {
+            (place[$0.element.id] ?? Int.max, $0.offset) < (place[$1.element.id] ?? Int.max, $1.offset)
+        }.map(\.element)
+    }
+
+    /// The library's order, as machine ids; one not in it goes last.
+    static var order: [String] {
+        get { UserDefaults.standard.stringArray(forKey: "machineOrder") ?? [] }
+        set { UserDefaults.standard.set(newValue, forKey: "machineOrder") }
     }
 
     /// The machine this run of the app is for. Settled once: a change of

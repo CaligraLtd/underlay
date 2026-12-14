@@ -85,6 +85,8 @@ final class LibraryModel: ObservableObject {
     }
 
     @Published var machines: [Machine] = []
+    /// The machine being dragged to a new place in the list.
+    @Published var dragging: String?
     @Published var selected: String?
     @Published var pane = Pane.machine
     @Published var tab = Tab.overview
@@ -159,11 +161,29 @@ final class LibraryModel: ObservableObject {
     func reload() {
         guard !staged else { return }
         let all = Machines.all.filter { $0.installed || $0.id == setup?.machine }
-        if all != machines { machines = all }
+        // Not under a drag: the list then is in the order being made.
+        if all != machines, dragging == nil { machines = all }
         for m in all where previews[m.id] == nil {
             if let image = NSImage(contentsOf: m.preview) { previews[m.id] = image }
         }
         if let s = selected, !all.contains(where: { $0.id == s }) { select(all.first?.id) }
+    }
+
+    /// A machine dragged in the list goes to `to`; the others close up.
+    func move(_ id: String, to: Int) {
+        guard let from = machines.firstIndex(where: { $0.id == id }) else { return }
+        let to = max(0, min(machines.count - 1, to))
+        guard to != from else { return }
+        withAnimation(.easeOut(duration: 0.15)) {
+            machines.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        }
+    }
+
+    /// The drag is over: the list's order is the one kept.
+    func dropped() {
+        dragging = nil
+        guard !staged else { return }
+        Machines.order = machines.map(\.id)
     }
 
     func select(_ id: String?) {
@@ -199,6 +219,9 @@ final class LibraryModel: ObservableObject {
     /// Once a second while the window shows.
     func refresh() {
         guard !staged else { return }
+        // A drag let go of outside the list says nothing: it is over once
+        // no button is held.
+        if dragging != nil, NSEvent.pressedMouseButtons == 0 { dropped() }
         let keys = Permissions.keys
         if keys != keysAllowed { keysAllowed = keys }
         let now = state()
@@ -556,11 +579,39 @@ private struct Sidebar: View {
         .background(Theme.side)
     }
 
+    /// One row and the gap after it, as the first row measures.
+    @State private var pitch: CGFloat = 43
+    /// Where the dragged row started, and how far it is drawn from the
+    /// place the list now gives it, so it stays under the pointer.
+    @State private var start = 0
+    @State private var lift: CGFloat = 0
+
+    /// Dragging a row up or down the list moves it there.
+    private func reorder(_ id: String) -> some Gesture {
+        // Measured in the window: the row itself moves under the drag.
+        DragGesture(minimumDistance: 6, coordinateSpace: .global)
+            .onChanged { v in
+                if model.dragging != id {
+                    model.dragging = id
+                    start = model.machines.firstIndex { $0.id == id } ?? 0
+                }
+                model.move(id, to: start + Int((v.translation.height / pitch).rounded()))
+                let now = model.machines.firstIndex { $0.id == id } ?? start
+                lift = v.translation.height - CGFloat(now - start) * pitch
+            }
+            .onEnded { _ in
+                withAnimation(.easeOut(duration: 0.15)) { lift = 0 }
+                model.dropped()
+            }
+    }
+
     @ViewBuilder private var machineList: some View {
             ForEach(model.machines) { m in
                 let on = model.pane == .machine && model.selected == m.id
                 let (word, tone) = state(m)
-                Button { model.select(m.id) } label: {
+                // Not a Button: a button keeps the mouse to itself, and a
+                // row is also dragged to a new place.
+                Group {
                     HStack(spacing: 10) {
                         DistroMark(distro: m.distro, size: 28)
                         VStack(alignment: .leading, spacing: 0) {
@@ -575,9 +626,19 @@ private struct Sidebar: View {
                     .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(on ? Theme.edge : .clear, lineWidth: 1))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
+                .onTapGesture { model.select(m.id) }
+                .gesture(reorder(m.id))
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAction { model.select(m.id) }
                 .id(m.id)
+                .background(GeometryReader { g in
+                    Color.clear.onAppear { if m.id == model.machines.first?.id { pitch = g.size.height + 3 } }
+                })
+                .offset(y: model.dragging == m.id ? lift : 0)
+                .scaleEffect(model.dragging == m.id ? 1.02 : 1)
+                .shadow(color: .black.opacity(model.dragging == m.id ? 0.35 : 0), radius: 8, y: 3)
+                .zIndex(model.dragging == m.id ? 1 : 0)
                 .contextMenu {
                     Button("Rename…") { model.select(m.id); model.rename() }
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([m.disk]) }
