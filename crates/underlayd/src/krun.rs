@@ -183,6 +183,7 @@ unsafe extern "C" {
     pub fn krun_set_gpu_options2(ctx: u32, virgl_flags: u32, shm_size: u64) -> i32;
     pub fn krun_add_display(ctx: u32, width: u32, height: u32) -> i32;
     pub fn krun_display_set_refresh_rate(ctx: u32, display: u32, hz: u32) -> i32;
+    pub fn krun_display_set_physical_size(ctx: u32, display: u32, width_mm: u16, height_mm: u16) -> i32;
     pub fn krun_set_display_backend(ctx: u32, backend: *const c_void, size: usize) -> i32;
     pub fn krun_add_input_device(
         ctx: u32,

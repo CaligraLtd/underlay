@@ -49,9 +49,10 @@ struct Args {
     /// Guest memory in MiB.
     #[arg(long, default_value_t = 8192)]
     memory: u32,
-    /// Displays, as WIDTHxHEIGHT[@HZ][,off], one scanout each in order. The
-    /// app turns them on and off as screens come and go; ",off" starts one
-    /// disconnected.
+    /// Displays, as WIDTHxHEIGHT[@HZ][/WIDTHxHEIGHT mm][,off], one scanout
+    /// each in order. The app turns them on and off as screens come and go;
+    /// ",off" starts one disconnected. The size in millimetres goes into
+    /// the display's EDID, from which the guest's desktops choose a scale.
     #[arg(long = "display", default_value = "2560x1440@120")]
     displays: Vec<DisplayMode>,
     /// Gives the guest a multitouch touchpad of this surface, WIDTHxHEIGHT
@@ -133,16 +134,26 @@ struct DisplayMode {
     width: u32,
     height: u32,
     hz: u32,
+    /// Physical size in millimetres; (0, 0) for unknown.
+    mm: (u16, u16),
     on: bool,
 }
 
 impl std::str::FromStr for DisplayMode {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, String> {
-        let bad = || format!("{s:?} is not WIDTHxHEIGHT[@HZ][,off]");
+        let bad = || format!("{s:?} is not WIDTHxHEIGHT[@HZ][/WIDTHxHEIGHT][,off]");
         let (mode, on) = match s.strip_suffix(",off") {
             Some(m) => (m, false),
             None => (s, true),
+        };
+        let (mode, mm) = match mode.split_once('/') {
+            Some((mode, mm)) => {
+                let (w, h) = mm.split_once('x').ok_or_else(bad)?;
+                let p = |v: &str| v.parse::<u16>().map_err(|_| bad());
+                (mode, (p(w)?, p(h)?))
+            }
+            None => (mode, (0, 0)),
         };
         let (size, hz) = mode.split_once('@').unwrap_or((mode, "60"));
         let (w, h) = size.split_once('x').ok_or_else(bad)?;
@@ -151,6 +162,7 @@ impl std::str::FromStr for DisplayMode {
             width: p(w)?,
             height: p(h)?,
             hz: p(hz)?,
+            mm,
             on,
         })
     }
@@ -256,6 +268,12 @@ fn main() -> Result<()> {
                 "krun_display_set_refresh_rate",
                 krun::krun_display_set_refresh_rate(ctx, id, d.hz),
             )?;
+            if d.mm.0 > 0 && d.mm.1 > 0 {
+                k(
+                    "krun_display_set_physical_size",
+                    krun::krun_display_set_physical_size(ctx, id, d.mm.0, d.mm.1),
+                )?;
+            }
         }
     }
     let states = (args.displays.iter().enumerate())
@@ -265,6 +283,8 @@ fn main() -> Result<()> {
             width: d.width,
             height: d.height,
             refresh_hz: d.hz,
+            width_mm: d.mm.0,
+            height_mm: d.mm.1,
             ..Default::default()
         })
         .collect();

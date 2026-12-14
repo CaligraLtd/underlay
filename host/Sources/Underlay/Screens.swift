@@ -14,7 +14,11 @@ struct ScreenMode: Equatable {
     var widthMM: Int
     var heightMM: Int
 
-    var arg: String { "\(width)x\(height)@\(hz)" }
+    /// underlayd's --display: the size goes into the display's EDID, from
+    /// which Linux's desktops choose a scale.
+    var arg: String {
+        "\(width)x\(height)@\(hz)" + (widthMM > 0 && heightMM > 0 ? "/\(widthMM)x\(heightMM)" : "")
+    }
 }
 
 /// Which system a display shows.

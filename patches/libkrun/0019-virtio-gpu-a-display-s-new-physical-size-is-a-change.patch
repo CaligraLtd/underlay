@@ -1,0 +1,30 @@
+From: Underlay <underlay@localhost>
+Subject: [PATCH] virtio-gpu: a display's new physical size is a change
+
+A display whose resolution stays the same but whose size changes (one
+monitor swapped for another on the same scanout) now counts as changed,
+so the guest is told and reads the new EDID, from which desktops choose
+a scale.
+---
+ src/devices/src/virtio/gpu/virtio_gpu.rs | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/src/devices/src/virtio/gpu/virtio_gpu.rs b/src/devices/src/virtio/gpu/virtio_gpu.rs
+index fb090aa..cd70b0d 100644
+--- a/src/devices/src/virtio/gpu/virtio_gpu.rs
++++ b/src/devices/src/virtio/gpu/virtio_gpu.rs
+@@ -904,8 +904,12 @@ impl VirtioGpu {
+                     params.refresh_rate = mode.refresh_rate;
+                 }
+                 if mode.width_mm > 0 && mode.height_mm > 0 {
+-                    params.physical_size =
+-                        PhysicalSize::DimensionsMillimeters(mode.width_mm, mode.height_mm);
++                    // A display of the same resolution but another size (a
++                    // monitor swapped for another) changes the EDID too.
++                    let size = PhysicalSize::DimensionsMillimeters(mode.width_mm, mode.height_mm);
++                    changed |= !matches!(params.physical_size,
++                        PhysicalSize::DimensionsMillimeters(w, h) if (w, h) == (mode.width_mm, mode.height_mm));
++                    params.physical_size = size;
+                 }
+             }
+             log::debug!("display {id}: enabled {enabled}, {}x{}", d.width, d.height);
