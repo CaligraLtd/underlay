@@ -239,10 +239,12 @@ final class MouseInput {
 
     init(send: @escaping ([Proto.Event]) -> Void) { self.send = send }
 
-    /// Motion in points, which the guest takes as pixels at `scale`.
-    func move(dx: Double, dy: Double, scale: Double) {
-        remainder.x += dx * scale
-        remainder.y += dy * scale
+    /// Motion in points. The guest's desktops are scaled as the Mac's
+    /// screens are and move the pointer in their scaled pixels, so a point
+    /// is one of those: the pointer goes as far as on macOS.
+    func move(dx: Double, dy: Double) {
+        remainder.x += dx
+        remainder.y += dy
         let x = remainder.x.rounded(.towardZero), y = remainder.y.rounded(.towardZero)
         remainder.x -= x
         remainder.y -= y
@@ -380,9 +382,9 @@ final class PointerCapture {
         return e.subtype == .touch || trackpad.active || trackpad.lifted(within: 0.3)
     }
 
-    func moved(_ e: NSEvent, scale: Double) {
+    func moved(_ e: NSEvent) {
         if fromTrackpad(e) { return }
-        mouse.move(dx: e.deltaX, dy: e.deltaY, scale: scale)
+        mouse.move(dx: e.deltaX, dy: e.deltaY)
     }
 
     func button(_ e: NSEvent, down: Bool) {

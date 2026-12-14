@@ -11,6 +11,11 @@
 //! instance, KWin and GNOME through the session bus, as the session's user
 //! (`underlay-agent scroll`), once per session bus. Others keep their own
 //! setting.
+//!
+//! The same way, and whatever the Mac's settings, the mouse (Underlay
+//! Mouse) gets libinput's flat profile: its motion comes already sped up
+//! as macOS does it, and speeding it up again made it run away. The
+//! trackpad, passed through raw, keeps the desktop's own.
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -33,11 +38,13 @@ const ASK_AGAIN: Duration = Duration::from_secs(10);
 struct Inner {
     prefs: Option<Prefs>,
     /// sway sockets already told, with what.
-    sway: HashMap<PathBuf, bool>,
+    sway: HashMap<PathBuf, Option<bool>>,
+    /// Hyprland sockets whose mouse is flat already.
+    hyprland: Vec<PathBuf>,
     /// Session buses already told, with what, by the socket's inode (a new
     /// login makes a new one); or when one with no desktop we know was
     /// last asked.
-    buses: HashMap<PathBuf, (u64, bool)>,
+    buses: HashMap<PathBuf, (u64, Option<bool>)>,
     asked: HashMap<PathBuf, Instant>,
 }
 
@@ -68,9 +75,16 @@ impl Follow {
 
     fn scroll(&self) {
         let mut inner = self.0.lock().unwrap();
-        let Some(natural) = inner.prefs.as_ref().and_then(|p| p.natural_scroll) else { return };
-        for sock in hyprland_sockets() {
-            hyprland_scroll(&sock, natural);
+        let natural = inner.prefs.as_ref().and_then(|p| p.natural_scroll);
+        let hyprland = hyprland_sockets();
+        inner.hyprland.retain(|s| hyprland.contains(s));
+        for sock in hyprland {
+            if let Some(natural) = natural {
+                hyprland_scroll(&sock, natural);
+            }
+            if !inner.hyprland.contains(&sock) && hyprland_flat_mouse(&sock) {
+                inner.hyprland.push(sock);
+            }
         }
         let sway = sway_sockets();
         inner.sway.retain(|s, _| sway.contains(s));
@@ -157,7 +171,7 @@ fn session_buses() -> Vec<(PathBuf, u32, u64)> {
 
 /// KWin and GNOME, told as the session's user; false when the session has
 /// neither (yet), or could not be asked.
-fn bus_scroll(bus: &Path, uid: u32, natural: bool) -> bool {
+fn bus_scroll(bus: &Path, uid: u32, natural: Option<bool>) -> bool {
     let Some(runtime) = bus.parent() else { return false };
     // SAFETY: getpwuid returns a pointer into static storage or null; only
     // the gid is read from it, before any other call could reuse it.
@@ -166,8 +180,13 @@ fn bus_scroll(bus: &Path, uid: u32, natural: bool) -> bool {
         if pw.is_null() { uid } else { (*pw).pw_gid }
     };
     // A session that does not answer must not hold up the rest.
+    let natural = match natural {
+        Some(true) => "true",
+        Some(false) => "false",
+        None => "keep",
+    };
     let status = Command::new("timeout")
-        .args(["5", "/usr/lib/underlay/underlay-agent", "scroll", if natural { "true" } else { "false" }])
+        .args(["5", "/usr/lib/underlay/underlay-agent", "scroll", natural])
         .env_clear()
         .env("PATH", "/usr/bin")
         .env("XDG_RUNTIME_DIR", runtime)
@@ -177,7 +196,7 @@ fn bus_scroll(bus: &Path, uid: u32, natural: bool) -> bool {
         .status();
     let told = status.is_ok_and(|s| s.success());
     if told {
-        eprintln!("natural scrolling {natural} in the desktop at {}", bus.display());
+        eprintln!("natural scrolling {natural}, mouse flat, in the desktop at {}", bus.display());
     }
     told
 }
@@ -216,10 +235,27 @@ fn hyprland_scroll(sock: &Path, natural: bool) {
     eprintln!("natural scrolling {natural} in Hyprland at {}", sock.display());
 }
 
+/// Hyprland's name for Underlay Mouse: lower case, spaces as dashes.
+const HYPRLAND_MOUSE: &str = "underlay-mouse";
+
+/// Once per Hyprland: a configuration reload sets the mouse back.
+fn hyprland_flat_mouse(sock: &Path) -> bool {
+    let lua = format!("eval hl.device({{ name = \"{HYPRLAND_MOUSE}\", accel_profile = \"flat\" }})");
+    let told = hyprland(sock, &lua).as_deref() == Some("ok")
+        || hyprland(sock, &format!("keyword device[{HYPRLAND_MOUSE}]:accel_profile flat")).as_deref() == Some("ok");
+    if told {
+        eprintln!("mouse flat in Hyprland at {}", sock.display());
+    }
+    told
+}
+
 /// sway's IPC: "i3-ipc", u32 length, u32 type, payload; RUN_COMMAND is 0.
-fn sway_scroll(sock: &Path, natural: bool) -> bool {
-    let state = if natural { "enabled" } else { "disabled" };
-    let cmd = format!("input type:touchpad natural_scroll {state}; input type:pointer natural_scroll {state}");
+fn sway_scroll(sock: &Path, natural: Option<bool>) -> bool {
+    let mut cmd = "input type:pointer accel_profile flat".to_owned();
+    if let Some(natural) = natural {
+        let state = if natural { "enabled" } else { "disabled" };
+        cmd += &format!("; input type:touchpad natural_scroll {state}; input type:pointer natural_scroll {state}");
+    }
     let mut msg = b"i3-ipc".to_vec();
     msg.extend_from_slice(&(cmd.len() as u32).to_ne_bytes());
     msg.extend_from_slice(&0u32.to_ne_bytes());
@@ -232,7 +268,7 @@ fn sway_scroll(sock: &Path, natural: bool) -> bool {
     });
     match told {
         Ok(()) => {
-            eprintln!("natural scrolling {natural} in sway at {}", sock.display());
+            eprintln!("natural scrolling {natural:?}, mouse flat, in sway at {}", sock.display());
             true
         }
         Err(_) => false,

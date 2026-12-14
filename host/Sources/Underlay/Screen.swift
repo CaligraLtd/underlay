@@ -114,7 +114,7 @@ final class ScreenView: NSView {
             // macOS can drop a cursor set while the app was coming to the
             // front, and the parked cursor never moves to ask again.
             if NSCursor.current != blank { blank.set() }
-            capture.moved(e, scale: Double(window?.backingScaleFactor ?? 2))
+            capture.moved(e)
             onCapturedMotion?(e.deltaX, e.deltaY)
         } else {
             input.move(to: convert(e.locationInWindow, from: nil), in: tiles.rect(in: bounds))

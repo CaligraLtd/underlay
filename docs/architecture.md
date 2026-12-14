@@ -244,6 +244,10 @@ two-finger click as right click, natural scrolling, and
 disable-while-typing.
 
 Other pointing devices appear as a relative mouse named "Underlay Mouse".
+Its motion is sent as macOS moves the pointer, with macOS's acceleration,
+one point to one of the guest's scaled pixels, so the pointer goes as far
+as it would on macOS. The agent gives the mouse libinput's flat profile in
+each desktop, so the guest does not accelerate it a second time.
 
 The Mac's own cursor is hidden and detached from the mouse while the app
 is in front. When the app loses focus, macOS regains the pointer at the
