@@ -1,0 +1,39 @@
+From a660015bba3a30aaa311bdb9305b6858691c57eb Mon Sep 17 00:00:00 2001
+From: seg6 <hi@seg6.space>
+Date: Mon, 14 Dec 2026 08:51:22 +0100
+Subject: [PATCH] venus: keep the mappable type device local on macOS
+
+Spoofing a device-local-only type 0 also took DEVICE_LOCAL off the
+mappable type that was moved to 1. Apple GPUs have only unified memory,
+so no type was left that is both device local and host visible. Zink
+then maps its device-local visible heap to type 0, and its first map of
+a buffer there fails, since type 0 has no shm to export: Firefox under
+Zink crashes on start.
+
+Leave DEVICE_LOCAL on the mappable type on macOS. Type 0 still comes
+first for device-local allocations.
+---
+ src/venus/vkr_physical_device.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/venus/vkr_physical_device.c b/src/venus/vkr_physical_device.c
+index 7387a03..dbd8677 100644
+--- a/src/venus/vkr_physical_device.c
++++ b/src/venus/vkr_physical_device.c
+@@ -200,7 +200,13 @@ vkr_physical_device_init_memory_properties(struct vkr_physical_device *physical_
+                  sizeof(p->memoryTypes[0]) * p->memoryTypeCount);
+          p->memoryTypeCount++;
+          p->memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
++         /* All memory is device local on Apple GPUs.  Keep saying so for the
++          * mappable type, or drivers looking for device-local mappable memory,
++          * like zink, fall back to type 0 and then fail to map it.
++          */
++#ifndef __APPLE__
+          p->memoryTypes[1].propertyFlags &= ~VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
++#endif
+          physical_dev->mem_type_spoof = true;
+       }
+    }
+-- 
+2.56.1
+
