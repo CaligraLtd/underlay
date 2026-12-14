@@ -54,7 +54,14 @@ apt_install() {
     export DEBIAN_FRONTEND=noninteractive
     local policy=/usr/sbin/policy-rc.d ours=0 status
     [[ -e $policy ]] || { ours=1; install -m755 /dev/stdin "$policy" <<<$'#!/bin/sh\nexit 101'; }
-    apt-get update && apt-get install -y "$@"
+    # At a first boot apt's own timers may hold its lock, and the network
+    # may still be settling: wait for the one, try the other again.
+    local apt=(apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Retries=5) i
+    for i in 1 2 3; do
+        "${apt[@]}" -o APT::Update::Error-Mode=any update && break
+        ((i < 3)) && sleep 10
+    done
+    "${apt[@]}" install -y "$@"
     status=$?
     ((ours)) && rm -f "$policy"
     systemctl daemon-reload
@@ -128,7 +135,8 @@ case $distro in
             suite=$(. /etc/os-release && echo "${VERSION_CODENAME:-}")-backports
             grep -rqs -- "$suite" /etc/apt/sources.list /etc/apt/sources.list.d ||
                 echo "deb http://deb.debian.org/debian $suite main" > /etc/apt/sources.list.d/backports.list
-            apt-get update && apt-get install -y -t "$suite" mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 libgbm1 libglx-mesa0
+            apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Retries=5 update &&
+                apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Retries=5 install -y -t "$suite" mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 libgbm1 libglx-mesa0
         } ;;
     *)
         echo "setup-desktop: no desktop set-up for $distro; install one with its own tools" >&2; exit 2 ;;
