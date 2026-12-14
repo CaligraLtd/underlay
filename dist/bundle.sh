@@ -201,6 +201,13 @@ if [ -n "$kernel$builder" ]; then
     release=$(cat "$c/Resources/kit/release")
     grep -aq "Linux version $release " "$kernel" || {
         echo "$kernel is not the kernel of $packages ($release)" >&2; exit 1; }
+    # The installer loads its network driver from its own modules: of
+    # another release, it has no network and no download succeeds.
+    zstd -dqc < <(python3 -c '
+import sys; d = open(sys.argv[1], "rb").read(); i = d.find(b"TRAILER!!!") + 10
+while d[i] == 0: i += 1
+sys.stdout.buffer.write(d[i:])' "$builder") | cpio -it 2>/dev/null | grep -q "^usr/lib/modules/$release/" || {
+        echo "$builder does not hold the modules of $release" >&2; exit 1; }
 fi
 
 if [ -n "$packages" ]; then
