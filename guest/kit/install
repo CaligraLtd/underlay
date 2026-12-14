@@ -49,6 +49,17 @@ if [ -d /etc/selinux/targeted/contexts/files ]; then
     fi
 fi
 
+# A desktop set up before setup-desktop knew it, on Ubuntu: NetworkManager
+# in place of networkd, but leaving the wired device unmanaged, as
+# Ubuntu's own settings do. Read when NetworkManager starts, after this.
+nm=/usr/lib/NetworkManager/conf.d/10-globally-managed-devices.conf
+if [ -e "$nm" ] && [ ! -e "/etc/NetworkManager/conf.d/${nm##*/}" ] &&
+   systemctl --root=/ is-enabled --quiet NetworkManager.service 2>/dev/null &&
+   ! systemctl --root=/ is-enabled --quiet systemd-networkd.service 2>/dev/null; then
+    mkdir -p /etc/NetworkManager/conf.d
+    echo "# Underlay: NetworkManager manages wired devices too." > "/etc/NetworkManager/conf.d/${nm##*/}"
+fi
+
 # As links only, without a word to systemd: this also runs early in a
 # boot, where it would wait for an answer. A unit changed here is read
 # at the next start.

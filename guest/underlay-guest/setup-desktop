@@ -169,6 +169,14 @@ if systemctl is-enabled --quiet systemd-networkd.service 2>/dev/null; then
     # The address the image builder asked networkd for (guest/image).
     rm -f /etc/systemd/network/80-underlay.network
 fi
+# Ubuntu's NetworkManager leaves wired devices to netplan, which on a
+# cloud image hands them to networkd: an empty file of the same name lets
+# it manage them.
+if [ -e /usr/lib/NetworkManager/conf.d/10-globally-managed-devices.conf ] &&
+   [ ! -e /etc/NetworkManager/conf.d/10-globally-managed-devices.conf ]; then
+    mkdir -p /etc/NetworkManager/conf.d
+    echo "# Underlay: NetworkManager manages wired devices too." > /etc/NetworkManager/conf.d/10-globally-managed-devices.conf
+fi
 systemctl enable NetworkManager.service >/dev/null 2>&1
 systemctl restart NetworkManager.service
 
