@@ -234,9 +234,13 @@ final class App: NSObject, NSApplicationDelegate {
             p.terminationHandler = { [weak self] proc in
                 let said = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let over = proc.terminationStatus == 0 && !said.isEmpty && said != "activating"
+                let answered = proc.terminationStatus == 0 && !said.isEmpty
+                let over = answered && said != "activating"
                 DispatchQueue.main.async {
-                    guard over || Date().timeIntervalSince(began) > 1800 else { return }
+                    // A slow mirror can take longer than any limit: while the
+                    // service says it is working, it is waited for. Only a
+                    // guest that has stopped answering is given up on.
+                    guard over || (!answered && Date().timeIntervalSince(began) > 1800) else { return }
                     self?.firstBootWatch?.invalidate()
                     self?.firstBootWatch = nil
                     self?.library?.model.setupDone()
