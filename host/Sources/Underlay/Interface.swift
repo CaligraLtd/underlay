@@ -126,7 +126,8 @@ extension App: NSMenuDelegate {
         var open = ["/usr/bin/open", "-n"]
         if let support = ProcessInfo.processInfo.environment["UNDERLAY_SUPPORT"] { open += ["--env", "UNDERLAY_SUPPORT=\(support)"] }
         open += [Bundle.main.bundlePath]
-        if !openArguments.isEmpty { open += ["--args"] + openArguments }
+        let arguments = (options.windowed ? ["--windowed"] : []) + openArguments
+        if !arguments.isEmpty { open += ["--args"] + arguments }
         p.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; exec \"$@\"", "sh"] + open
         try? p.run()
     }

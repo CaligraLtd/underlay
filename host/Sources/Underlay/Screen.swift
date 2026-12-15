@@ -183,8 +183,18 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
         let logo = machine.flatMap { DistroMark.logo($0.distro ?? "linux") }
         bar = WindowBar(window: self, name: machine?.name ?? "Linux", desktop: detail,
                         logo: logo, managed: machine != nil, action: action)
-        // Recompute the initial fit now that the native toolbar has a height.
+        // Each scanout remembers its window independently of fullscreen.
         cover(screen)
+        guard let machine else { return }
+        let key = "Guest-\(machine.id)-\(Screens.key(screen))"
+        let initial = frame
+        let chrome = frame.height - contentRect(forFrameRect: frame).height
+        if setFrameUsingName(key, force: true) {
+            let visible = self.screen?.visibleFrame ?? screen.visibleFrame
+            let restored = WindowPlacement.guest(frame, in: visible, aspect: screen.frame.size, chrome: chrome)
+            setFrame(restored ?? initial, display: true)
+        }
+        setFrameAutosaveName(key)
     }
 
     func windowDidResize(_ notification: Notification) {

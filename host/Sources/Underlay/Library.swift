@@ -139,6 +139,19 @@ final class LibraryModel: ObservableObject {
     var editor: SettingsModel? { selected == current ? settings : otherSettings }
     /// The machine this process boots.
     private(set) var current: String?
+
+    func neighbor(of id: String, offset: Int) -> String? {
+        guard let index = machines.firstIndex(where: { $0.id == id }),
+              machines.indices.contains(index + offset) else { return nil }
+        return machines[index + offset].id
+    }
+
+    func shift(_ id: String, offset: Int) {
+        guard let neighbor = neighbor(of: id, offset: offset),
+              let index = machines.firstIndex(where: { $0.id == neighbor }) else { return }
+        move(id, to: index)
+        dropped()
+    }
     let offered = Distro.offered
     /// Pictures of the window are being taken: nothing is read from disk.
     var staged = false
@@ -535,17 +548,18 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = Theme.inkNS
-        // The window keeps its size; the view fills it, title bar included.
+        // Keep the title bar reachable even on a short display.
         let host = NSHostingController(rootView: LibraryView(model: model, window: window))
         host.sizingOptions = []
         window.contentViewController = host
         window.setContentSize(Layout.size)
-        window.contentMinSize = Layout.size
         window.contentMaxSize = Layout.size
         // Wherever it was left, it comes to the Space that is in front.
         window.collectionBehavior = [.moveToActiveSpace]
         window.delegate = self
-        window.center()
+        if !window.setFrameUsingName("Library", force: true) { window.center() }
+        fitToScreen()
+        window.setFrameAutosaveName("Library")
     }
 
     var isVisible: Bool { window.isVisible }
@@ -553,11 +567,19 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     func show() {
         model.refresh()
         if window.isMiniaturized { window.deminiaturize(nil) }
-        // On a screen that is still there.
-        if !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(window.frame) }) { window.center() }
+        fitToScreen()
         window.makeKeyAndOrderFront(nil)
     }
 
+    private func fitToScreen() {
+        guard let screen = window.screen ?? NSScreen.main else { return }
+        if !screen.visibleFrame.intersects(window.frame) { window.center() }
+        let ideal = NSRect(origin: window.frame.origin, size: Layout.size)
+        let next = WindowPlacement.fit(ideal, in: screen.visibleFrame)
+        if next != window.frame { window.setFrame(next, display: false) }
+    }
+
+    func windowDidChangeScreen(_ notification: Notification) { fitToScreen() }
     func windowWillClose(_ notification: Notification) { onClose() }
 }
 
@@ -567,6 +589,21 @@ private struct LibraryView: View {
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
+        GeometryReader { area in
+            let width = max(model.machines.isEmpty ? 760 : 960, area.size.width)
+            let height = max(model.machines.isEmpty ? 568 : 628, area.size.height)
+            ScrollView([.horizontal, .vertical]) {
+                contents.frame(width: width, height: height, alignment: .top)
+            }
+        }
+        .background(Theme.ink)
+        .tint(Theme.accent)
+        .preferredColorScheme(.dark)
+        .ignoresSafeArea()
+        .onReceive(tick) { _ in if window.isVisible, !window.isMiniaturized { model.refresh() } }
+    }
+
+    private var contents: some View {
         ZStack {
             Group {
                 if model.machines.isEmpty {
@@ -595,20 +632,24 @@ private struct LibraryView: View {
                 NewLinux(model: model)
             }
         }
-        .frame(width: Layout.size.width, height: Layout.size.height, alignment: .top)
-        .clipped()
-        .background(Theme.ink)
-        .tint(Theme.accent)
-        .preferredColorScheme(.dark)
-        .ignoresSafeArea()
-        // Only while it shows: behind Linux it has nothing to keep current,
-        // and asking for the guest's picture each second costs frames.
-        .onReceive(tick) { _ in if window.isVisible, !window.isMiniaturized { model.refresh() } }
+
     }
 }
 
 private struct Sidebar: View {
     @ObservedObject var model: LibraryModel
+    @FocusState private var focused: String?
+
+    private func step(from id: String, offset: Int, reorder: Bool) -> KeyPress.Result {
+        guard let next = model.neighbor(of: id, offset: offset) else { return .ignored }
+        if reorder {
+            model.shift(id, offset: offset)
+        } else {
+            focused = next
+            model.select(next)
+        }
+        return .handled
+    }
 
     private func state(_ m: Machine) -> (String, Badge.Tone) {
         if let setup = model.setup, setup.machine == m.id {
@@ -722,7 +763,18 @@ private struct Sidebar: View {
                 }
                 .onTapGesture { model.select(m.id) }
                 .gesture(reorder(m.id))
-                .accessibilityElement(children: .combine)
+                .focusable()
+                .focused($focused, equals: m.id)
+                .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+                    step(from: m.id, offset: key.key == .upArrow ? -1 : 1, reorder: key.modifiers.contains(.option))
+                }
+                .onKeyPress(.space) { model.select(m.id); return .handled }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(m.name)
+                .accessibilityValue(word)
+                .accessibilityHint("Use arrow keys to select and Option with arrow keys to reorder.")
+                .accessibilityAction(named: "Move up") { model.shift(m.id, offset: -1) }
+                .accessibilityAction(named: "Move down") { model.shift(m.id, offset: 1) }
                 .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
                 .accessibilityAction { model.select(m.id) }
                 .id(m.id)

@@ -50,6 +50,11 @@ enum Snapshots {
                 s.progress = 0.31; s.status = "Downloading Fedora 45, 212 of 678 MB"
                 model.stage([fedora], selected: "fedora", setup: s)
             },
+            shot("setup-error") {
+                var s = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
+                s.phase = .failed("The download was interrupted. Check your connection and try again.")
+                model.stage([fedora], selected: "fedora", setup: s)
+            },
             shot("setup-first-boot") {
                 var s = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
                 s.phase = .firstBoot; s.progress = 1; s.boot = .installing
@@ -93,6 +98,14 @@ enum Snapshots {
                 model.settingsTab = i
             })
         }
+        steps.append(shot("small-retry") {
+            library.window.setContentSize(NSSize(width: 960, height: 628))
+            var setup = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
+            setup.phase = .firstBoot
+            setup.boot = .interrupted
+            setup.installLog = "The package download timed out."
+            model.stage([fedora], selected: "fedora", guest: "fedora", run: .running, setup: setup)
+        })
         steps.append(("keys", {
             library.window.orderOut(nil)
             backdrop.orderFront(nil)

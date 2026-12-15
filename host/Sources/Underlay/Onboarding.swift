@@ -10,7 +10,7 @@ struct Welcome: View {
     var body: some View {
         VStack(spacing: 0) {
             Mark(size: 88)
-            Text("Choose your Linux").font(.system(size: 32, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 12)
+            Text("Choose your Linux").accessibilityAddTraits(.isHeader).font(.system(size: 32, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 12)
             Text("Pick a distribution, then choose a desktop and create your Linux account.")
                 .font(.system(size: 15)).foregroundStyle(Theme.text2).padding(.top, 8)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(356), spacing: 14), count: model.offered.count == 1 ? 1 : 2), spacing: 14) {
@@ -35,6 +35,8 @@ struct Welcome: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("\(d.title) \(d.release)")
+                    .accessibilityHint(d.line)
                     .onHover { inside in hover = inside ? d : nil }
                 }
             }
@@ -158,7 +160,11 @@ struct NewLinux: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
         .shadow(color: .black.opacity(0.6), radius: 40, y: 20)
         .sheet(isPresented: $choosingPassphrase) { EncryptionSheet(model: model) }
-        .onAppear { focus = d.name.isEmpty ? 0 : 1 }
+        .onAppear { if d.image == nil { focus = d.name.isEmpty ? 0 : 1 } }
+        .onSubmit {
+            if focus == 0 { focus = 1 }
+            else if focus == 1 { focus = 2 }
+        }
     }
 }
 
@@ -275,6 +281,9 @@ struct SetupPage: View {
             }
         }
         .frame(height: 6)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Disk preparation")
+        .accessibilityValue(fraction.formatted(.percent.precision(.fractionLength(0))))
     }
 
     var body: some View {
@@ -308,6 +317,7 @@ struct SetupPage: View {
                     Button("Cancel") { model.cancelSetup() }.ubutton(.secondary).disabled(setup.phase == .cancelling)
                 }
             }
+            .disabled(model.run == .stopping)
             Rectangle().fill(Theme.line).frame(height: 1)
             if !setup.imported && !setup.needsAttention && setup.phase != .cancelling { steps }
             Group {
@@ -317,9 +327,9 @@ struct SetupPage: View {
                             if setup.needsAttention {
                                 Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.red)
                             } else {
-                                ProgressView().controlSize(.small)
+                                ProgressView().controlSize(.small).accessibilityHidden(true)
                             }
-                            Text(setup.message.title).font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.text)
+                            Text(setup.message.title).accessibilityAddTraits(.isHeader).font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.text)
                         }
                         Note(setup.message.detail)
                         if setup.boot == .interrupted, let log = setup.installLog {
@@ -357,8 +367,14 @@ struct SetupPage: View {
                     VStack(spacing: 14) {
                         Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 30)).foregroundStyle(Theme.red)
                         Text("Couldn't set up \(name)").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.text)
-                        Text(why).font(.system(size: 13.5)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
+                        let reason = Text(verbatim: why).font(.system(size: 13.5)).foregroundStyle(Theme.text2)
+                            .multilineTextAlignment(.center).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 460)
+                        ViewThatFits(in: .vertical) {
+                            reason
+                            ScrollView { reason }
+                        }
+                        .frame(maxWidth: 480, maxHeight: 144)
                         HStack(spacing: 10) {
                             Button("Show Log") { NSWorkspace.shared.activateFileViewerSelecting([ImageBuild.log]) }
                                 .ubutton(.secondary, .large)
