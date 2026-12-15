@@ -14,7 +14,7 @@ preserves the machine.
 | Encrypt disk (optional) | `DiskCreation`, `ImageBuild.provision` | New installs only. Confirm a recovery passphrase and optionally save a key for Touch ID. Verify the encrypted copy before creating the account. |
 | Create account | `account.rs`, `firstboot` | The service either consumes the account or prompts on tty1. The Mac stores the pending login preference without saving the password. |
 | Install desktop | `setup-desktop` | Package and configuration failures leave a pending desktop. Restart and Retry reboots that machine and reuses the existing account. Save any open work first. |
-| Start session | `FirstBoot.swift` | Automatic login requires a Wayland socket and the corresponding desktop process under the same UID. Manual GNOME accepts the greeter. Manual Plasma and Hyprland start from tty1, so a live getty is sufficient. Console installs also use getty. |
+| Start session | `FirstBoot.swift` | Automatic login requires a Wayland socket and the corresponding desktop process under the same UID. Manual GNOME and Arch Plasma require a working graphical greeter or an active desktop. Other manual Plasma installs, Hyprland and console installs use tty1. |
 | Hand over | `LibraryModel.setupDone`, `desk.rs` | Clear the pending preference, request fresh Mesa information and show the shortcut back to macOS. |
 
 The Mac sends a `setup-v1` bridge request every three seconds with a
@@ -24,7 +24,7 @@ and outstanding CLI results.
 
 When the agent reports a graphical session, the Mac uses the bundled
 CLI to verify that the foreground user has a listening Wayland socket
-and a live compositor. Plasma also requires a live desktop shell.
+and a live compositor. Plasma also requires a live desktop shell or the Plasma Login Manager greeter. The foreground session class distinguishes a signed-in user from a greeter even when GDM has a high UID.
 The guest reports the compositor’s age. The latest frame on an attached
 output must be at least as recent as the start of that compositor.
 This also works for a static desktop after an agent reconnect and for
@@ -34,6 +34,11 @@ frame depicts. A console login needs a frame from the current boot.
 Two missed replies trigger the same CLI probe for older agents, with
 one process at a time. A minute of silence or 90 seconds waiting for the
 login screen offers recovery without interrupting an installation.
+
+A failed desktop install leaves root-only output in
+`/var/lib/underlay/setup-desktop.log`. Underlay shows the last messages
+with the retry action. The next attempt replaces this file, and a
+successful install removes it. No account creation output is captured.
 
 ## Recommended rewrites in order
 

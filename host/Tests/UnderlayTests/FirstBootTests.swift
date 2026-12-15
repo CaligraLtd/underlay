@@ -43,7 +43,7 @@ import Testing
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: dir) }
     func probe(_ service: String, login: Bool = false, desktop: Desktop = .plasma,
-               automatic: Bool = false, uid: Int = 1000, session: String = "user") throws -> String {
+               automatic: Bool = false, uid: Int = 1000, session: String = "user", plasmaLogin: Bool = false) throws -> String {
         let args = FirstBoot.probe(desktop: desktop, automatic: automatic)
         let script = args[5].replacingOccurrences(of: "/var/lib/underlay/", with: "./")
             .replacingOccurrences(of: "/run/underlay/", with: "./")
@@ -54,7 +54,7 @@ import Testing
         let p = Process()
         p.currentDirectoryURL = dir
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        let mock = "systemctl() { if [ \"$1\" = show ]; then echo \(service); else return \(login ? 0 : 1); fi; }\n"
+        let mock = "systemctl() { if [ \"$1\" = show ]; then echo \(service); elif [ \"$1\" = is-enabled ]; then return \(plasmaLogin ? 0 : 1); else return \(login ? 0 : 1); fi; }\n"
         let commands = """
         loginctl() { if [ "$1" = show-seat ]; then echo c1; elif [ "$4" = Class ]; then echo \(session); else echo \(uid); fi; }
         stat() { case "$3" in */comm) echo 0 ;; *) echo \(uid) ;; esac; }
@@ -106,6 +106,9 @@ import Testing
     try write("proc/net/unix", "a: 02 00 00010000 0001 01 9 ./users/1000/wayland-0\n")
     #expect(try probe("active", automatic: true) == "graphical 2500")
     #expect(try probe("active", automatic: true, session: "greeter") == "starting")
+    #expect(try probe("active", session: "greeter", plasmaLogin: true) == "starting")
+    try process(20, "plasma-login-gr")
+    #expect(try probe("active", session: "greeter", plasmaLogin: true) == "graphical 2500")
     try process(20, "plasmashell", state: "Z")
     #expect(try probe("active", automatic: true) == "starting")
     try process(10, "Hyprland")

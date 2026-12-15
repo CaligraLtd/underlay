@@ -19,6 +19,13 @@ enum FirstBoot: String {
         state=$(systemctl show -p ActiveState --value underlay-firstboot.service) || exit 1
         stage=$(cat /run/underlay/setup-stage 2>/dev/null || true)
         pending=/var/lib/underlay/pending-desktop
+        console_login() {
+            case "$1/$2" in
+                none/*|hyprland/manual) return 0 ;;
+                plasma/manual) ! systemctl is-enabled --quiet plasmalogin.service ;;
+                *) return 1 ;;
+            esac
+        }
         if [ "$state" = failed ]; then
             if [ -s "$pending" ]; then echo interrupted; else echo failed; fi
         elif [ "$state" = activating ]; then
@@ -35,7 +42,7 @@ enum FirstBoot: String {
             echo installing
         elif [ "$1" != none ] && [ ! -s /etc/underlay/session ]; then
             echo failed
-        elif [ "$1" = none ] || { [ "$2" = manual ] && [ "$1" != gnome ]; }; then
+        elif console_login "$1" "$2"; then
             if systemctl is-active --quiet getty@tty1.service; then echo ready; else echo starting; fi
         else
             # A stale Wayland socket can survive a compositor crash. Require a
@@ -67,7 +74,7 @@ enum FirstBoot: String {
             for file in /proc/[0-9]*/comm; do
                 read -r process 2>/dev/null < "$file" || continue
                 case "$1/$process" in
-                    gnome/gnome-shell|plasma/plasmashell|plasma/kwin_wayland|hyprland/Hyprland) ;;
+                    gnome/gnome-shell|plasma/plasmashell|plasma/plasma-login-gr|plasma/kwin_wayland|hyprland/Hyprland) ;;
                     *) continue ;;
                 esac
                 # Non-dumpable processes like KWin can have root-owned
@@ -77,7 +84,8 @@ enum FirstBoot: String {
                 start=$(awk '$3 ~ /^[RSD]$/ { print $22 }' "${file%/*}/stat" 2>/dev/null)
                 [ -n "$start" ] || continue
                 case "$process" in
-                    plasmashell) shell=yes ;;
+                    plasmashell) [ "$class" != greeter ] && shell=yes ;;
+                    plasma-login-gr) [ "$class" = greeter ] && shell=yes ;;
                     *) compositor=$start ;;
                 esac
             done
@@ -113,7 +121,7 @@ enum FirstBoot: String {
     // of the current compositor with the age of the latest attached frame
     // at probe launch. A static desktop need not redraw after a reconnect.
     static func verified(_ answer: String?, graphical: Bool, sent: UInt64, picture: UInt64?) -> String? {
-        guard let answer, graphical else { return answer }
+        guard let answer, graphical || answer.hasPrefix("graphical ") else { return answer }
         if answer == "ready" { return "starting" }
         guard answer.hasPrefix("graphical ") else { return answer }
         guard let ms = UInt64(answer.dropFirst("graphical ".count)),
@@ -264,7 +272,7 @@ extension App {
                 Bridge.setupReply = nil
                 // The native probe only checks for the existence of the
                 // socket file. Check liveness and frame age before handoff.
-                if reply == "ready" && graphical { return verify() }
+                if reply == "ready" && (graphical || setup.desktop == .plasma) { return verify() }
                 observe(reply, picture: reply == "ready" ? self.display.latestPicture : nil)
             }
             Bridge.post("setup-v1", [next.id, String(describing: setup.desktop), setup.automatic ? "automatic" : "manual"])

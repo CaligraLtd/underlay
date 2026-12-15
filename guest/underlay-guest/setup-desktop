@@ -27,6 +27,10 @@ home=$(getent passwd "$user" | cut -d: -f6)
 # rest is the same everywhere.
 distro=$(. /etc/os-release && echo "${ID:-}")
 case $distro in arch | archarm) distro=arch ;; esac
+automatic=false
+if grep -qs -- "--autologin $user " /etc/systemd/system/getty@tty1.service.d/50-underlay-autologin.conf; then
+    automatic=true
+fi
 case $desktop in
     hyprland) title="Hyprland" ;;
     plasma) title="KDE Plasma" ;;
@@ -127,7 +131,8 @@ case $distro in
                            polkit-gnome grim slurp wl-clipboard brightnessctl nautilus libnotify) ;;
             plasma)
                 packages+=(plasma-desktop plasma-nm plasma-pa kscreen konsole dolphin ark spectacle
-                           breeze-gtk kde-gtk-config xdg-desktop-portal-kde plasma-systemmonitor kwalletmanager) ;;
+                           breeze-gtk kde-gtk-config xdg-desktop-portal-kde plasma-systemmonitor kwalletmanager)
+                "$automatic" || packages+=(plasma-login-manager) ;;
             gnome)
                 # With its display manager: GNOME's shell starts only in a session
                 # logind knows as graphical, which a login on the console is not.
@@ -267,18 +272,23 @@ case $desktop in
         give hyprland/mako .config/mako/config ;;
     plasma)
         command -v startplasma-wayland >/dev/null || exit 1
-        session=$(plasma_session)
         give plasma/kcminputrc .config/kcminputrc
         give plasma/powerdevilrc .config/powerdevilrc
         give plasma/kscreenlockerrc .config/kscreenlockerrc
         give plasma/kwalletrc .config/kwalletrc
-        # Plasma starts from the login on the first console here, as on
-        # Arch; a display manager the distribution's packages brought
-        # would take that console.
-        for dm in sddm plasmalogin gdm gdm3 lightdm; do
-            systemctl disable "$dm.service" >/dev/null 2>&1
-        done
-        [[ $distro == arch ]] || systemctl set-default multi-user.target >/dev/null 2>&1 ;;
+        if [[ $distro == arch && $automatic == false ]]; then
+            # A password belongs on Plasma's sign-in screen. Starting the
+            # greeter queues a stop for tty1, which waits for this unit.
+            systemctl set-default graphical.target >/dev/null || exit 1
+            systemctl enable plasmalogin.service >/dev/null || exit 1
+            systemctl start --no-block plasmalogin.service || exit 1
+        else
+            session=$(plasma_session)
+            for dm in sddm plasmalogin gdm gdm3 lightdm; do
+                systemctl disable "$dm.service" >/dev/null 2>&1
+            done
+            [[ $distro == arch ]] || systemctl set-default multi-user.target >/dev/null 2>&1
+        fi ;;
     gnome)
         install -Dm644 "$share/gnome/00-underlay" /etc/dconf/db/local.d/00-underlay || exit 1
         # The local database beside whatever the distribution reads.
@@ -289,7 +299,7 @@ case $desktop in
         fi
         dconf update || exit 1
         # Logged in without asking if the first console is.
-        if grep -qs -- "--autologin $user " /etc/systemd/system/getty@tty1.service.d/50-underlay-autologin.conf; then
+        if "$automatic"; then
             install -Dm644 /dev/stdin "$gdm_conf" <<CONF || exit 1
 # Underlay's first run: $user is logged in without a password, as the
 # Mac's own login asked for one already. Delete this file to be asked.
