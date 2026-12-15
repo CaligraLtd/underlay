@@ -1,0 +1,240 @@
+"""Run a disposable Debian guest with two virtual displays and private shares.
+
+Run after dist/dev-build.sh on a Mac with a cached Debian base and matching
+kernel and guest kit. No physical display, input capture or network required.
+"""
+import argparse
+from contextlib import ExitStack
+import os
+from pathlib import Path
+import socket
+import shutil
+import struct
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "target/release"
+
+
+def frame(kind, payload=b""):
+    return struct.pack("<IHH", len(payload), kind, 0) + payload
+
+
+def display(slot, width, height, hz, enabled=True):
+    return frame(5, struct.pack("<IIIIIHH", slot, enabled, width, height, hz, 510, 290))
+
+
+def bridge(topic, *fields):
+    return frame(15, bytes([len(topic)]) + topic.encode() + b"\0".join(f.encode() for f in fields))
+
+
+def reply(conn, topic, nonce):
+    prefix = bridge(topic, nonce)[8:] + b"\0"
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        conn.settimeout(deadline - time.monotonic())
+        size, kind, _ = struct.unpack("<IHH", conn.recv(8, socket.MSG_WAITALL))
+        payload = conn.recv(size, socket.MSG_WAITALL) if size else b""
+        if kind == 15 and payload.startswith(prefix):
+            return payload[len(prefix):].decode()
+    raise TimeoutError(topic)
+
+
+def exercise(vm, conn, work, args, proxy, lan):
+    conn.sendall(frame(1, struct.pack("<II", 8, os.getpid())))
+    env = dict(os.environ, UNDERLAY_EXEC=str(work / "exec.sock"))
+
+    def guest(command, check=True):
+        result = subprocess.run([BIN / "underlay", "-u", "root", "--", "sh", "-ec", command],
+                              capture_output=True, timeout=15, text=True, env=env)
+        if check and result.returncode:
+            raise RuntimeError(f"Guest command failed: {command}: {result.stderr} {result.stdout}")
+        return result
+
+    def await_guest(condition):
+        for _ in range(60):
+            if vm.poll() is not None:
+                raise RuntimeError(f"VM exited with {vm.returncode}")
+            result = guest(condition, check=False)
+            if result.returncode == 0:
+                return
+            time.sleep(0.25)
+        raise RuntimeError(f"Timed out waiting for {condition}: {result.stderr}")
+
+    await_guest("test -r /mnt/mac/read/input && mountpoint -q /mnt/mac/write")
+    guest('test "$(cat /mnt/mac/read/input)" = fixture; ! touch /mnt/mac/read/forbidden; '
+          'echo written > /mnt/mac/write/output')
+    if (work / "read/forbidden").exists() or (work / "write/output").read_text() != "written\n":
+        raise RuntimeError("Share permissions or writeback failed")
+    guest("for module in virtio_balloon usbip-core vhci-hcd uhid; do modprobe $module; done")
+    print("Shared folders and guest modules passed", flush=True)
+
+    if (work / "read/agent").exists():
+        guest("install -m755 /mnt/mac/read/mount-shares /usr/lib/underlay/mount-shares; "
+              "install -m755 /mnt/mac/read/agent /run/test-agent; "
+              "mkdir -p /run/systemd/system/underlay-agent.service.d; "
+              "printf '[Service]\nExecStart=\nExecStart=/run/test-agent\n' > "
+              "/run/systemd/system/underlay-agent.service.d/test.conf; "
+              "systemctl daemon-reload; systemd-run --on-active=1 systemctl restart underlay-agent")
+        time.sleep(2)
+        await_guest('test "$(readlink /proc/$(systemctl show -p MainPID --value underlay-agent)/exe)" = /run/test-agent')
+    if args.check_kit:
+        guest("systemctl is-active --quiet underlay-kit.service; "
+              "modprobe v4l2loopback; test -e /sys/module/v4l2loopback; "
+              "test -x /usr/lib/underlay/webcam; ldd /usr/lib/underlay/webcam; "
+              "cat /etc/underlay/kit-version > /mnt/mac/write/version")
+        if (work / "write/version").read_bytes() != (args.kit / "version").read_bytes():
+            raise RuntimeError("The booted kit differs from the bundled one")
+        print("Installed guest kit and camera module passed", flush=True)
+    if args.agent or args.check_kit:
+        conn.sendall(bridge("setup-v1", "test1", "none", "manual"))
+        stage = reply(conn, "setup-v1", "test1")
+        from usb import check_usb
+        check_usb(work, guest)
+        from share_mounts import check_mounts
+        check_mounts(conn, guest, bridge, reply)
+        print("Guest setup stage", stage, flush=True)
+        if stage not in ("booting", "account", "ready", "starting"):
+            raise RuntimeError(stage)
+
+    # Headless guests have no compositor polling DRM after hotplug.
+    def modes():
+        return guest("for p in /sys/class/drm/card*-Virtual-*; do "
+                     'echo detect > "$p/status"; echo "$p $(cat "$p/status") $(head -1 "$p/modes")"; done').stdout.strip()
+
+    # Send separate control messages within the 300 ms disconnect interval.
+    # Require both ports to return, including when reverting to the old modes.
+    for i in range(6):
+        w, h, x, y = (1440, 900, 1920, 1080) if i % 2 == 0 else (1280, 720, 1600, 900)
+        conn.sendall(display(0, w, h, 120))
+        if i % 3:
+            time.sleep(0.05)
+        conn.sendall(display(1, x, y, 60))
+        time.sleep(0.6)
+        for _ in range(20):
+            result = modes()
+            if f"Virtual-1 connected {w}x{h}" in result and f"Virtual-2 connected {x}x{y}" in result:
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError(f"Overlapping display changes failed at step {i + 1}: {result}")
+        print(result, flush=True)
+    if args.nested:
+        guest("test -c /dev/kvm; test -r /dev/kvm; test -w /dev/kvm")
+        print("Guest KVM present", flush=True)
+        if args.kvm_probe:
+            print(guest("install -m755 /mnt/mac/read/kvm-probe /run/kvm-probe; /run/kvm-probe").stdout.strip(), flush=True)
+    if lan:
+        with lan.accept()[0] as peer:
+            peer.settimeout(8)
+            size, = struct.unpack(">I", peer.recv(4, socket.MSG_WAITALL))
+            if not 14 <= size <= 16384:
+                raise RuntimeError(f"Bad Ethernet length {size}")
+            packet = peer.recv(size, socket.MSG_WAITALL)
+            addr = packet[6:12].hex(":")
+            if len(packet) != size or packet[6] != 2 or addr not in guest("cat /sys/class/net/*/address").stdout.split():
+                raise RuntimeError(f"Wrong Ethernet frame from {addr}")
+            print("Isolated bridge received a guest Ethernet frame", flush=True)
+    if proxy:
+        proxy.verify(guest, await_guest, conn, bridge)
+    if args.memory:
+        def footprint(stage):
+            report = subprocess.check_output(["vmmap", "-summary", str(vm.pid)], text=True)
+            print(stage, next(line for line in report.splitlines() if line.startswith("Physical footprint:")), flush=True)
+
+        time.sleep(3)
+        footprint("Before")
+        for cycle in range(3):
+            start = time.monotonic()
+            guest("dd if=/dev/zero of=/dev/shm/load bs=1M count=1024 status=none")
+            print(f"Write {cycle + 1} including guest command: {time.monotonic() - start:.3f}s", flush=True)
+            footprint("Holding 1 GiB")
+            guest("unlink /dev/shm/load")
+            time.sleep(9)
+            footprint("After 9 seconds")
+
+
+def run(args, reclaim):
+    base = args.support / "base-debian.img"
+    cmdline = next(line.split("=", 1)[1] for line in base.with_suffix(".img.conf").read_text().splitlines()
+                   if line.startswith("arguments="))
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="underlay-") as tmp, socket.socket(socket.AF_UNIX) as server, ExitStack() as cleanup:
+        work = Path(tmp)
+        for folder in ["read", "write"]:
+            (work / folder).mkdir()
+        if args.agent:
+            shutil.copyfile(ROOT / "guest/underlay-guest/mount-shares", work / "read/mount-shares")
+            shutil.copyfile(args.agent, work / "read/agent")
+        (work / "read/input").write_text("fixture")
+        subprocess.run(["cp", "-c", base, work / "test.img"], check=True)
+        server.bind(str(work / "control"))
+        server.settimeout(15)
+        server.listen(1)
+        cmd = [args.vmm, "--disk", work / "test.img", "--kernel", args.kernel or args.support / "kernel/Image",
+               "--cmdline", f"console=hvc0 {cmdline} rw quiet systemd.firstboot=off",
+               "--cpus", "4", "--memory", "4096", "--display", "1280x720@120", "--display", "1600x900@60",
+               "--control", work / "control", "--exec", work / "exec.sock", "--console", work / "console",
+               "--share-ro", f"underlay-kit={args.kit}", "--share-ro", f"mac-read={work}/read",
+               "--share", f"mac-write={work}/write"]
+        if args.agent or args.check_kit:
+            cmd += ["--usb", work / "usb.sock"]
+        if args.kvm_probe:
+            shutil.copyfile(args.kvm_probe, work / "read/kvm-probe")
+        lan = None
+        if args.bridge:
+            lan = cleanup.enter_context(socket.socket(socket.AF_UNIX))
+            lan.bind(str(work / "bridge.sock"))
+            lan.listen(1)
+            lan.settimeout(5)
+            cmd += ["--bridge-socket", work / "bridge.sock"]
+        proxy = None
+        if args.network:
+            from proxy import Proxy
+            proxy = Proxy(work, ROOT / "target/vendor/prefix/bin/gvproxy")
+            cleanup.callback(proxy.stop)
+            proxy.start()
+            cmd += ["--net", proxy.net, "--forward", proxy.api]
+        if args.nested:
+            cmd.append("--nested")
+        if not reclaim:
+            cmd.append("--no-reclaim-memory")
+        print(f"Memory reclamation: {reclaim}", flush=True)
+        with subprocess.Popen(cmd, env=dict(os.environ, RUST_LOG="warn")) as vm:
+            try:
+                with server.accept()[0] as conn:
+                    try:
+                        exercise(vm, conn, work, args, proxy, lan)
+                    finally:
+                        conn.sendall(frame(4))
+            finally:
+                try:
+                    vm.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    vm.kill()
+                    raise
+            if vm.returncode:
+                raise RuntimeError(f"VM exited with {vm.returncode}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--support", type=Path, default=Path.home() / "Library/Application Support/Underlay")
+    parser.add_argument("--kit", type=Path, default=Path("/Applications/Underlay.app/Contents/Resources/kit"))
+    parser.add_argument("--vmm", type=Path, default=BIN / "underlayd")
+    parser.add_argument("--kernel", type=Path, help="override cached kernel with the kit’s matching Image")
+    parser.add_argument("--check-kit", action="store_true", help="check the installed guest kit and virtual devices")
+    parser.add_argument("--agent", type=Path, help="exercise a replacement Linux agent in the temporary guest")
+    network = parser.add_mutually_exclusive_group()
+    network.add_argument("--bridge", action="store_true", help="receive a guest frame on an isolated socket_vmnet stand-in")
+    network.add_argument("--network", action="store_true", help="restart a temporary gvproxy and test port replay")
+    parser.add_argument("--nested", action="store_true", help="start Linux at EL2 and verify KVM")
+    parser.add_argument("--kvm-probe", type=Path, help="run a Linux arm64 KVM test executable inside the nested guest")
+    parser.add_argument("--memory", action="store_true", help="compare physical footprint with and without reclamation")
+    options = parser.parse_args()
+    if options.kvm_probe:
+        options.nested = True
+    run(options, True)
+    if options.memory:
+        run(options, False)
