@@ -19,7 +19,9 @@ mkdir -p etc usr/lib/underlay usr/lib/systemd/system
 touch usr/lib/underlay/agent
 package underlay-agent underlay-agent aarch64 usr
 package underlay-guest underlay-guest any usr etc
-mkdir -p boot "usr/lib/modules/$release"
+modules=usr/lib/modules/$release
+mkdir -p boot "$modules/kernel"
+echo driver > "$modules/kernel/driver.ko"
 echo image > boot/Image
 build() { "$guest/kit/build.sh" pkgs kit "$1"; }
 repack() {
@@ -27,6 +29,27 @@ repack() {
     package linux-underlay kernel aarch64 usr/lib/modules boot
     build boot/Image
 }
+repack one
+kernel=(pkgs/linux-underlay-*.gz)
+# Build the conflicting names inside the archive so this also exercises
+# case-insensitive hosts. Both file contents must affect the kit version.
+case_pair() {
+    echo "$1" > "$modules/kernel/upper.ko"
+    echo lower > "$modules/kernel/xt_dscp.ko"
+    bsdtar -czf "${kernel[0]}" -s ',upper\.ko$,xt_DSCP.ko,' .PKGINFO usr/lib/modules boot
+    build boot/Image
+    [[ $(bsdtar -xOf kit/modules.tar.gz "$modules/kernel/xt_DSCP.ko") == "$1" ]]
+    [[ $(bsdtar -xOf kit/modules.tar.gz "$modules/kernel/xt_dscp.ko") == lower ]]
+}
+case_pair upper
+cp kit/version previous
+case_pair changed
+if cmp -s previous kit/version; then echo "ignored a mixed-case module update"; exit 1; fi
+bsdtar -czf "${kernel[0]}" -s ',upper\.ko$,xt_dscp.ko,' .PKGINFO usr/lib/modules boot
+if build boot/Image; then echo "accepted duplicate module"; exit 1; fi
+bsdtar -czf "${kernel[0]}" -s ',underlay-ARCH,wrong-ARCH,' .PKGINFO usr/lib/modules boot
+if build boot/Image; then echo "accepted mismatched module release"; exit 1; fi
+rm "$modules/kernel/upper.ko" "$modules/kernel/xt_dscp.ko"
 repack one
 if build /dev/null; then echo "accepted mismatched image"; exit 1; fi
 cp pkgs/underlay-agent-*.gz pkgs/underlay-agent-0-old.pkg.tar.gz
