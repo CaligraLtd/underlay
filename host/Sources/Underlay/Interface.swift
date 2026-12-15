@@ -320,12 +320,10 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             installMainMenu(false)
             guard !stopping || vm?.isRunning == true else { return }
             NSApp.presentationOptions = App.guestPresentation
-            windows.values.forEach { $0.orderFront(nil) }
             if settingsFromLinux, !windows.isEmpty {
-                windows.values.first { $0.screen == NSScreen.main }?.makeKey()
-                NSApp.activate(ignoringOtherApps: true)
-                cameBack()
+                activateGuest()
             } else {
+                windows.values.forEach { $0.orderFront(nil) }
                 NSApp.hide(nil)
             }
         }
@@ -356,8 +354,22 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             settingsFromLinux = true
             library?.window.close()
         } else {
-            NSApp.activate(ignoringOtherApps: true)
+            activateGuest()
         }
+    }
+
+    private func activateGuest() {
+        // Unhide before activation so the old Space's saved window order
+        // cannot overwrite our selection. Leave sheets and alerts in front.
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        if !options.windowed, NSApp.modalWindow == nil, library?.window.attachedSheet == nil,
+           let focus = windows.values.first(where: { $0.screen == NSScreen.main }) ?? windows.values.first {
+            GuestSpace.restore(Array(windows.values), focus: focus)
+        }
+        // Already active when returning from the library. Otherwise
+        // didBecomeActive restores display links, input and clipboard.
+        if NSApp.isActive { cameBack() }
+        else { NSApp.activate(ignoringOtherApps: true) }
     }
 
     /// The guest's screens are in front again.

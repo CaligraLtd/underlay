@@ -172,7 +172,35 @@ final class ScreenView: NSView {
     }
 }
 
-final class ScreenWindow: NSWindow, NSWindowDelegate {
+/// A visible window can still belong to the desktop where it was hidden.
+/// Only an explicit return to Linux should move covering windows between
+/// Spaces. Leaving them on every Space would cover unrelated desktops.
+@MainActor protocol GuestSpaceWindow: AnyObject {
+    var isOnActiveSpace: Bool { get }
+    func orderOut(_ sender: Any?)
+    func orderFront(_ sender: Any?)
+    func makeKeyAndOrderFront(_ sender: Any?)
+}
+
+@preconcurrency @MainActor enum GuestSpace {
+    static func restore<Window: GuestSpaceWindow>(_ windows: [Window], focus: Window) {
+        // AppKit moves a .moveToActiveSpace window as it becomes key.
+        // Reorder stale windows even if one still reports itself as key.
+        // Restore the intended input display last.
+        for window in windows where window !== focus {
+            if window.isOnActiveSpace {
+                window.orderFront(nil)
+            } else {
+                window.orderOut(nil)
+                window.makeKeyAndOrderFront(nil)
+            }
+        }
+        if !focus.isOnActiveSpace { focus.orderOut(nil) }
+        focus.makeKeyAndOrderFront(nil)
+    }
+}
+
+final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
     let view: ScreenView
     private var bar: WindowBar?
 
@@ -239,8 +267,7 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
         delegate = self
         if covering {
             level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
-            // Returning from another desktop must bring every scanout
-            // into the active Space, including windows that never get key.
+            // GuestSpace.restore orders each off-Space scanout back in.
             collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary, .moveToActiveSpace]
             hasShadow = false
         }
