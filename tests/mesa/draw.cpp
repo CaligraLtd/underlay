@@ -30,6 +30,54 @@ static VkDeviceMemory allocate(VkMemoryRequirements req, VkMemoryPropertyFlags f
     std::exit(1);
 }
 
+// Exercise the private Venus → KosmicKrisp import path used by tiled Chromium.
+static void explicitPitch() {
+    VkSubresourceLayout plane{};
+    VkImageDrmFormatModifierExplicitCreateInfoEXT modifier{
+        VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT};
+    modifier.drmFormatModifier = 0; // DRM_FORMAT_MOD_LINEAR
+    modifier.drmFormatModifierPlaneCount = 1;
+    modifier.pPlaneLayouts = &plane;
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.pNext = &modifier;
+    ci.imageType = VK_IMAGE_TYPE_2D;
+    ci.format = VK_FORMAT_B8G8R8A8_UNORM;
+    ci.extent = {740, 930, 1};
+    ci.mipLevels = ci.arrayLayers = 1;
+    ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+    ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT;
+
+    VkImage image;
+    for (unsigned pitch : {3072u, 3328u}) {
+        plane.rowPitch = pitch;
+        VkDeviceImageMemoryRequirements query{VK_STRUCTURE_TYPE_DEVICE_IMAGE_MEMORY_REQUIREMENTS};
+        query.pCreateInfo = &ci;
+        VkMemoryRequirements2 predicted{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2};
+        vkGetDeviceImageMemoryRequirements(device, &query, &predicted);
+        CHECK(vkCreateImage(device, &ci, nullptr, &image));
+        VkMemoryRequirements req;
+        vkGetImageMemoryRequirements(device, image, &req);
+        VkImageSubresource sub{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0};
+        VkSubresourceLayout actual;
+        vkGetImageSubresourceLayout(device, image, &sub, &actual);
+        if (actual.rowPitch != pitch || req.size < pitch * ci.extent.height ||
+            req.size != predicted.memoryRequirements.size) {
+            std::fprintf(stderr, "Incorrect imported image layout for pitch %u\n", pitch);
+            std::exit(1);
+        }
+        vkDestroyImage(device, image, nullptr);
+    }
+    for (unsigned pitch : {0u, 2048u, 3071u, UINT32_MAX}) {
+        plane.rowPitch = pitch;
+        if (vkCreateImage(device, &ci, nullptr, &image) !=
+            VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT) {
+            std::fprintf(stderr, "Expected invalid layout error for pitch %u\n", pitch);
+            std::exit(1);
+        }
+    }
+}
+
 static VkShaderModule shader(const char *file) {
     std::ifstream input(file, std::ios::binary | std::ios::ate);
     auto bytes = input.tellg();
@@ -70,6 +118,7 @@ int main(int argc, char **argv) {
     di.queueCreateInfoCount = 1;
     di.pQueueCreateInfos = &qi;
     CHECK(vkCreateDevice(gpu, &di, nullptr, &device));
+    explicitPitch();
     VkQueue queue;
     vkGetDeviceQueue(device, 0, 0, &queue);
 

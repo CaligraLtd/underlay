@@ -1,11 +1,16 @@
-# KosmicKrisp first-use regression test
+# KosmicKrisp regression tests
 
 After building the Mesa series on Apple silicon, run
 `tests/mesa/run.sh`. Pass a different Meson build directory as the first
 argument when testing a private checkout. The script uses Homebrew Vulkan
 headers, the Vulkan loader and glslang.
 
-The test records two draws on each of eight threads sharing one graphics
+The test checks the private Venus import path with two padded row pitches
+for the same 740 × 930 Chromium window. Memory queries and the image
+layout must agree. Missing, short, misaligned and overflowing pitches
+must fail image creation.
+
+It then records two draws on each of eight threads sharing one graphics
 pipeline, with a separate command pool per thread. It submits one of those
 command buffers and checks every pixel of a 32 × 32 RGBA readback. It
 runs once each with synchronous compilation, one worker and four workers.
