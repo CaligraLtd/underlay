@@ -127,7 +127,10 @@ final class LibraryModel: ObservableObject {
         let now = readAccess()
         if let now { preferences.setAccess(now) }
         let missing = now.flatMap { $0.granted ? nil : $0 }
-        if missingAccess != missing { missingAccess = missing }
+        if missingAccess != missing {
+            if missing != nil, let practice, !practice.replay { practice.state = .init() }
+            missingAccess = missing
+        }
     }
 
     private func canCreate() -> Bool {
@@ -186,7 +189,34 @@ final class LibraryModel: ObservableObject {
     var asking: Bool { provisioning != nil }
     @Published var setup: Setup?
     @Published var previews: [String: NSImage] = [:]
-    @Published var tip = false
+    @Published private(set) var practice: ShortcutPractice?
+
+    func beginOnboarding(defaults: UserDefaults = .standard) {
+        guard machines.isEmpty, guest == nil, practice == nil,
+              !defaults.bool(forKey: ShortcutPractice.preference) else { return }
+        practice = ShortcutPractice(replay: false)
+    }
+
+    func stagePractice() {
+        guard staged else { return }
+        practice = ShortcutPractice(replay: false)
+    }
+
+    func replayShortcut() {
+        guard !asking, setup == nil else { return }
+        practice = ShortcutPractice(replay: true)
+    }
+
+    func finishPractice(_ session: ShortcutPractice, success: Bool, defaults: UserDefaults = .standard) {
+        guard practice === session, session.replay || (success && missingAccess == nil) else { return }
+        if success {
+            guard session.state.released else { return }
+            if !staged { defaults.set(true, forKey: ShortcutPractice.preference) }
+        }
+        session.end()
+        practice = nil
+    }
+
     @Published var snapshots: [DiskSnapshot] = []
     let preferences = AppPreferences()
     /// Settings wired to this process and its guest.
@@ -239,6 +269,7 @@ final class LibraryModel: ObservableObject {
         readAccess = { nil }
         refreshAccess()
         settingsMenuOpen = false
+        practice = nil
         self.machines = machines
         self.selected = selected
         self.guest = guest
@@ -314,14 +345,14 @@ final class LibraryModel: ObservableObject {
     /// Settings never retarget the machine being inspected. Only an
     /// explicit action from a guest window should select the running VM.
     func showSettings(_ section: SettingsTab? = nil) {
-        guard !asking else { return }
+        guard !asking, practice == nil else { return }
         settingsMenuOpen = false
         if let section { settingsTab = section }
         pane = .settings
     }
 
     func showMachine(_ destination: Tab? = nil, fromGuest: Bool = false) {
-        guard !asking else { return }
+        guard !asking, practice == nil else { return }
         settingsMenuOpen = false
         if fromGuest, let guest { select(guest) }
         if let destination, editable { tab = destination }
@@ -389,7 +420,7 @@ final class LibraryModel: ObservableObject {
     // MARK: A new Linux
 
     var canOpenPicker: Bool {
-        !asking && setup == nil && (!machines.isEmpty || pane == .settings)
+        practice == nil && !asking && setup == nil && (!machines.isEmpty || pane == .settings)
     }
 
     func cancelNew() {
@@ -438,7 +469,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func create(encryption: DiskCreation? = nil, resources: (cpus: Int, memoryMiB: Int)? = nil) {
-        guard provisioning != .distribution, setup == nil, guest == nil, draft.problem == nil, draft.acceptsDiskKey(encryption), canCreate() else { return }
+        guard practice == nil, provisioning != .distribution, setup == nil, guest == nil, draft.problem == nil, draft.acceptsDiskKey(encryption), canCreate() else { return }
         let d = draft
         diskCreation = d.image == nil ? encryption : nil
         let m = Machines.create(name: d.image == nil ? d.distro.short : "Linux")
@@ -502,7 +533,6 @@ final class LibraryModel: ObservableObject {
                     if setup?.imported == true {
                         // It asks for its account on its own console.
                         setup = nil
-                        tip = false
                     } else {
                         setup?.phase = .firstBoot
                         setup?.automatic = first?.autologin ?? true
@@ -530,7 +560,6 @@ final class LibraryModel: ObservableObject {
         }
         Bridge.post("mesa-refresh", [])
         setup = nil
-        tip = true
         reload()
         NSApp.requestUserAttention(.informationalRequest)
     }
@@ -677,7 +706,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
 
     func windowDidChangeScreen(_ notification: Notification) { fitToScreen() }
     func windowDidResignKey(_ notification: Notification) { model.settingsMenuOpen = false }
-    func windowWillClose(_ notification: Notification) { model.settingsMenuOpen = false; onClose() }
+    func windowWillClose(_ notification: Notification) {
+        model.settingsMenuOpen = false
+        if let practice = model.practice, practice.replay { model.finishPractice(practice, success: false) }
+        onClose()
+    }
 }
 
 private struct LibraryView: View {
@@ -699,7 +732,17 @@ private struct LibraryView: View {
         .onReceive(tick) { _ in if window.isVisible, !window.isMiniaturized { model.refresh() } }
     }
 
-    private var contents: some View {
+    @ViewBuilder private var contents: some View {
+        if let practice = model.practice, practice.replay || model.missingAccess == nil {
+            ShortcutPracticePage(practice: practice, window: window) { success in
+                model.finishPractice(practice, success: success)
+            }
+        } else {
+            library
+        }
+    }
+
+    private var library: some View {
         ZStack {
             Group {
                 if model.machines.isEmpty && model.pane == .machine {
@@ -1123,17 +1166,6 @@ private struct Overview: View {
                         Note("Starting \(machine.name) will shut down \(running.name).")
                     }
                 }
-                if model.tip, mine {
-                    HStack(spacing: 10) {
-                        Image(systemName: "keyboard").foregroundStyle(Theme.text2)
-                        Text("Switch between Linux and macOS").font(.system(size: 13))
-                        Spacer()
-                        Keys.home
-                        Button { model.tip = false } label: { Image(systemName: "xmark") }
-                            .ubutton(.quiet, .small).help("Dismiss")
-                    }.padding(.leading, 14).padding(.trailing, 4).frame(height: 44)
-                        .background(Theme.side, in: RoundedRectangle(cornerRadius: 10))
-                }
             }
         }
     }
@@ -1316,7 +1348,7 @@ private struct AppSettings: View {
                     }
                 case .integrations: IntegrationsTab(model: settings)
                 case .displays: DefaultDisplaysTab(model: settings)
-                case .shortcuts: KeysTab()
+                case .shortcuts: KeysTab(practice: model.setup == nil ? model.replayShortcut : nil)
                 }
             }
             .id(model.settingsTab)

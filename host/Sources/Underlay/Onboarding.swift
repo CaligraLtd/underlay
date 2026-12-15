@@ -358,11 +358,6 @@ struct SetupPage: View {
                         if setup.boot == .interrupted {
                             Button("Open Linux") { model.onGo() }.ubutton(.secondary)
                         }
-                        HStack(spacing: 8) {
-                            Text("To return to macOS, press")
-                            Keys.home.accessibilityLabel("Control Option Command H")
-                        }
-                        .font(.system(size: 13)).foregroundStyle(Theme.text2)
                     }
                 } else if setup.phase == .cancelling {
                     ProgressView("Cancelling setup…")

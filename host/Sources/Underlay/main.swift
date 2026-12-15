@@ -237,12 +237,19 @@ final class App: NSObject, NSApplicationDelegate {
         if !options.background {
             hotKey = HotKey { [weak self] in
                 guard let self else { return }
+                if let practice = library?.model.practice, practice.active {
+                    practice.state.update(ShortcutPractice.modifiers, key: UInt16(kVK_ANSI_H))
+                    return
+                }
                 // In front with the guest showing: to macOS. So too with the
                 // pointer on a display of macOS's beside Linux's. Else: to Linux.
                 let beside = mixed && !NSApp.isHidden && !windows.isEmpty
                 if !away, NSApp.isActive || beside { hideEscape(); NSApp.hide(nil) } else { goToLinux() }
             }
-            flipKey = HotKey(key: kVK_ANSI_D, id: 2) { [weak self] in self?.flipDisplayUnderPointer() }
+            flipKey = HotKey(key: kVK_ANSI_D, id: 2) { [weak self] in
+                guard self?.library?.model.practice?.active != true else { return }
+                self?.flipDisplayUnderPointer()
+            }
         }
         lastOther = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
@@ -921,6 +928,10 @@ final class App: NSObject, NSApplicationDelegate {
     /// trace.
     func chord(_ e: NSEvent) -> Bool {
         guard e.modifierFlags.isSuperset(of: [.control, .option, .command]) else { return false }
+        if let practice = library?.model.practice, practice.active {
+            practice.state.update(e.modifierFlags, key: e.keyCode, repeating: e.isARepeat)
+            return true
+        }
         // The list of these has done its work, or was not wanted.
         escapeTimer?.invalidate()
         escapeTimer = nil

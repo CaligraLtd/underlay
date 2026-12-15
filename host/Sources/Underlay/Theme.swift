@@ -146,8 +146,6 @@ struct DistroMark: View {
 struct Keys: View {
     let keys: [String]
 
-    static let home = GuestShortcut.switchSystem.keys
-
     var body: some View {
         HStack(spacing: 3) {
             ForEach(keys, id: \.self) { k in

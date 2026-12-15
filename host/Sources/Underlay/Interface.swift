@@ -244,6 +244,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
                 l.model.readAccess = { nil }
             }
             l.model.load()
+            if !options.background { l.model.beginOnboarding() }
             library = l
         }
         guard let library else { return }

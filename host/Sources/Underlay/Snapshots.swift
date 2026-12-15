@@ -37,7 +37,6 @@ enum Snapshots {
             (name, {
                 library.window.setContentSize(NSSize(width: 1040, height: 680))
                 model.previews.removeAll()
-                model.tip = false
                 model.tab = .overview
                 model.snapshots = []
                 model.stage([], selected: nil)
@@ -57,6 +56,15 @@ enum Snapshots {
             shot("access-denied") {
                 model.readAccess = { RequiredAccess(keys: true, microphone: .denied, camera: .restricted) }
                 model.refreshAccess()
+            },
+            shot("practice") { model.stagePractice() },
+            shot("practice-held") {
+                model.stagePractice()
+                model.practice?.state.update(ShortcutPractice.modifiers)
+            },
+            shot("practice-recognized") {
+                model.stagePractice()
+                model.practice?.state.update(ShortcutPractice.modifiers, key: 4)
             },
             shot("welcome") { model.stage([], selected: nil) },
             shot("empty-settings") { model.showSettings(.general) },
@@ -93,7 +101,6 @@ enum Snapshots {
             },
             shot("ready") {
                 model.stage(all, selected: "fedora", guest: "fedora", run: .running)
-                model.tip = true
                 model.tab = .overview
             },
             shot("menu") {
@@ -145,7 +152,6 @@ enum Snapshots {
                 model.draft.again = "mismatch"
             },
             shot("off") {
-                model.tip = false
                 model.stage(all, selected: "arch")
             },
             shot("other") { model.stage(all, selected: "work", guest: "fedora", run: .running) },

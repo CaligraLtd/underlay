@@ -126,8 +126,9 @@ final class Remote {
                 let mode = live.effective.first.map { $0.readOnly ? "ro" : "rw" } ?? "off"
                 NSLog("Underlay: share %@ pending %d retry %d", mode, live.pending != nil ? 1 : 0, live.canRetry("fixture") ? 1 : 0)
             }
-            NSLog("Underlay: state: run %@, setup %@, boot %@, tip %d", String(describing: app.guestState.run),
-                  String(describing: m?.setup?.phase), m?.setup?.boot.rawValue ?? "-", m?.tip == true ? 1 : 0)
+            let ready = app.guestState.run == .running && m?.guest != nil && m?.setup == nil
+            NSLog("Underlay: state: run %@, setup %@, boot %@, ready %d", String(describing: app.guestState.run),
+                  String(describing: m?.setup?.phase), m?.setup?.boot.rawValue ?? "-", ready ? 1 : 0)
         case "linux": app.goToLinux()
         case "displays":
             for d in Screens.connected() {

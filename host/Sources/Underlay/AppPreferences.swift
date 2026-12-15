@@ -200,8 +200,10 @@ enum GuestShortcut: String {
 }
 
 struct KeysTab: View {
-    private func group(_ title: String, _ shortcuts: [GuestShortcut]) -> some View {
-        SettingsGroup(title) {
+    let practice: (() -> Void)?
+
+    private func group(_ title: String, _ shortcuts: [GuestShortcut], practice: (() -> Void)? = nil) -> some View {
+        SettingsGroup(title, link: practice == nil ? nil : "Practice Switching", action: practice) {
             ForEach(shortcuts, id: \.self) { shortcut in
                 LabeledContent {
                     shortcut.keys
@@ -215,7 +217,7 @@ struct KeysTab: View {
 
     var body: some View {
         SettingsPage {
-            group("Navigation", GuestShortcut.navigation)
+            group("Navigation", GuestShortcut.navigation, practice: practice)
             group("Machine", GuestShortcut.machine)
         }
     }
