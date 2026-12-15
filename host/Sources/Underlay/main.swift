@@ -66,10 +66,11 @@ struct Options {
                 guard let dst = it.next() else { break }
                 do {
                     var shown = ""
-                    try ImageBuild.make(URL(fileURLWithPath: dst)) { fraction, status in
+                    let found = try ImageBuild.make(URL(fileURLWithPath: dst)) { fraction, status in
                         let line = "\(Int(fraction * 100))% \(status)"
                         if line != shown { shown = line; print(line); fflush(stdout) }
                     }
+                    try found.write(to: URL(fileURLWithPath: dst + ".conf"))
                     exit(0)
                 } catch {
                     FileHandle.standardError.write("build-image: \(error.localizedDescription)\n".data(using: .utf8)!)
@@ -391,7 +392,6 @@ final class App: NSObject, NSApplicationDelegate {
             if kind == Proto.Kind.bridge.rawValue { Bridge.receive(payload) }
         }) {}
         Bridge.send = { [weak self] data in self?.control.send(data) }
-        DiskLock.shared.show = { [weak self] in self?.showLibrary(tab: .resources) }
         _ = Media.shared
 
         // Launching is asking for Linux: it has a display to come up on.

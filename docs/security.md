@@ -86,19 +86,9 @@ host's vsock address only.
 
 ## What the host gives the guest
 
-**Packages.** The guest's packages are provided as a read-only virtio-fs
-share from the app bundle. The guest's pacman accepts them without
-signature checks (`SigLevel = Optional TrustAll`), because the guest
-already trusts its host and the bundle is signed as a whole. The guest
-cannot write to the share.
-
-**The guest kit.** A guest that is not Arch takes the same files from
-another read-only share, with the kernel's modules, and installs them as
-root early in boot. The reasoning is the same: the guest trusts its host,
-and cannot write to the share.
-
-**The kernel.** A guest that is not Arch runs the kernel in the app
-bundle, which the host loads. The guest cannot replace it.
+**The kernel and guest kit.** The app supplies the kernel. Every guest
+installs the matching modules and tools from the read-only kit share as
+root before device discovery. The guest trusts the signed host bundle.
 
 **The system itself.** The app downloads what it installs over HTTPS from
 the distribution's own servers and checks it before use: Arch Linux ARM's

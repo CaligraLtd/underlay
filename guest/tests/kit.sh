@@ -43,13 +43,27 @@ tar() {
     bsdtar -xzf "$2" -C disk
 }
 depmod() { touch "disk/usr/lib/modules/$1/modules.dep"; }
-systemctl() { return 0; }
+systemctl() {
+    echo "$*" >> units
+    [[ ! -f fail-unit || $* != *underlay-agent.service ]]
+}
 MOCK
 mkdir disk
 boot_guest() { BASH_ENV="$PWD/mocks" bash install kit; }
 boot_guest
 boot_guest
 [[ $(wc -l < operations) == 2 ]]
+grep -q underlay-firstboot.service units
+grep -q underlay-kit.service units
+if grep -Eq 'underlay-(repo|esp).service' units; then echo "enabled obsolete units"; exit 1; fi
+# If systemd rejected a mandatory boot unit, retry on the next boot.
+echo old > etc/underlay/kit-version
+touch fail-unit
+if boot_guest; then echo "ignored agent enable failure"; exit 1; fi
+[[ ! -e etc/underlay/kit-version ]]
+rm fail-unit
+boot_guest
+cmp etc/underlay/kit-version kit/version
 # Include the optional, separately built camera module on an existing release.
 mkdir -p "usr/lib/modules/$release/updates/underlay"
 touch "usr/lib/modules/$release/updates/underlay/v4l2loopback.ko"

@@ -1,9 +1,5 @@
-// The distributions the app makes a machine of. Arch is installed from
-// its tarball with the app's own packages and boots through the firmware,
-// as it always has; the others are their own official images, started on
-// the app's kernel with the guest kit (guest/kit, guest/image/
-// import-image.sh). The raw values are what a machine.json and the
-// builder's image.conf call them.
+// Every distribution runs on the app's kernel with the shared guest kit.
+// Raw values match machine.json and the image builder's DISTRO setting.
 import Foundation
 
 enum Distro: String, CaseIterable, Identifiable {
@@ -82,8 +78,5 @@ enum Distro: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The distributions this copy of the app can make: all of them where
-    /// the bundle has the guest kit, Arch alone where it has not. A
-    /// development run makes none and shows all.
-    static var offered: [Distro] { ImageBuild.others || !Bundled.isBundle ? allCases : [.arch] }
+    static var offered: [Distro] { allCases }
 }

@@ -80,9 +80,7 @@ import Testing
 @MainActor @Test func nestedIsPerMachineAndAppliesAtBoot() {
     var machine = Machine(id: "nested-machine", name: "Lab")
     machine.nested = true
-    #expect(!machine.startNested)
-    #expect(!SettingsModel(target: machine).nested)
-    machine.kernelArguments = "root=/dev/vda2"
+    machine.kernelArguments = "root=/dev/vda rootfstype=ext4 rootwait"
     #expect(machine.startNested)
     let model = SettingsModel(target: machine)
     #expect(model.nested)
@@ -90,4 +88,20 @@ import Testing
     #expect(!model.needsRestart)
     model.booted?.nested = false
     #expect(model.needsRestart)
+}
+
+@Test func everyBaseRequiresBootMetadata() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: path) }
+    for distro in Distro.allCases {
+        #expect(ImageBuild.base(distro).lastPathComponent == "base-\(distro.rawValue).img")
+        let name = "distro=\(distro.rawValue)\nname=\(distro.title)\n"
+        try (name + "arguments=rootfstype=ext4\n").write(to: path, atomically: true, encoding: .utf8)
+        #expect(ImageBuild.Found(path) == nil)
+        let args = "root=/dev/vda rootfstype=ext4 rootwait"
+        try (name + "arguments=\(args)\n").write(to: path, atomically: true, encoding: .utf8)
+        let metadata = try #require(ImageBuild.Found(path))
+        try metadata.write(to: path)
+        #expect(ImageBuild.Found(path)?.arguments == args)
+    }
 }

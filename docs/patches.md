@@ -13,7 +13,7 @@ applied to the base listed below.
 
 ## libkrun
 
-Built with `EFI=1 GPU=1 INPUT=1` against the virglrenderer build
+Built with `--no-default-features --features blk,net,gpu,input,snd` against the virglrenderer build
 described below.
 
 ### Graphics and display

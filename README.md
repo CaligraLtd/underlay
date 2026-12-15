@@ -28,10 +28,10 @@ from its own servers, builds the disk and boots it.
 | Distributions | Arch Linux, Fedora 45, Ubuntu 26.04 LTS and Debian 13, each installed from the distribution's own image and checked against its signature. A Linux disk image you already have can be imported. |
 | Boot | A login prompt in under a second. |
 | Hardware | Sound, the microphone, networking, the battery, the lid, sleep, the clock and the time zone. |
-| Storage | A sparse disk image that grows on demand. On Arch Linux, optional LUKS encryption unlocked by the Mac's keychain after Touch ID, or by a passphrase. |
+| Storage | A sparse disk image that grows on demand. |
 | Shared folders | Edit folders and permissions under Sharing. Retry missing mounts there. New folders, removals and access changes take effect after a restart. |
 | Camera | [Share the built-in camera](docs/camera.md) for a single VM session. |
-| Virtualization | Enable KVM under Resources for direct kernel boots on supported Macs. Arch’s default EFI boot is excluded. |
+| Virtualization | Enable KVM under Resources for any distribution on supported Macs. |
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |
 | Networking | Forward Linux ports to `localhost` on the Mac or use an existing [socket_vmnet bridge](docs/architecture.md#port-forwarding). |
 | Command line | `underlay CMD` runs a command in Linux from the Mac's terminal. `mac-open` in Linux opens a URL, a shared file or a Mac application. |
@@ -42,7 +42,7 @@ from its own servers, builds the disk and boots it.
 
 - [USB sharing](docs/peripherals.md) requires an explicit Terminal command. USB audio and video transfers are unsupported.
 - Video decoding is not hardware accelerated.
-- Disk encryption is available on Arch Linux only.
+- Machines made with the old Arch EFI boot path require their original version of Underlay.
 
 ## Requirements
 
@@ -92,9 +92,8 @@ tar c . | underlay tar x  # pipes work in both directions
 ```
 
 The guest is an ordinary installation of its distribution, updated with
-`pacman`, `dnf` or `apt` as usual. It runs Underlay's kernel. On Arch
-Linux the kernel is a package and `pacman -Syu` updates it; on the other
-distributions it comes with the app and is updated with the app.
+`pacman`, `dnf` or `apt` as usual. Underlay supplies and updates the kernel,
+its modules and the guest tools for every distribution.
 
 ## Building from source
 

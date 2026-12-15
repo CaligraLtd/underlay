@@ -251,8 +251,7 @@ struct MachineTab: View {
                         Text(m.summary)
                     } label: {
                         Text("System")
-                        Text(m.direct ? "Runs on Underlay's kernel, which the app keeps current."
-                             : "Underlay's kernel and packages come with the app. pacman -Syu installs them.")
+                        Text("Underlay updates the kernel and guest tools. Use \(m.kind?.installer ?? "Linux") for your other packages.")
                     }
                 }
                 LabeledContent {
@@ -292,7 +291,7 @@ struct MachineTab: View {
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }
-                if model.target.direct && (SettingsModel.canNest || model.nested) {
+                if SettingsModel.canNest || model.nested {
                     Toggle(isOn: $model.nested) {
                         Text("Nested virtualization")
                         Text(SettingsModel.canNest
@@ -301,100 +300,8 @@ struct MachineTab: View {
                     }
                 }
             }
-            // Arch's alone so far: the others start without the
-            // initramfs that asks for the key.
-            if !model.target.direct {
-                if model.target.id == Machines.current.id {
-                    EncryptionSection(model: model)
-                } else {
-                    Section("Encryption") {
-                        Text("Start this machine to manage encryption.").foregroundStyle(.secondary)
-                    }
-                }
-            }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)
-    }
-}
-
-/// The disk's encryption: what it is, and the way to it.
-private struct EncryptionSection: View {
-    @ObservedObject var model: SettingsModel
-    @ObservedObject var lock = DiskLock.shared
-    @State private var asking = false
-    @State private var first = ""
-    @State private var second = ""
-
-    private var room: Int64 { DiskLock.roomNeeded(diskBytes: Int64(model.diskGB) << 30, usedBytes: Int64(model.diskUsed)) }
-
-    var body: some View {
-        Section("Encryption") {
-            switch lock.state {
-            case .unknown:
-                Text("Available while Linux is running.").foregroundStyle(.secondary)
-            case .plain:
-                LabeledContent {
-                    Button("Encrypt…") { asking = true }.disabled(room > DiskLock.roomFree)
-                } label: {
-                    Text("The disk is not encrypted")
-                    Text(room > DiskLock.roomFree
-                        ? "Encryption rewrites the whole disk once and needs \(Config.gigabytes(UInt64(room))) free on the Mac while it runs."
-                        : "An encrypted disk opens with Touch ID on this Mac, or with its passphrase.")
-                }
-            case .preparing:
-                LabeledContent { ProgressView().controlSize(.small) } label: { Text("Getting Linux ready to encrypt…") }
-            case .pending:
-                LabeledContent {
-                    Button("Restart Linux") { model.onRestart() }
-                } label: {
-                    Text("The disk will be encrypted at the next start")
-                    Text("Takes about a minute per 50 GB. Linux starts when it's done.")
-                }
-            case .encrypting(let percent):
-                LabeledContent {
-                    ProgressView(value: Double(percent), total: 100).frame(width: 190)
-                } label: {
-                    Text("Encrypting, \(percent)%")
-                    Text("Linux starts when it's done. If interrupted, encryption continues at the next start.")
-                }
-            case .encrypted:
-                LabeledContent {
-                    if lock.hasKey { Button("Forget This Mac's Key") { lock.forgetKey() } }
-                } label: {
-                    Text("The disk is encrypted")
-                    Text(lock.hasKey
-                        ? "Opens with Touch ID on this Mac. Without Touch ID, or on another Mac, use the passphrase."
-                        : "This Mac has no key for it, so the passphrase is needed at each start.")
-                }
-            case .failed(let why):
-                LabeledContent {
-                    Button("Encrypt…") { asking = true }
-                } label: {
-                    Text("The disk could not be encrypted")
-                    Text(why)
-                }
-            }
-        }
-        .sheet(isPresented: $asking) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Choose a passphrase for the disk").font(.headline)
-                Text("You need it when Touch ID isn't available or on another Mac. It can't be recovered: without it or this Mac's key, the disk's contents are lost.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                SecureField("Passphrase", text: $first)
-                SecureField("Again", text: $second)
-                HStack {
-                    Spacer()
-                    Button("Cancel") { asking = false; first = ""; second = "" }.keyboardShortcut(.cancelAction)
-                    Button("Encrypt") {
-                        lock.encrypt(passphrase: first)
-                        asking = false; first = ""; second = ""
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(first.count < 8 || first != second)
-                }
-            }
-            .padding(20).frame(width: 380)
-        }
     }
 }
 

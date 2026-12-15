@@ -25,9 +25,7 @@ struct Machine: Codable, Equatable, Identifiable {
     var cpus = 0
     var memoryMiB = 0
     var nested: Bool?
-    // Never start the embedded EFI firmware at EL2, even if an older
-    // build saved the preference for this machine.
-    var startNested: Bool { direct && nested == true }
+    var startNested: Bool { nested == true }
     var bridgeInterface: String?
     var diskGiB = 0
     var effectiveCPUs: Int { cpus > 0 ? cpus : max(2, ProcessInfo.processInfo.activeProcessorCount - 2) }
@@ -46,9 +44,7 @@ struct Machine: Codable, Equatable, Identifiable {
     /// Non-nil until the first session or login screen has been observed.
     /// No account credentials are persisted on the Mac.
     var pendingAutologin: Bool?
-    /// What the app's kernel is told to start this system (its root and
-    /// the like). With it the app boots its own kernel; without it the
-    /// disk's own boot loader runs, through the firmware.
+    /// Root device, filesystem and security module reported by the image builder.
     var kernelArguments: String?
     /// A disk image to make the machine's disk from at its first start,
     /// in place of a distribution.
@@ -77,7 +73,6 @@ struct Machine: Codable, Equatable, Identifiable {
     }
 
     var kind: Distro? { Distro(rawValue: distro ?? "arch") }
-    var direct: Bool { !(kernelArguments ?? "").isEmpty }
 
     /// What the machine runs, in a line: "Fedora Linux 45, GNOME".
     var summary: String {

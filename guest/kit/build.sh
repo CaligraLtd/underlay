@@ -1,6 +1,6 @@
 #!/bin/bash
-# Makes the guest kit: what the app shares with a guest that is not Arch
-# Linux and boots the app's kernel (see kit-sync beside this file).
+# Build the matching tools and modules the app shares with every guest
+# booted on its kernel (see kit-sync beside this file).
 #
 #   guest/kit/build.sh PKGDIR OUT [Image]
 #
@@ -13,7 +13,7 @@ pkgs=${1:?PKGDIR} out=${2:?OUT}
 mkdir -p "$out"
 pkgs=$(cd "$pkgs" && pwd) out=$(cd "$out" && pwd)
 fail() { echo "kit: $*" >&2; exit 1; }
-# Repo and kit must refer to the same single build of each package.
+# Require a single matching build of each package.
 pick() {
     local name=$1 recipe=$here/../$2/PKGBUILD arch=$3 version info
     version=$(sed -n 's/^pkgver=//p' "$recipe")-$(sed -n 's/^pkgrel=//p' "$recipe")
@@ -37,11 +37,8 @@ export COPYFILE_DISABLE=1
 bsdtar -xf "$agent" -C "$tmp/root" usr
 bsdtar -xf "$guest" -C "$tmp/root" usr etc
 r=$tmp/root
-# Arch's own: the pacman repository, the firmware's partition, growing
-# the disk through systemd-repart, the initramfs hook, Chromium's launcher.
-rm -rf "$r/usr/lib/initcpio" "$r/usr/lib/repart.d" "$r/etc/chromium-flags.conf" \
-    "$r/usr/lib/underlay/sync-repo" "$r/usr/lib/systemd/system/underlay-repo.service" \
-    "$r/usr/lib/systemd/system/underlay-esp.service"
+# Direct boot does not use a guest-generated initramfs.
+rm -rf "$r/usr/lib/initcpio"
 install -m755 "$here/kit-sync" "$r/usr/lib/underlay/kit-sync"
 install -m644 "$here/underlay-kit.service" "$r/usr/lib/systemd/system/underlay-kit.service"
 mkdir -p "$r/usr/share/underlay"

@@ -1,6 +1,6 @@
-"""Run a disposable Debian guest with two virtual displays and private shares.
+"""Run a disposable Linux guest with two virtual displays and private shares.
 
-Run after dist/dev-build.sh on a Mac with a cached Debian base and matching
+Run after dist/dev-build.sh on a Mac with a cached base and matching
 kernel and guest kit. No physical display, input capture or network required.
 """
 import argparse
@@ -64,6 +64,10 @@ def exercise(vm, conn, work, args, proxy, lan):
         raise RuntimeError(f"Timed out waiting for {condition}: {result.stderr}")
 
     await_guest("test -r /mnt/mac/read/input && mountpoint -q /mnt/mac/write")
+    guest("test ! -d /sys/firmware/efi")
+    actual = guest('. /etc/os-release; echo "$ID"').stdout.strip()
+    if actual != args.distro and not (args.distro == "arch" and actual == "archarm"):
+        raise RuntimeError(f"Expected {args.distro}, booted {actual}")
     guest('test "$(cat /mnt/mac/read/input)" = fixture; ! touch /mnt/mac/read/forbidden; '
           'echo written > /mnt/mac/write/output')
     if (work / "read/forbidden").exists() or (work / "write/output").read_text() != "written\n":
@@ -157,7 +161,7 @@ def exercise(vm, conn, work, args, proxy, lan):
 
 
 def run(args, reclaim):
-    base = args.support / "base-debian.img"
+    base = args.support / f"base-{args.distro}.img"
     cmdline = next(line.split("=", 1)[1] for line in base.with_suffix(".img.conf").read_text().splitlines()
                    if line.startswith("arguments="))
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="underlay-") as tmp, socket.socket(socket.AF_UNIX) as server, ExitStack() as cleanup:
@@ -220,6 +224,7 @@ def run(args, reclaim):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--distro", choices=("arch", "debian", "fedora", "ubuntu"), default="debian")
     parser.add_argument("--support", type=Path, default=Path.home() / "Library/Application Support/Underlay")
     parser.add_argument("--kit", type=Path, default=Path("/Applications/Underlay.app/Contents/Resources/kit"))
     parser.add_argument("--vmm", type=Path, default=BIN / "underlayd")

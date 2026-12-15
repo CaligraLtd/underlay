@@ -12,8 +12,8 @@ the harness described in [benchmarking.md](benchmarking.md).
 
 **Platform**
 
-1. [The guest is stock Arch Linux ARM, booted by EFI](#the-guest-is-stock-arch-linux-arm-booted-by-efi)
-2. [Other distributions run their own image on the app's kernel](#other-distributions-run-their-own-image-on-the-apps-kernel)
+1. [One direct boot path](#one-direct-boot-path)
+2. [Distribution images and guest kit](#distribution-images-and-guest-kit)
 3. [The platform exposes standard Linux interfaces only](#the-platform-exposes-standard-linux-interfaces-only)
 4. [The VMM is built on libkrun 1.19](#the-vmm-is-built-on-libkrun-119)
 5. [A guest agent handles what no device covers](#a-guest-agent-handles-what-no-device-covers)
@@ -46,72 +46,25 @@ the harness described in [benchmarking.md](benchmarking.md).
 
 ---
 
-## The guest is stock Arch Linux ARM, booted by EFI
+## One direct boot path
 
-**Context.** The guest could be a purpose-built image with a kernel
-loaded by the VMM, or an ordinary distribution that manages itself.
+The app supplies the patched arm64 kernel and its matching modules for
+every distribution. Underlay builds libkrun without firmware. This avoids
+a second boot path and a stall seen when the old Arch firmware started at
+EL2. On the same Mac, the same Arch kernel booted directly and created a
+KVM VM with a 36-bit IPA. Nesting remains optional.
 
-**Decision.** A machine's disk is the official Arch Linux ARM tarball,
-signature checked, with the kernel replaced and one settings package
-added. It boots through libkrun's embedded EDK2 firmware and systemd-boot
-from its own EFI system partition.
+The cost is that Arch kernel updates now arrive with the app. Existing EFI
+disks have no direct boot metadata. Keep their original app to run them.
 
-**Consequences.**
+## Distribution images and guest kit
 
-- The kernel belongs to the guest. pacman updates it and mkinitcpio
-  rebuilds its initramfs. Nothing on the Mac has to match it.
-- The firmware adds about 0.3 seconds. A login prompt is on screen about
-  0.75 seconds after launch.
-- Because Arch is a rolling release, an image only needs to boot. The
-  first `pacman -Syu` brings it up to date.
-- The image is built inside a VM, since macOS cannot write ext4.
-- The bundle normally carries only the image builder. The first run then
-  needs a network connection and a few minutes, in exchange for a bundle
-  a quarter of the size and an installation that is current.
-
-**Alternatives.** Direct kernel boot is faster by the firmware's 0.3
-seconds but ties the guest's kernel to the app. It remains available for
-kernel development.
-
-## Other distributions run their own image on the app's kernel
-
-**Context.** Fedora, Ubuntu and Debian do not package the kernel the
-platform needs, and each has its own boot loader, initramfs generator and
-update tooling that a replaced kernel would have to be fitted into.
-
-**Decision.** A machine of another distribution is that distribution's
-official cloud image, checked against its published checksums and written
-to the disk as it is, with its own partitions and file systems. The app
-boots its own kernel directly, without firmware or an initramfs, and tells
-it where the image's root is. Underlay's side of the guest (the agent, the
-configuration and the kernel's modules) is the guest kit, a folder the
-app shares read-only. A service early in boot installs it when the app's
-copy differs from the guest's.
-
-**Consequences.**
-
-- The system is the distribution's own: its packages, its updates, its
-  security module (SELinux on Fedora, AppArmor on Ubuntu and Debian). The
-  distribution's kernels are removed, since nothing boots them.
-- The kernel is the app's. A new version of the app brings a new kernel
-  and its modules at the next start, and the two cannot fall out of step.
-- The same path takes a disk image the user already has: whatever Linux
-  is found on it gets the kit and boots on the app's kernel.
-- The kernel carries what every one of them needs built in: SELinux and
-  AppArmor, off unless the machine's kernel arguments ask for one, and
-  virtiofs, so the modules can be fetched before any module is loaded.
-- Disk encryption is not offered there, since the unlock step lives in
-  Arch's initramfs.
-- The desktop is installed by the same `setup-desktop`, from the
-  distribution's own groups: Fedora Workstation or its KDE edition,
-  Ubuntu Desktop or Kubuntu's, GNOME or Plasma on Debian.
-
-**Alternatives.** Packaging the kernel for each distribution (an RPM, a
-deb) and booting by EFI as Arch does would leave the kernel with the
-guest, at the cost of three packaging pipelines and of each
-distribution's boot tooling. Arch itself could move to the kit; it keeps
-its packages because they already work and because pacman updating the
-kernel is what an Arch user expects.
+Arch comes from the signed Linux ARM tarball. Fedora, Ubuntu and Debian
+use their cloud images. Every builder reports the kernel arguments for
+its disk and installs the kit. The kit supplies modules and guest services
+early in boot, including during an app update. Distributions keep their
+own package managers, repositories and desktop choices. This avoids a
+separate boot loader, kernel packaging and update stack per distribution.
 
 ## The platform exposes standard Linux interfaces only
 
@@ -147,7 +100,7 @@ is Linux-only.
 
 **Decision.** Underlay builds on the `stable-1.19.x` branch with a patch
 series, described in [patches.md](patches.md). That branch has the
-display, input, sound and EFI support the project needs, although each
+display, input and sound support the project needs, although each
 required work: the display backend copied every frame through the CPU and
 had no fence, `SET_SCANOUT_BLOB` was not handled, and sound had only a
 PipeWire backend.

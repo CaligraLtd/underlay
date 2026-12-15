@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs Underlay's side of a guest that is not Arch Linux (which has
-# packages for it): the agent, the settings and the services of
+# Install the app's guest tools on all supported distributions.
+# The agent, desktop settings and services come from
 # root.tar.gz, beside this file. Run as root in the system itself or
 # chrooted into it, by the image builder when a machine is made and by
 # kit-sync when the app has a newer one.
@@ -82,7 +82,12 @@ fi
 # As links only, without a word to systemd: this also runs early in a
 # boot, where it would wait for an answer. A unit changed here is read
 # at the next start.
-for unit in underlay-kit.service underlay-webcam.socket underlay-agent.service underlay-firstboot.service underlay-shares.service fstrim.timer; do
+# Leave the marker invalid if the core boot services cannot be enabled.
+# The optional camera and periodic trim can be absent on older guests.
+for unit in underlay-kit.service underlay-agent.service underlay-firstboot.service underlay-shares.service; do
+    systemctl --root=/ --quiet enable "$unit"
+done
+for unit in underlay-webcam.socket fstrim.timer; do
     systemctl --root=/ enable "$unit" >/dev/null 2>&1 || true
 done
 

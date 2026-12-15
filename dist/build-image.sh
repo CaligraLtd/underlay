@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the guest disk image in a VM: boots the kernel with the image
 # builder's initramfs (guest/image/make-builder.sh) against a new sparse
-# disk; the builder installs Arch Linux ARM and our packages onto it and
+# disk; the builder installs Arch Linux ARM and the guest kit onto it and
 # powers off.
 #
 #   dist/build-image.sh -k Image -i builder.img -p PKGDIR -o disk.img
@@ -33,9 +33,7 @@ underlayd=${UNDERLAYD:-$root/target/release/underlayd}
 
 work=$(mktemp -d)
 trap '[ -z "${gv:-}" ] || kill "$gv" 2>/dev/null || true; rm -rf "$work"' EXIT
-mkdir "$work/share" "$work/share/pkgs"
-cp "$pkgs"/*.pkg.tar.* "$work/share/pkgs/"
-rm -f "$work"/share/pkgs/*-headers-*
+mkdir "$work/share"
 [ -n "$conf" ] && cp -R "$conf"/. "$work/share/"
 cp "$root/guest/image/build-image.sh" "$root/guest/image/import-image.sh" "$work/share/"
 cp -R "$root/guest/image/keys" "$work/share/keys"
@@ -64,5 +62,5 @@ if ! grep -q "underlay-image: done" "$console" 2>/dev/null; then
     rm -f "$out"
     exit 1
 fi
-[ -f "$work/share/machine.conf" ] && cp "$work/share/machine.conf" "$out.conf"
+cp "$work/share/machine.conf" "$out.conf"
 echo "built $out"

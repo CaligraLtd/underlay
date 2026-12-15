@@ -75,7 +75,7 @@ top-level directory.
 | `guest/underlay-agent` | The package for the agent, its systemd service and its initcpio hook |
 | `guest/underlay-guest` | The package that holds the guest's configuration |
 | `guest/image` | The image builder, which installs Arch Linux ARM, or another distribution's own image, onto a disk from inside a VM |
-| `guest/kit` | The guest kit: what a guest that is not Arch has of Underlay, and how it gets it |
+| `guest/kit` | The guest kit: shared tools, kernel modules and early boot updates |
 | `patches/` | The patch series for libkrun, virglrenderer and Mesa, described in [patches.md](patches.md) |
 | `vendor/build.sh` | Fetches those projects at pinned commits, applies the patches and builds them into `target/vendor/` |
 | `dist/` | Entitlements, code signing, and the scripts that build the image, the app bundle, the disk image and a release |
@@ -83,59 +83,29 @@ top-level directory.
 
 ## The guest
 
-A machine is Arch Linux, Fedora, Ubuntu or Debian, or a system from a
-disk image the user imported. An Arch machine's disk holds a stock Arch
-Linux ARM installation. Three packages are added to it:
-
-| Package | Contents |
-|---|---|
-| `linux-underlay` | The kernel, replacing the stock one |
-| `underlay-agent` | The agent, its service and the initcpio hook that unlocks an encrypted disk |
-| `underlay-guest` | Configuration: OpenGL through Zink, host-paced page flips, disk growth, share mounts, the first-boot service and boot-time tuning |
-
-A machine of another distribution holds that distribution's official
-cloud image, unchanged in layout. The same three packages reach it as the
-guest kit (`guest/kit`): their contents without what only Arch uses, the
-kernel's modules, and an installer script. The app shares the kit
-read-only under the tag `underlay-kit`. `underlay-kit.service` runs before
-udev and module loading, mounts the share, and runs the kit's `install`,
-which does nothing when `/etc/underlay/kit-version` matches. On a system
-with SELinux it also labels its files and loads the few policy rules in
-`guest/kit/underlay.cil`.
+Underlay builds Arch Linux ARM from its signed tarball and Fedora,
+Ubuntu and Debian from their cloud images. A user can also import a copy
+of an arm64 Linux disk. Each distribution manages its user packages.
 
 ### Boot
 
-An Arch guest boots through libkrun's embedded EDK2 firmware and systemd-boot
-from its own EFI system partition, as a physical machine would. The
-kernel belongs to the guest and is updated by pacman.
+The app unpacks the same kernel for every VM and launches `underlayd`
+with `--kernel Image --cmdline ...`. The builder records the root device,
+file system, subvolume and security module in `machine.conf`. The app
+persists these arguments in `machine.json`. A disk without boot metadata
+is left untouched. The old Arch EFI format has no automatic migration.
 
-The kernel boots without an initramfs. virtio-blk and ext4 are built in,
-so the kernel mounts the root filesystem itself. A second boot entry that
-uses the initramfs is kept for recovery and can be selected once with
-`bootctl set-oneshot arch-initramfs.conf`.
-
-Two units are adjusted to keep systemd from delaying the first second of
-boot. The ESP is mounted at `/boot` by `underlay-esp.service` instead of
-a mount unit, and `var-lib-machines.mount` is masked. The comments in
-`guest/underlay-guest` explain both.
-
-A machine of another distribution boots the app's kernel directly:
-`underlayd --kernel Image --cmdline ...`, with no firmware and no
-initramfs. The kernel is the one the image builder uses, unpacked from
-the bundle. `machine.json` holds what the kernel is told: the root
-partition, its file system and subvolume, and the security module to
-start (`lsm=landlock,yama,selinux` or `apparmor`). The same option serves
-kernel development on Arch.
+The read-only `underlay-kit` share carries the matching modules, guest
+agent, settings and optional camera driver. Before udev loads modules,
+`underlay-kit.service` checks the kit version and installs any changes.
+The installer also labels files and loads the rules in `guest/kit/underlay.cil`
+on SELinux systems.
 
 ### Disk
 
-The disk is a sparse file with a GPT partition table: an EFI system
-partition and a root partition of the discoverable arm64 type. It takes
-only the space in use. When the file is enlarged on the Mac,
-`systemd-repart` extends the root partition and `systemd-growfs` extends
-the filesystem at the next boot. On another distribution the disk keeps
-the image's layout, and the kit's service grows the root partition and
-its file system (ext4, btrfs or XFS) when the root is the last partition.
+New Arch machines use ext4 on the entire sparse disk. Other images keep
+their existing partition layout. When the Mac enlarges the disk, the kit
+grows the last partition if necessary and extends the root filesystem.
 
 ## Display
 
@@ -521,14 +491,9 @@ The balloon reports free 2 MiB blocks. The VMM asks libkrun to replace
 their backing pages, returning memory to macOS. For diagnostic comparisons
 `underlayd --no-reclaim-memory` uses libkrun's original page reporting.
 
-With nested virtualization enabled, the VMM starts Linux at EL2 for KVM.
-The app checks support through Hypervisor.framework and allows a machine
-moved from another Mac to turn the option off. Only direct boots support
-nesting. The bundled EFI path stalls before Linux starts at EL2, so the app
-ignores any saved preference for an EFI disk and the VMM requires
-`--kernel` with `--nested`. The same Arch kernel starts at EL2 when
-loaded directly. Its normal EFI boot retains guest-managed kernel updates,
-recovery entries and the initramfs for unlocking an encrypted disk.
+Nested virtualization starts Linux at EL2 for KVM. The app checks support
+through Hypervisor.framework. A machine moved to an unsupported Mac can
+have nesting disabled in Resources.
 
 ### Building the disk
 
@@ -536,12 +501,11 @@ The app bundle contains an image builder: a kernel and an initramfs that
 run `guest/image/build-image.sh` in a temporary VM. On the first run, the
 builder:
 
-1. partitions an empty disk
+1. formats the empty disk as ext4
 2. downloads the current Arch Linux ARM tarball and verifies its
    signature against the key in `guest/image/archlinuxarm.asc`
-3. replaces the stock kernel with `linux-underlay` and installs the
-   bundled packages
-4. installs systemd-boot
+3. removes the distribution kernel and installs the guest kit
+4. writes `machine.conf` with the whole-disk root arguments
 
 For another distribution the builder runs `guest/image/import-image.sh`
 instead, which:
@@ -559,10 +523,8 @@ instead, which:
 A disk image of the user's goes through steps 3 to 6.
 
 The builder keeps a base image per distribution and clones it for each
-new machine. After a month it tries to refresh the image. Arch also
-needs a fresh base when the bundled guest package changes, since its
-first boot runs before the first package upgrade. A cached base saves
-the image download. Installing desktop packages still needs a network.
+new machine. After a month it tries to refresh the image. A cached
+base saves the image download. Installing desktop packages still needs a network.
 
 ### First-run window
 
@@ -608,19 +570,8 @@ spent in macOS would otherwise count as idle time in the guest.
 
 ## Guest package updates
 
-The app bundle carries `linux-underlay`, `underlay-agent` and
-`underlay-guest` as a pacman repository. The app shares it read-only with
-the guest. At boot, `underlay-repo.service` copies it to
-`/var/lib/underlay/repo` if it has changed, and the `[underlay]` section
-of `pacman.conf` points there.
-
-A guest of another distribution has no repository. It takes the same
-packages as the guest kit at its next start, as described under
-[The guest](#the-guest).
-
-Installing a newer version of the app therefore updates an Arch guest's
-packages at the next `pacman -Syu`. The local copy keeps pacman working
-when the share is unavailable.
+All distributions take the app's kit at boot. An interrupted update
+leaves the previous version marker in place so the next boot retries.
 
 ## Files on the Mac
 
@@ -628,7 +579,7 @@ when the share is unavailable.
 |---|---|
 | `~/Library/Application Support/Underlay/machines/ID/disk.img` | A machine's disk |
 | `~/Library/Application Support/Underlay/machines/ID/machine.json` | A machine's settings |
-| `~/Library/Application Support/Underlay/base.img` | The base image that new machines are cloned from |
+| `~/Library/Application Support/Underlay/base-DISTRO.img` | The base image that new machines are cloned from |
 | `~/Library/Logs/Underlay/underlayd.log` | The VMM's log |
 | `~/Library/Logs/Underlay/console.log` | The guest's serial console |
 | `~/Library/Logs/Underlay/image-build.log` | The image builder's console |
