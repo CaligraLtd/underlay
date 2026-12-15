@@ -8,7 +8,7 @@
 //! display channel.
 
 use crate::krun::{self, krun_display_blob, krun_display_mode, krun_rect};
-use crate::mach::Sink;
+use crate::mach::{Frame, Sink};
 use crate::pacing::{self, Presents, now_ns};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -517,7 +517,17 @@ impl Display {
         let rect = [damage.x0, damage.y0, damage.x1 - damage.x0, damage.y1 - damage.y0];
         let released = self.presents.map_or((0, 0), |p| p.released(id));
         if let Some(sink) = &self.sink {
-            match sink.frame(id, generation, index as u32, dropped, seq, flush_ns, rect, released) {
+            let frame = Frame {
+                scanout: id,
+                generation,
+                index: index as u32,
+                dropped,
+                seq,
+                flush_ns,
+                damage: rect,
+                released,
+            };
+            match sink.frame(frame) {
                 Ok(true) => {
                     if let Ok(s) = self.scanout(id) {
                         s.unsent = None;

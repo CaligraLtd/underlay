@@ -22,6 +22,17 @@ struct SurfacesMsg {
     height: u32,
 }
 
+pub struct Frame {
+    pub scanout: u32,
+    pub generation: u32,
+    pub index: u32,
+    pub dropped: u32,
+    pub seq: u64,
+    pub flush_ns: u64,
+    pub damage: [u32; 4],
+    pub released: (u64, u32),
+}
+
 #[repr(C)]
 struct FrameMsg {
     header: mach_msg_header_t,
@@ -147,17 +158,17 @@ impl Sink {
     }
 
     /// Says which surface holds the newest frame. False if it was dropped.
-    pub fn frame(
-        &self,
-        scanout: u32,
-        generation: u32,
-        index: u32,
-        dropped: u32,
-        seq: u64,
-        flush_ns: u64,
-        damage: [u32; 4],
-        released: (u64, u32),
-    ) -> Result<bool> {
+    pub fn frame(&self, frame: Frame) -> Result<bool> {
+        let Frame {
+            scanout,
+            generation,
+            index,
+            dropped,
+            seq,
+            flush_ns,
+            damage,
+            released,
+        } = frame;
         let mut msg = FrameMsg {
             header: header(self.port, FRAME, size_of::<FrameMsg>(), false),
             scanout,

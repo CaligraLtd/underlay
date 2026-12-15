@@ -206,10 +206,11 @@ fn library(
         compiler.newLibraryWithDescriptor_error(&desc).ok()
     };
     let first = first_version();
-    if first > 0 && first < version {
-        if let Some(lib) = build(first, MTLMathMode::Safe.0) {
-            return Some(lib);
-        }
+    if first > 0
+        && first < version
+        && let Some(lib) = build(first, MTLMathMode::Safe.0)
+    {
+        return Some(lib);
     }
     build(version, math)
 }
