@@ -17,16 +17,19 @@ useradd() { echo "$*" >> accounts; }
 chpasswd() { cat >/dev/null; }
 install() { return 0; }
 clear() { return 0; }
-mock_desktop() { echo "$*" >> attempts; return "$RESULT"; }
+mock_desktop() { echo "$*" >> attempts; echo "package error $RESULT" >&2; return "$RESULT"; }
 MOCK
 boot() { BASH_ENV="$PWD/mocks" RESULT="$1" bash firstboot </dev/null; }
 printf 'demo\n0\nplasma\nsecret\n\n' > run/account
 if boot 1; then echo "installer failure was lost"; exit 1; fi
 [[ ! -e run/account && -f state/user-created && $(cat run/setup-stage) == failed ]]
 [[ $(cat state/pending-desktop) == "plasma demo" ]]
+[[ $(cat state/setup-desktop.log) == "package error 1" ]]
+[[ $(ls -l state/setup-desktop.log) == -rw-------* ]]
 if boot 2; then echo "failed retry reported success"; exit 1; fi
+[[ $(cat state/setup-desktop.log) == "package error 2" ]]
 boot 0
-[[ ! -e state/pending-desktop && $(cat run/setup-stage) == installed ]]
+[[ ! -e state/setup-desktop.log && ! -e state/pending-desktop && $(cat run/setup-stage) == installed ]]
 [[ $(wc -l < accounts) -eq 1 && $(grep -c '^plasma demo$' attempts) -eq 3 ]]
 rm state/user-created
 printf 'console\n0\n\nsecret\n\n' > run/account

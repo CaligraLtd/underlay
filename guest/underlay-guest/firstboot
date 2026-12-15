@@ -22,7 +22,18 @@ finish_desktop() {
     read -r desktop name < "$pending" || return 1
     stage installing
     clear
-    /usr/lib/underlay/setup-desktop "$desktop" "$name" || { stage failed; return 1; }
+    # getty clears the console on failure. Keep the last attempt for
+    # diagnostics, starting only after account creation and password removal.
+    local log=/var/lib/underlay/setup-desktop.log result
+    if (umask 077; : > "$log"); then
+        /usr/lib/underlay/setup-desktop "$desktop" "$name" 2>&1 | tee "$log"
+        result=${PIPESTATUS[0]}
+    else
+        /usr/lib/underlay/setup-desktop "$desktop" "$name"
+        result=$?
+    fi
+    if ((result != 0)); then stage failed; return 1; fi
+    rm -f "$log"
     rm -f "$pending" || return 1
     stage installed || true
 }

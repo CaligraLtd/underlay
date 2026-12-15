@@ -134,7 +134,20 @@ case $distro in
                 packages+=(gnome-shell gnome-session gdm gnome-control-center gnome-console nautilus gnome-keyring
                            gnome-text-editor gnome-backgrounds xdg-desktop-portal-gnome xdg-user-dirs-gtk) ;;
         esac
-        install_packages() { pacman -Syu --noconfirm --needed "${packages[@]}"; } ;;
+        install_packages() {
+            # A single failed mirror request can waste the whole first
+            # boot. Retry only the download, reusing verified packages.
+            # Apply the same database exactly once, including upgrades.
+            local i
+            for i in 1 2 3; do
+                if pacman -Syuw --noconfirm --needed "${packages[@]}"; then
+                    pacman -Su --noconfirm --needed "${packages[@]}"
+                    return $?
+                fi
+                ((i < 3)) && sleep 5
+            done
+            return 1
+        } ;;
     fedora)
         mirror=mirrors.fedoraproject.org
         # Fedora's own editions, as its installer would leave them, less
