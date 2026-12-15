@@ -76,16 +76,15 @@ streams once per second and reopens stale Core Audio endpoints when the
 default device changes or callbacks stop. Patch 0023 supplies the timed wait
 on macOS. Idle audio needs no polling.
 
-The pinned upstream sound tests still reference removed backends. In a
-disposable copy of the patched libkrun tree on macOS, omit those stale test
-modules to run the four Core Audio tests, including silent playback and
-simulated endpoint loss.
+Patch 0026 checks microphone permission before recording and while capture
+is active. Linux cannot prompt. Grant access using **Allow** in Underlay.
+Revocation releases the input queue on the next worker check. If Linux
+keeps the stream open, granting access again allows recording to resume.
 
-```sh
-d=src/devices/src/virtio/snd
-sed -i '' '/^#\[cfg(test)\]$/,$d' "$d/stream.rs" "$d/audio_backends.rs"
-cargo test --locked -p krun-devices --lib --features snd coreaudio::tests -- --include-ignored
-```
+After fetching libkrun with `vendor/build.sh`, run `tests/audio.sh` for
+the simulated tests. It applies the series in a disposable source copy and
+omits two obsolete upstream test modules that reference removed backends.
+The hardware playback test stays disabled.
 
 Test actual Bluetooth route changes, sleep and wake, microphone denial and
 recovery separately. Measure callback latency and underruns under guest load
