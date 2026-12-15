@@ -2,7 +2,6 @@
 //! systemd probe may run at a time, even when the bus is unresponsive.
 use crate::desk::Desks;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -66,7 +65,7 @@ fn observe(desktop: &str, automatic: bool) -> Option<&'static str> {
                 "installing"
             } else if desktop != "none" && !nonempty("/etc/underlay/session") {
                 "failed"
-            } else if desktop == "none" || (!automatic && desktop != "gnome") {
+            } else if desktop == "none" || (!automatic && !has_greeter(desktop)) {
                 if service("getty@tty1.service")? == "active" {
                     "ready"
                 } else {
@@ -82,15 +81,41 @@ fn observe(desktop: &str, automatic: bool) -> Option<&'static str> {
     })
 }
 
+fn has_greeter(desktop: &str) -> bool {
+    desktop == "gnome"
+        || (desktop == "plasma"
+            && fs::read_link("/etc/systemd/system/display-manager.service")
+                .is_ok_and(|target| target.ends_with("plasmalogin.service")))
+}
+
+fn matches_desktop(desktop: &str, automatic: bool, process: &str) -> bool {
+    match desktop {
+        "gnome" => process == "gnome-shell",
+        // /proc/comm truncates plasma-login-greeter to 15 bytes.
+        "plasma" => process == "plasmashell" || (!automatic && process == "plasma-login-gr"),
+        "hyprland" => process == "Hyprland",
+        _ => false,
+    }
+}
+
 fn graphical(desktop: &str, automatic: bool) -> bool {
-    let process = match desktop {
-        "gnome" => "gnome-shell",
-        "plasma" => "plasmashell",
-        "hyprland" => "Hyprland",
-        _ => return false,
+    // A manual login can hand off to a greeter. An automatic one needs
+    // the user, even when the distribution assigns the greeter a high UID.
+    let owners = if automatic {
+        let Some(login) = crate::sessions::Login::current() else {
+            return false;
+        };
+        if login.sockets().is_empty() {
+            return false;
+        }
+        vec![login.uid]
+    } else {
+        crate::sessions::wayland_sockets()
+            .into_iter()
+            .map(|(_, uid)| uid)
+            .collect()
     };
-    let sockets = crate::sessions::wayland_sockets();
-    if sockets.is_empty() {
+    if owners.is_empty() {
         return false;
     }
     let Ok(mut entries) = fs::read_dir("/proc") else {
@@ -101,10 +126,38 @@ fn graphical(desktop: &str, automatic: bool) -> bool {
         if !entry.file_name().as_encoded_bytes().iter().all(u8::is_ascii_digit) {
             return false;
         }
-        let Ok(meta) = entry.metadata() else { return false };
-        let uid = meta.uid();
-        (!automatic || uid >= 1000)
-            && sockets.iter().any(|(_, owner)| *owner == uid)
-            && fs::read_to_string(entry.path().join("comm")).is_ok_and(|name| name.trim() == process)
+        if !fs::read_to_string(entry.path().join("comm"))
+            .is_ok_and(|name| matches_desktop(desktop, automatic, name.trim()))
+        {
+            return false;
+        }
+        // A non-dumpable process can have a root-owned /proc directory.
+        let Ok(status) = fs::read_to_string(entry.path().join("status")) else {
+            return false;
+        };
+        status
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("Uid:")?
+                    .split_whitespace()
+                    .nth(1)?
+                    .parse::<u32>()
+                    .ok()
+            })
+            .is_some_and(|uid| owners.contains(&uid))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plasma_greeter_is_ready_only_for_manual_login() {
+        assert!(matches_desktop("plasma", false, "plasma-login-gr"));
+        assert!(!matches_desktop("plasma", true, "plasma-login-gr"));
+        assert!(matches_desktop("plasma", false, "plasmashell"));
+        assert!(matches_desktop("plasma", true, "plasmashell"));
+        assert!(!matches_desktop("plasma", false, "kwin_wayland"));
+    }
 }
