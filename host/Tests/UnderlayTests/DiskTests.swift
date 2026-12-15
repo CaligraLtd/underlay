@@ -44,3 +44,15 @@ func installOnEncryptedDisk() throws {
     #expect(throws: Error.self) { try install() }
     #expect(FileManager.default.fileExists(atPath: disk.path))
 }
+
+@Test func encryptedDraftCannotCreateAPlainDisk() throws {
+    let key = try DiskCreation(passphrase: UUID().uuidString, remember: false)
+    var draft = LibraryModel.Draft()
+    #expect(draft.acceptsDiskKey(nil))
+    #expect(!draft.acceptsDiskKey(key))
+    draft.encrypt = true
+    #expect(!draft.acceptsDiskKey(nil))
+    #expect(draft.acceptsDiskKey(key))
+    draft.image = URL(fileURLWithPath: "/tmp/fixture")
+    #expect(!draft.acceptsDiskKey(key))
+}

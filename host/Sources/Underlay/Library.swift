@@ -59,6 +59,12 @@ final class LibraryModel: ObservableObject {
         var password = ""
         var again = ""
         var autologin = true
+        var encrypt = false
+
+        func acceptsDiskKey(_ key: DiskCreation?) -> Bool {
+            if image != nil { return key == nil }
+            return encrypt == (key != nil)
+        }
 
         /// Why the account will not do; "" when it is only unfinished.
         var problem: String? {
@@ -343,7 +349,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func create(encryption: DiskCreation? = nil, resources: (cpus: Int, memoryMiB: Int)? = nil) {
-        guard setup == nil, guest == nil, draft.problem == nil else { return }
+        guard setup == nil, guest == nil, draft.problem == nil, draft.acceptsDiskKey(encryption) else { return }
         let d = draft
         diskCreation = d.image == nil ? encryption : nil
         let m = Machines.create(name: d.image == nil ? d.distro.short : "Linux")

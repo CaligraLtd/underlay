@@ -45,6 +45,9 @@ enum Snapshots {
                 model.new(.fedora)
                 model.draft.name = "alex"
             },
+            shot("new-encrypted") {
+                model.draft.encrypt = true
+            },
             shot("setup-disk") {
                 var s = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
                 s.progress = 0.31; s.status = "Downloading Fedora 45, 212 of 678 MB"

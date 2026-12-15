@@ -66,7 +66,6 @@ private struct Field<Content: View>: View {
 struct NewLinux: View {
     @ObservedObject var model: LibraryModel
     @FocusState private var focus: Int?
-    @State private var encrypt = false
     @State private var choosingPassphrase = false
 
     private func label(_ text: String) -> some View {
@@ -126,12 +125,25 @@ struct NewLinux: View {
                         Field(label: "Password") { SecureField("", text: $model.draft.password).focused($focus, equals: 1) }
                         Field(label: "Confirm password") { SecureField("", text: $model.draft.again).focused($focus, equals: 2) }
                     }
-                    HStack(spacing: 10) {
-                        Toggle("Log in automatically", isOn: $model.draft.autologin).toggleStyle(.switch).controlSize(.small)
-                            .help("You’ll still need your Linux password for sudo.")
+                    Toggle("Log in automatically", isOn: $model.draft.autologin).toggleStyle(.switch).controlSize(.small)
+                        .help("You’ll still need your Linux password for sudo.")
+                    Divider()
+                    HStack(spacing: 16) {
+                        Image(systemName: d.encrypt ? "lock.fill" : "lock.open")
+                            .foregroundStyle(d.encrypt ? Theme.accent : Theme.text2)
+                            .frame(width: 20).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Disk encryption").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                            Note(d.encrypt
+                                 ? "Next, set a disk passphrase and optionally enable Touch ID."
+                                 : "Your Linux password won’t encrypt this virtual disk.")
+                        }
                         Spacer(minLength: 0)
-                        Toggle("Encrypt disk", isOn: $encrypt).toggleStyle(.switch).controlSize(.small)
-                            .help("Protect this disk with a separate passphrase and optional Touch ID.")
+                        Picker("Disk encryption", selection: $model.draft.encrypt) {
+                            Text("Off").tag(false)
+                            Text("Encrypt").tag(true)
+                        }
+                        .labelsHidden().pickerStyle(.segmented).frame(width: 152)
                     }
                     if let why = d.problem, !why.isEmpty {
                         Text(why).font(.system(size: 13)).foregroundStyle(Theme.red)
@@ -145,8 +157,8 @@ struct NewLinux: View {
                 Spacer(minLength: 0)
                 Button("Cancel") { model.asking = false; model.draft = LibraryModel.Draft() }
                     .ubutton(.secondary).keyboardShortcut(.cancelAction)
-                Button(d.image != nil ? "Import Disk" : encrypt ? "Continue…" : "Create Machine") {
-                    if encrypt && d.image == nil { choosingPassphrase = true }
+                Button(d.image != nil ? "Import Disk" : d.encrypt ? "Set Passphrase…" : "Create Machine") {
+                    if d.encrypt && d.image == nil { choosingPassphrase = true }
                     else { model.create() }
                 }
                     .ubutton(.primary).keyboardShortcut(.defaultAction).disabled(d.problem != nil)

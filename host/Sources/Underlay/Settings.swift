@@ -309,6 +309,10 @@ struct MachineTab: View {
             }
             if let volume = model.target.encryptedVolume {
                 DiskAccess(volume: volume).id(volume)
+            } else if model.target.desktop != nil {
+                Section("Disk encryption") {
+                    LabeledContent("Virtual disk", value: "Not encrypted")
+                }
             }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)
