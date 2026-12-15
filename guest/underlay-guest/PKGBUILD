@@ -3,7 +3,7 @@
 # the image. Arch uses the official repositories in image/build-image.sh.
 pkgname=underlay-guest
 pkgver=1
-pkgrel=30
+pkgrel=31
 pkgdesc="Settings for Arch Linux ARM running under Underlay"
 arch=('any')
 url="https://github.com/seg6/underlay"
@@ -20,6 +20,8 @@ source=('50-underlay-mesa.conf'
         '50-underlay.quirks'
         '50-underlay-sleep.conf'
         'suspend-underlay.conf'
+        'stop-plasma-keyboard'
+        'plasma-kwin-stop.conf'
         'underlay-modules.conf'
         'mount-shares'
         'underlay-shares.service'
@@ -27,7 +29,7 @@ source=('50-underlay-mesa.conf'
         'underlay-session.sh'
         'chromium-flags.conf'
         'chromium-flags.sh')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 50-underlay-mesa.conf "$pkgdir/etc/environment.d/50-underlay-mesa.conf"
@@ -40,6 +42,8 @@ package() {
   install -Dm644 50-underlay.quirks "$pkgdir/usr/share/libinput/50-underlay.quirks"
   install -Dm644 50-underlay-sleep.conf "$pkgdir/usr/lib/systemd/sleep.conf.d/50-underlay.conf"
   install -Dm644 suspend-underlay.conf "$pkgdir/usr/lib/systemd/system/systemd-suspend.service.d/50-underlay.conf"
+  install -Dm755 stop-plasma-keyboard "$pkgdir/usr/lib/underlay/stop-plasma-keyboard"
+  install -Dm644 plasma-kwin-stop.conf "$pkgdir/usr/lib/systemd/user/plasma-kwin_wayland.service.d/50-underlay.conf"
   install -Dm644 underlay-modules.conf "$pkgdir/usr/lib/modules-load.d/underlay.conf"
   install -Dm755 mount-shares "$pkgdir/usr/lib/underlay/mount-shares"
   install -Dm644 underlay-shares.service "$pkgdir/usr/lib/systemd/system/underlay-shares.service"

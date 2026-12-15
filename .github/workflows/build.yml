@@ -25,6 +25,7 @@ jobs:
       - run: bash guest/tests/firstboot.sh
       - run: bash guest/tests/arch-desktop.sh
       - run: bash guest/tests/apt-desktop.sh
+      - run: bash guest/tests/plasma-stop.sh
       - id: kept
         uses: actions/cache@v6
         with:
