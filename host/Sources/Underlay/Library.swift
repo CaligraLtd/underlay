@@ -155,6 +155,16 @@ final class LibraryModel: ObservableObject {
             }
         }
 
+        var subtitle: String {
+            switch self {
+            case .general: "Startup and behavior on this Mac"
+            case .permissions: "Access for Underlay and all machines"
+            case .integrations: "Connections between macOS and all Linux machines"
+            case .displays: "Applies to machines without a custom layout"
+            case .shortcuts: "Hold ⌃⌥⌘ in Linux to see these shortcuts"
+            }
+        }
+
         var symbol: String {
             switch self {
             case .general: "gearshape"
@@ -986,13 +996,13 @@ private struct MachinePage: View {
             }
             if model.editable, let editor = model.editor {
                 MachineTabs(selection: $model.tab)
-                RestartNote(model: editor, machineName: machine.name)
+                RestartNote(preferences: model.preferences, model: editor, machineName: machine.name)
             } else {
                 Divider()
             }
             switch model.editable ? model.tab : .overview {
             case .overview: Overview(model: model, machine: machine, mine: mine)
-            case .sharing: model.editor.map { SharingTab(preferences: model.preferences, model: $0).padding(.horizontal, -40).padding(.top, -18) }
+            case .sharing: model.editor.map { SharingTab(preferences: model.preferences, openPermissions: { model.showSettings(.permissions) }, model: $0).padding(.horizontal, -40).padding(.top, -18) }
             case .resources: model.editor.map { MachineTab(model: $0).padding(.horizontal, -40).padding(.top, -18) }
             case .displays: model.editor.map { DisplaysTab(model: $0, openDefaults: { model.showSettings(.displays) }).padding(.horizontal, -40).padding(.top, -18) }
             case .snapshots: SnapshotsPage(model: model, machine: machine, mine: mine)
@@ -1194,7 +1204,7 @@ private struct AppSettings: View {
                     .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.settingsTab.title).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text)
-                    Text("Underlay settings · All machines").font(.system(size: 13)).foregroundStyle(Theme.text2)
+                    Text(model.settingsTab.subtitle).font(.system(size: 13)).foregroundStyle(Theme.text2)
                 }
                 Spacer()
                 Button { model.showMachine() } label: {
@@ -1206,7 +1216,7 @@ private struct AppSettings: View {
             }
             Divider()
             if let running = model.running, let editor = model.settings, running.id == editor.target.id {
-                RestartNote(model: editor, machineName: running.name)
+                RestartNote(preferences: model.preferences, model: editor, machineName: running.name)
             }
             Group {
                 switch model.settingsTab {
@@ -1220,7 +1230,7 @@ private struct AppSettings: View {
                 case .shortcuts: KeysTab()
                 }
             }
-            .padding(.horizontal, -40).padding(.top, -18)
+            .id(model.settingsTab)
         }
         .padding(.horizontal, 32).padding(.top, 26).padding(.bottom, 24)
     }

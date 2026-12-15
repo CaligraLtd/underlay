@@ -239,3 +239,82 @@ struct Note: View {
         Text(text).font(.system(size: 12.5)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
     }
 }
+
+/// Shared by the library's machine tabs and app preferences. Keep titles
+/// outside the cards and let the content decide which rows are visible.
+struct SettingsPage<Content: View>: View {
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) { content }
+                .padding(.bottom, 12)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicatorsFlash(onAppear: true)
+        .contentMargins(.trailing, -16, for: .scrollIndicators)
+        .font(.system(size: 13))
+        .foregroundStyle(Theme.text)
+        .labeledContentStyle(SettingLabel())
+        .toggleStyle(SettingSwitch())
+        .buttonStyle(.bordered)
+    }
+}
+
+struct SettingsGroup<Content: View>: View {
+    let title: String
+    let note: String?
+    let content: Content
+
+    init(_ title: String, note: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.note = note
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.system(size: 14, weight: .semibold))
+            Card {
+                Group(subviews: content) { rows in
+                    ForEach(rows) { row in
+                        if row.id != rows.first?.id { Rectangle().fill(Theme.line).frame(height: 1) }
+                        row.padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .padding(.horizontal, 16)
+                    }
+                }
+            }
+            if let note {
+                Text(note).font(.system(size: 12)).foregroundStyle(Theme.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+private struct SettingLabel: LabeledContentStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Group(subviews: configuration.label) { labels in
+                    ForEach(labels) { label in
+                        if label.id == labels.first?.id { label }
+                        else { label.font(.system(size: 12)).foregroundStyle(Theme.text2) }
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            configuration.content
+        }
+    }
+}
+
+private struct SettingSwitch: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        LabeledContent {
+            Toggle(configuration).labelsHidden().toggleStyle(.switch).controlSize(.small)
+        } label: { configuration.label }
+    }
+}

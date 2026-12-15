@@ -66,9 +66,9 @@ private struct AccessAction: View {
 extension Permissions.Privacy {
     var detail: String {
         switch self {
-        case .accessibility: "Send system shortcuts such as ⌘Tab and ⌘Space to Linux."
-        case .microphone: "Linux apps in any machine can use the microphone."
-        case .camera: "Share the camera from the running machine’s Sharing tab."
+        case .accessibility: "Send shortcuts like ⌘Tab and ⌘Space to Linux."
+        case .microphone: "Let Linux apps use the Mac’s microphone."
+        case .camera: "Camera access stays off until you enable it in Sharing."
         }
     }
 }
@@ -105,53 +105,39 @@ struct AccessSetup: View {
     }
 }
 
-struct PermissionRow: View {
-    @ObservedObject var model: AppPreferences
-    let item: Permissions.Privacy
-
-    var body: some View {
-        LabeledContent {
-            AccessAction(item: item, status: model.access.status(item), refresh: model.refreshPermissions)
-        } label: {
-            Text(item.rawValue)
-            Text(item.detail)
-        }
-    }
-}
-
 struct PermissionsTab: View {
     @ObservedObject var model: AppPreferences
     let machineName: String?
     let openSharing: () -> Void
 
     var body: some View {
-        Form {
-            Section {
+        SettingsPage {
+            SettingsGroup("macOS access", note: model.access.granted ? nil :
+                "Allow all three permissions to create or import a machine.") {
                 ForEach(Permissions.Privacy.allCases, id: \.self) { item in
-                    PermissionRow(model: model, item: item)
+                    LabeledContent {
+                        AccessAction(item: item, status: model.access.status(item), refresh: model.refreshPermissions)
+                    } label: {
+                        Text(item.rawValue)
+                        Text(item.detail)
+                    }
                 }
-            } header: {
-                Text("macOS permissions")
-            } footer: {
-                if !model.access.granted {
-                    Text("All three permissions are required to create or import a machine.")
+            }
+            SettingsGroup("Authentication") {
+                Toggle(isOn: $model.touchID) {
+                    Text("Use Touch ID in Linux")
+                    Text(Touch.available
+                         ? "Unlock the screen and approve administrator requests."
+                         : "Set up Touch ID on this Mac first.")
                 }
+                .disabled(!Touch.available && !model.touchID)
             }
             if let machineName {
                 Button(action: openSharing) {
                     Label("Sharing for \(machineName)", systemImage: "folder")
                 }
-            }
-            Section("Authentication") {
-                Toggle(isOn: $model.touchID) {
-                    Text("Use Touch ID in Linux")
-                    Text(Touch.available
-                         ? "For sudo, system prompts and the lock screen. Disk unlock is configured separately."
-                         : "Set up Touch ID on this Mac first.")
-                }
-                .disabled(!Touch.available && !model.touchID)
+                .ubutton(.secondary, .small)
             }
         }
-        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }

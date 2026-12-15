@@ -171,6 +171,7 @@ final class SettingsModel: ObservableObject {
 }
 
 struct RestartNote: View {
+    @ObservedObject var preferences: AppPreferences
     @ObservedObject var model: SettingsModel
     let machineName: String
 
@@ -295,6 +296,7 @@ private struct DiskAccess: View {
 
 struct SharingTab: View {
     @ObservedObject var preferences: AppPreferences
+    let openPermissions: () -> Void
     @StateObject private var mounts = ShareMounts()
     @ObservedObject var model: SettingsModel
 
@@ -314,7 +316,13 @@ struct SharingTab: View {
         Form {
             Section("Camera and microphone") {
                 CameraControl(machineID: model.target.id)
-                PermissionRow(model: preferences, item: .microphone)
+                LabeledContent {
+                    Button("Permissions", action: openPermissions)
+                } label: {
+                    Text("Microphone")
+                    Text(preferences.access.microphone == .authorized
+                         ? "Available to all machines." : "Allow microphone access in Permissions.")
+                }
             }
             Section {
                 if model.shares.isEmpty {
@@ -406,17 +414,16 @@ struct DefaultDisplaysTab: View {
     @ObservedObject var model: AppPreferences
 
     var body: some View {
-        Form {
+        SettingsPage {
             DisplayAssignment(displays: model.defaultDisplays, following: false, give: model.give)
-            Section {
-                Picker("Default for new displays", selection: $model.newDisplayOwner) {
+            SettingsGroup("New displays") {
+                Picker("Open new displays in", selection: $model.newDisplayOwner) {
                     Text("Linux").tag(Owner.linux)
                     Text("macOS").tag(Owner.mac)
                 }
                 if model.defaultDisplays.count > 1 { LabeledContent("Switch this display between Linux and macOS") { Chord(key: "D") } }
             }
         }
-        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }
 
@@ -470,7 +477,9 @@ private struct DisplayAssignment: View {
     private var choice: Bool { displays.count > 1 }
 
     var body: some View {
-        Section {
+        SettingsGroup("Connected displays", note: choice
+            ? "Arrange displays in macOS System Settings."
+            : "Connect another display to use Linux and macOS side by side.") {
             GeometryReader { g in arrangement(in: g.size) }
                 .frame(height: 170)
                 .listRowInsets(EdgeInsets())
@@ -486,11 +495,6 @@ private struct DisplayAssignment: View {
                 .pickerStyle(.segmented)
                 .disabled(following)
             } }
-        } footer: {
-            Text(choice
-                 ? "Arrange displays in macOS System Settings."
-                 : "Connect another display to use Linux and macOS side by side.")
-                .font(.callout).foregroundStyle(.secondary)
         }
     }
 }

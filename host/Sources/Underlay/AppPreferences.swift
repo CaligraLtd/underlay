@@ -93,25 +93,20 @@ struct IntegrationsTab: View {
     @ObservedObject var model: AppPreferences
 
     var body: some View {
-        Form {
-            Section("Clipboard") {
+        SettingsPage {
+            SettingsGroup("Clipboard") {
                 Toggle("Mac to Linux", isOn: $model.clipToLinux)
                 Toggle("Linux to Mac", isOn: $model.clipToMac)
             }
-            Section {
-                Toggle("Forward Linux ports to localhost", isOn: $model.forwardPorts)
-                Toggle("Open Linux links and shared files on the Mac", isOn: $model.openOnMac)
-            } header: {
-                Text("Network and Finder")
-            } footer: {
-                Text("Port forwarding requires shared networking and ports 1024 or higher.")
-                    .font(.callout).foregroundStyle(.secondary)
+            SettingsGroup("Network") {
+                Toggle(isOn: $model.forwardPorts) {
+                    Text("Forward Linux ports to localhost")
+                    Text("Applies to ports 1024 and above on the shared network.")
+                }
             }
-            if model.openOnMac {
-                Section {
-                    if model.macApps.isEmpty {
-                        Text("No apps selected").foregroundStyle(.secondary)
-                    }
+            SettingsGroup("Mac apps") {
+                Toggle("Open Linux links and shared files on the Mac", isOn: $model.openOnMac)
+                if model.openOnMac {
                     ForEach(model.macApps) { app in
                         HStack {
                             Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path)).resizable().frame(width: 22, height: 22)
@@ -125,45 +120,17 @@ struct IntegrationsTab: View {
                             .accessibilityLabel("Remove \(app.name)")
                         }
                     }
-                    Button("Add App…") { model.addApp(in: NSApp.keyWindow) }
-                } header: {
-                    Text("Mac apps")
-                } footer: {
-                    Text("Apps appear in Linux at next startup.")
-                        .font(.callout).foregroundStyle(.secondary)
+                    LabeledContent("Show Mac apps in the Linux launcher") {
+                        Button("Add App…") { model.addApp(in: NSApp.keyWindow) }
+                    }
                 }
             }
-            Section {
+            SettingsGroup("Notifications and media") {
                 Toggle("Show Linux notifications on the Mac", isOn: $model.noticesOnMac)
                 Toggle("Control Music and Spotify from Linux", isOn: $model.mediaInLinux)
-            } header: {
-                Text("Notifications and media")
             }
-            if Bundled.isBundle {
-                Section {
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text("Command-line tool")
-                            Text(model.commandFailure ?? (model.commandInstalled
-                                ? "Installed at \(Bundled.commandLink.path)."
-                                : "Installs at \(Bundled.commandLink.path)"))
-                                .font(.callout).foregroundStyle(model.commandFailure == nil ? Color.secondary : Color.red)
-                        }
-                        Spacer()
-                        Button(model.commandInstalled ? "Install Again" : "Install") {
-                            model.commandFailure = Bundled.installCommand()
-                            model.commandInstalled = Bundled.commandInstalled
-                        }
-                    }
-                } header: {
-                    Text("Terminal")
-                } footer: {
-                    Text("Run underlay in Terminal to open a Linux shell.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-            }
+
         }
-        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }
 
@@ -171,49 +138,58 @@ struct GeneralTab: View {
     @ObservedObject var model: AppPreferences
 
     var body: some View {
-        Form {
-            Section("Underlay") {
-                Toggle("Open at login", isOn: $model.startAtLogin)
-                Toggle("Show toolbar in full screen", isOn: $model.edgeBar)
+        SettingsPage {
+            SettingsGroup("On this Mac") {
+                Toggle("Open Underlay at login", isOn: $model.startAtLogin)
+                Toggle("Show the toolbar in full screen", isOn: $model.edgeBar)
             }
-            Section("Linux") {
+            SettingsGroup("All machines") {
                 Toggle("Use the Mac’s time zone", isOn: $model.followTimeZone)
                 Toggle("Match the Mac’s scroll direction", isOn: $model.followScrolling)
                 Toggle("Put the Mac to sleep when Linux suspends", isOn: $model.guestSleepsMac)
             }
-            Section("Diagnostics") {
+            if Bundled.isBundle {
+                SettingsGroup("Terminal") {
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text("Linux shell command")
+                            Text(model.commandFailure ?? (model.commandInstalled
+                                ? "Installed at \(Bundled.commandLink.path)."
+                                : "Installs at \(Bundled.commandLink.path)"))
+                                .font(.callout).foregroundStyle(model.commandFailure == nil ? Color.secondary : Color.red)
+                        }
+                        Spacer()
+                        Button(model.commandInstalled ? "Reinstall" : "Install") {
+                            model.commandFailure = Bundled.installCommand()
+                            model.commandInstalled = Bundled.commandInstalled
+                        }
+                    }
+                }
+            }
+            SettingsGroup("Diagnostics") {
                 Toggle("Show frame statistics", isOn: $model.hud)
                 LabeledContent("Logs") {
                     Button("Show in Finder") { model.onLogs() }
                 }
             }
         }
-        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }
 
 struct KeysTab: View {
-    private func key(_ chord: String, _ what: String) -> some View {
-        LabeledContent(what) { Chord(key: chord) }
-    }
-
     var body: some View {
-        Form {
-            Section {
-                key("H", "Switch between Linux and the Mac")
-                key(",", "Settings")
-                key("S", "Suspend Linux")
-                key("R", "Restart Linux")
-                key("Q", "Power off Linux")
-                key("D", "Switch this display between Linux and macOS")
-                key("F", "Show frame statistics")
-            } header: {
-                Text("Keyboard shortcuts")
-            } footer: {
-                Text("Hold ⌃⌥⌘ in Linux to show these shortcuts.")
-                    .font(.callout).foregroundStyle(.secondary)
+        SettingsPage {
+            SettingsGroup("Navigation") {
+                LabeledContent("Switch between Linux and macOS") { Keys.home }
+                LabeledContent("Open Settings") { Keys(keys: ["⌃", "⌥", "⌘", ","]) }
+                LabeledContent("Switch the current display") { Keys(keys: ["⌃", "⌥", "⌘", "D"]) }
+                LabeledContent("Show frame statistics") { Keys(keys: ["⌃", "⌥", "⌘", "F"]) }
+            }
+            SettingsGroup("Machine") {
+                LabeledContent("Suspend") { Keys(keys: ["⌃", "⌥", "⌘", "S"]) }
+                LabeledContent("Restart") { Keys(keys: ["⌃", "⌥", "⌘", "R"]) }
+                LabeledContent("Power Off") { Keys(keys: ["⌃", "⌥", "⌘", "Q"]) }
             }
         }
-        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }
