@@ -448,14 +448,25 @@ fn main() -> Result<()> {
     let (uid, gid) = args.share_owner;
     unsafe { k("krun_set_virtiofs_simplified_owner", krun::krun_set_virtiofs_simplified_owner(uid, gid))? };
     if live {
-        anyhow::ensure!(!shares.iter().any(|s| s.tag.starts_with("underlay-slot-")), "reserved live share tag");
+        anyhow::ensure!(
+            !shares.iter().any(|s| s.tag.starts_with("underlay-slot-")),
+            "reserved live share tag"
+        );
         for slot in 0..shares::live::SLOTS {
             let tag = CString::new(format!("underlay-slot-{slot}"))?;
             // SAFETY: libkrun copies the tag. A null path attaches no host directory.
             unsafe {
-                k("krun_add_virtiofs4", krun::krun_add_virtiofs4(
-                    ctx, tag.as_ptr(), std::ptr::null(), 0, true, krun::KRUN_SEMANTICS_LINUX_SIMPLIFIED,
-                ))?;
+                k(
+                    "krun_add_virtiofs4",
+                    krun::krun_add_virtiofs4(
+                        ctx,
+                        tag.as_ptr(),
+                        std::ptr::null(),
+                        0,
+                        true,
+                        krun::KRUN_SEMANTICS_LINUX_SIMPLIFIED,
+                    ),
+                )?;
             }
         }
     }
