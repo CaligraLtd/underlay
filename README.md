@@ -5,18 +5,18 @@
 <h1 align="center">Underlay</h1>
 
 <p align="center">
-  Arch Linux on an Apple silicon Mac, full screen, as a single Mac app.
+  Linux on an Apple silicon Mac, full screen, as a single Mac app.
 </p>
 
-Underlay runs stock Arch Linux ARM in a virtual machine and gives it the
-whole display, the keyboard and the trackpad. Linux renders on the Mac's
+Underlay runs Arch Linux, Fedora, Ubuntu or Debian in a virtual machine
+and gives it the whole display, the keyboard and the trackpad. Linux renders on the Mac's
 GPU at the panel's refresh rate. macOS keeps running underneath and
 provides the drivers, the GPU and power management, and it is one
 keystroke away.
 
 There is nothing to install besides the app. On first launch Underlay
-asks for a Linux account and a desktop, downloads Arch Linux ARM from its
-mirrors, builds the disk and boots it.
+asks which Linux, for an account and a desktop, downloads the distribution
+from its own servers, builds the disk and boots it.
 
 ## Features
 
@@ -25,20 +25,24 @@ mirrors, builds the disk and boots it.
 | Display | A Wayland desktop at the panel's native resolution and 120 Hz, paced by the Mac's vsync. External displays are supported. |
 | Graphics | Vulkan 1.4 on the Mac's GPU through Venus and KosmicKrisp, and OpenGL 4.6 through Zink. |
 | Input | Every key reaches Linux, including system shortcuts and media keys. The trackpad is passed through as a multitouch touchpad, so scrolling, tapping and gestures are handled by libinput. |
-| Boot | A login prompt in under a second. The guest boots by EFI and systemd-boot from its own disk. |
-| Hardware | Sound, the microphone, the built-in camera, networking, the battery, the lid, sleep, the clock and the time zone. |
-| Storage | A sparse disk image that grows on demand, with optional LUKS encryption unlocked by the Mac's keychain after Touch ID, or by a passphrase. |
-| Shared folders | Selected Mac folders appear in Linux under `/mnt/mac`. |
+| Distributions | Arch Linux, Fedora 45, Ubuntu 26.04 LTS and Debian 13, each installed from the distribution's own image and checked against its signature. A Linux disk image you already have can be imported. |
+| Boot | A login prompt in under a second. |
+| Hardware | Sound, the microphone, networking, the battery, the lid, sleep, the clock and the time zone. |
+| Storage | A sparse disk image that grows on demand. On Arch Linux, optional LUKS encryption unlocked by the Mac's keychain after Touch ID, or by a passphrase. |
+| Shared folders | Edit folders and permissions under Sharing. Retry missing mounts there. New folders, removals and access changes take effect after a restart. |
+| Camera | [Share the built-in camera](docs/camera.md) for a single VM session. |
+| Virtualization | Enable KVM under Resources for direct kernel boots on supported Macs. Arch’s default EFI boot is excluded. |
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |
-| Networking | A server that listens in Linux is reachable at `localhost` on the Mac. |
+| Networking | Forward Linux ports to `localhost` on the Mac or use an existing [socket_vmnet bridge](docs/architecture.md#port-forwarding). |
 | Command line | `underlay CMD` runs a command in Linux from the Mac's terminal. `mac-open` in Linux opens a URL, a shared file or a Mac application. |
-| Desktop integration | Mac applications in the Linux launcher, Linux notifications on the Mac, the Mac's media player exposed over MPRIS, and Touch ID for `sudo` and polkit. |
-| Machines | Several independent Linux installations, one running at a time. The first run offers KDE Plasma, Hyprland, GNOME or a plain console. |
+| Desktop integration | Mac applications in the Linux launcher, Linux notifications on the Mac, the Mac's media player exposed over MPRIS, and Touch ID for `sudo`, polkit and the lock screen. |
+| Machines | Several independent Linux installations, of different distributions if you like, one running at a time, kept in one window that starts them, shows each as it was left and holds its settings and snapshots. A new one offers GNOME, KDE Plasma or a plain console, and Hyprland on Arch Linux. |
 
 ### Known limitations
 
+- [USB sharing](docs/peripherals.md) requires an explicit Terminal command. USB audio and video transfers are unsupported.
 - Video decoding is not hardware accelerated.
-- Touch ID does not unlock Linux screen lockers.
+- Disk encryption is available on Arch Linux only.
 
 ## Requirements
 
@@ -78,17 +82,8 @@ Control-Option-Command:
 
 Holding Control-Option-Command shows this list on screen.
 
-To use the camera, turn on **Share the built-in camera with Linux** in
-**Settings → Sharing**, grant macOS Camera access, and select **Underlay
-Camera** in the Linux app.
-
-If **Underlay Camera** is missing after you enable sharing, even on a
-new machine, Linux may be using a cached image from before camera support.
-Start Linux with the updated Underlay app, run `sudo pacman -Syu` inside
-Linux, then restart Linux to load the new kernel and camera receiver.
-
 From the Mac's terminal, once the command-line tool is installed from
-the settings window:
+Underlay's settings:
 
 ```sh
 underlay                  # a login shell in Linux
@@ -96,8 +91,10 @@ underlay make -j8         # run one command; the exit status is the command's
 tar c . | underlay tar x  # pipes work in both directions
 ```
 
-The guest is an ordinary Arch Linux installation. It is updated with
-`pacman -Syu`, kernel included.
+The guest is an ordinary installation of its distribution, updated with
+`pacman`, `dnf` or `apt` as usual. It runs Underlay's kernel. On Arch
+Linux the kernel is a package and `pacman -Syu` updates it; on the other
+distributions it comes with the app and is updated with the app.
 
 ## Building from source
 
@@ -138,4 +135,6 @@ licences: `patches/libkrun` is Apache-2.0, `patches/mesa` and
 are GPL-2.0.
 
 Underlay is an independent project. It is not affiliated with Arch Linux,
-Arch Linux ARM or Apple.
+Arch Linux ARM, Fedora, Red Hat, Ubuntu, Canonical, Debian or Apple. Their
+names are their owners' trademarks and are used here to say what the app
+installs.

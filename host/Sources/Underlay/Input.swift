@@ -145,6 +145,9 @@ final class InputTranslator {
 
     /// A key by its Linux code; the guest repeats held keys itself.
     func key(_ code: UInt16, down: Bool) {
+        // However the key came (the view, or the tap that has the system's
+        // shortcuts), someone pressed it.
+        if down { Touch.shared.presence() }
         keyboard([.init(type: Evdev.key, code: code, value: down ? 1 : 0)])
     }
 

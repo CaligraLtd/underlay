@@ -23,6 +23,7 @@ pub fn main() {
     let ports = crate::ports::Ports::default();
     ports.start();
     crate::exec::start();
+    crate::usb::start();
     let desks = crate::desk::Desks::default();
     desks.start();
     crate::touch::start(desks.clone());
@@ -111,6 +112,7 @@ fn serve(
     // A host before protocol 7 does not sleep on the guest's word.
     suspend.set_host(conn.try_clone().ok().filter(|_| version >= 7));
     // A host before protocol 8 forwards no ports.
+    crate::ports::ENABLED.store((8..10).contains(&version), std::sync::atomic::Ordering::Release);
     ports.set_host(conn.try_clone().ok().filter(|_| version >= 8));
     // A host before protocol 9 carries nothing between the app and a desktop.
     desks.set_host(conn.try_clone().ok().filter(|_| version >= 9));
@@ -149,6 +151,9 @@ fn serve_messages(
             Msg::Clip(c) => sessions.mac_copied(c),
             Msg::Prefs(p) => follow.update(p),
             Msg::Account(a) => crate::account::received(&a),
+            Msg::Bridge(b) if b.topic == "forward-v1" => {
+                crate::ports::ENABLED.store(true, std::sync::atomic::Ordering::Release);
+            }
             Msg::Bridge(b) => {
                 if !crate::touch::from_mac(&b) && !crate::unlock::from_mac(&b, desks) {
                     desks.mac_said(b);

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the Linux side of a release in an Arch Linux ARM container: the
-# kernel package, the two guest packages, and the image builder with the
+# kernel package, the guest packages, and the image builder with the
 # kernel it boots. For a machine that is not Arch Linux ARM itself, a
 # release runner for one.
 #
@@ -43,16 +43,25 @@ setup() {
     # linux-underlay takes the kernel's place.
     pacman -Rdd --noconfirm linux-aarch64 linux-firmware 2>/dev/null || true
     pacman -Syu --noconfirm --needed base-devel git rust bc kmod inetutils python xmlto docbook-xsl \
-        mkinitcpio dosfstools e2fsprogs gnupg libarchive curl iproute2 util-linux zstd
+        mkinitcpio dosfstools e2fsprogs gnupg libarchive curl iproute2 util-linux zstd qemu-img
     echo "MAKEFLAGS=\"-j$(nproc)\"" >> /etc/makepkg.conf
     mkdir -p /build /out
     (cd /src && cp -r Cargo.toml Cargo.lock rustfmt.toml crates guest /build/)
     chown -R alarm: /build
 }
 
+kernel_package() {
+    local recipe=$here/kernel/PKGBUILD version
+    version=$(sed -n 's/^pkgver=//p' "$recipe")-$(sed -n 's/^pkgrel=//p' "$recipe")
+    set -- /out/kernel/linux-underlay-"$version"-aarch64.pkg.tar.*
+    [[ $# == 1 && -f $1 ]] || { echo "expected one kernel $version" >&2; return 1; }
+    echo "$1"
+}
+
 kernel() {
     mkdir -p /out/kernel
-    if ls /out/kernel/linux-underlay-[0-9]*.pkg.tar.* >/dev/null 2>&1; then
+    local k
+    if k=$(kernel_package 2>/dev/null) && [[ -f ${k/linux-underlay-/linux-underlay-headers-} ]]; then
         echo "kernel: already built"
         return
     fi
@@ -62,18 +71,30 @@ kernel() {
 }
 
 packages() {
-    local k
-    k=$(ls /out/kernel/linux-underlay-[0-9]*.pkg.tar.* | sort -V | tail -1)
+    local k headers
+    k=$(kernel_package)
+    headers=${k/linux-underlay-/linux-underlay-headers-}
+    [[ -f $headers ]] || { echo "missing $headers" >&2; exit 1; }
     setup
     (cd /build/guest/underlay-agent && runuser -u alarm -- makepkg --noconfirm)
     # Files only: what it depends on is for the guest to have, not the builder.
     (cd /build/guest/underlay-guest && runuser -u alarm -- makepkg --noconfirm --nodeps)
+    # Build against the exact kernel that will be shipped. Extract its
+    # headers privately so the build host needs no kernel packages.
+    (
+        cd /build/guest/underlay-camera
+        bsdtar -xf "$headers" usr/lib/modules
+        set -- "$PWD"/usr/lib/modules/*/build
+        [[ $# == 1 && -d $1 ]]
+        runuser -u alarm -- env KDIR="$1" makepkg --noconfirm --nodeps
+    )
     rm -rf /out/pkgs && mkdir -p /out/pkgs
-    cp "$k" /build/guest/underlay-agent/*.pkg.tar.* /build/guest/underlay-guest/*.pkg.tar.* /out/pkgs/
+    cp "$k" /build/guest/underlay-{agent,guest,camera}/*.pkg.tar.* /out/pkgs/
     # The builder's initramfs holds this kernel's modules.
     pacman -U --noconfirm "$k"
     /build/guest/image/make-builder.sh /out/builder.img
     bsdtar -xOf "$k" boot/Image > /out/Image
+    (cd /out && sha256sum Image builder.img pkgs/*.pkg.tar.* > SHA256SUMS)
     ls -la /out /out/pkgs
 }
 

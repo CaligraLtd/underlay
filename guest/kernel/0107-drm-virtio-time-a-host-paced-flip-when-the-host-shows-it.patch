@@ -1,0 +1,53 @@
+From: seg6 <hi@seg6.space>
+Date: Mon, 14 Dec 2026 10:30:00 +0100
+Subject: [PATCH] drm/virtio: time a host-paced flip when the host shows it
+
+With host_vblank, the page flip event is sent when the host signals the
+flush fence, but drm_crtc_send_vblank_event() stamps it with the last
+tick of the guest's vblank timer. That timer runs at the mode's rate
+with its own phase, so the stamp is up to a whole period older than the
+moment the host showed the frame.
+
+Compositors schedule from that stamp. Mutter predicts the next
+presentation from it and holds its commit until just before that
+prediction, so with a stale stamp it commits on the guest timer's phase
+rather than the host's. Where that phase falls just after the host's
+deadline, every frame waits one more refresh: a 120 Hz mode runs at 60.
+
+Stamp the event with the time the fence was signalled, and give it the
+vblank count as it stands then.
+---
+ drivers/gpu/drm/virtio/virtgpu_display.c | 19 ++++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/virtio/virtgpu_display.c b/drivers/gpu/drm/virtio/virtgpu_display.c
+--- a/drivers/gpu/drm/virtio/virtgpu_display.c
++++ b/drivers/gpu/drm/virtio/virtgpu_display.c
+@@ -131,11 +131,26 @@ static void virtio_gpu_present_done(struct dma_fence *fence,
+ 	struct virtio_gpu_output *output =
+ 		container_of(cb, struct virtio_gpu_output, present_cb);
+ 	struct drm_device *dev = output->crtc.dev;
++	struct drm_pending_vblank_event *e;
++	struct timespec64 tv;
+ 	unsigned long flags;
++	ktime_t now;
+
++	/*
++	 * The host signals the fence when the frame is on its screen. That,
++	 * not the guest's vblank timer, is when the flip happened: compositors
++	 * schedule their next frame from this time.
++	 */
++	now = ktime_get();
++	tv = ktime_to_timespec64(now);
+ 	spin_lock_irqsave(&dev->event_lock, flags);
+-	drm_crtc_send_vblank_event(&output->crtc, output->present_event);
++	e = output->present_event;
+ 	output->present_event = NULL;
++	e->pipe = drm_crtc_index(&output->crtc);
++	e->event.vbl.sequence = drm_crtc_vblank_count(&output->crtc);
++	e->event.vbl.tv_sec = tv.tv_sec;
++	e->event.vbl.tv_usec = tv.tv_nsec / 1000;
++	drm_send_event_timestamp_locked(dev, &e->base, now);
+ 	spin_unlock_irqrestore(&dev->event_lock, flags);
+ }
+

@@ -1,0 +1,709 @@
+From: Underlay <underlay@localhost>
+Subject: [PATCH] snd: keep the worker alive and recover active Core Audio streams
+
+Report failed PCM control operations to the guest. Commit the PCM state
+only after successful hardware setup, so failed prepare and start calls
+leave a valid retry or release path.
+
+Have the worker watch the default device and callback activity while
+a stream is started. Reopen stale endpoints after a route change or
+lost callbacks, preserving queued PCM buffers. Stopped input streams
+release the microphone and the idle worker waits indefinitely.
+
+---
+diff --git a/src/devices/src/virtio/snd/audio_backends.rs b/src/devices/src/virtio/snd/audio_backends.rs
+index 254132d..8c7988e 100644
+--- a/src/devices/src/virtio/snd/audio_backends.rs
++++ b/src/devices/src/virtio/snd/audio_backends.rs
+@@ -15,6 +15,9 @@ use self::pipewire::PwBackend;
+ use super::{stream::Stream, BackendType, Result, VirtioSndPcmSetParams};
+ 
+ pub trait AudioBackend {
++    #[cfg(target_os = "macos")]
++    fn check_devices(&self);
++
+     fn write(&self, stream_id: u32) -> Result<()>;
+ 
+     #[allow(dead_code)]
+diff --git a/src/devices/src/virtio/snd/audio_backends/coreaudio.rs b/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
+index 1f142a6..2c596d3 100644
+--- a/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
++++ b/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
+@@ -9,7 +9,10 @@ use std::{
+     collections::HashMap,
+     ffi::c_void,
+     ptr,
+-    sync::{Arc, Mutex, RwLock},
++    sync::{
++        atomic::{AtomicBool, Ordering},
++        Arc, Mutex, RwLock,
++    },
+ };
+ 
+ use log::{debug, error};
+@@ -108,7 +111,11 @@ extern "C" {
+         flags: u32,
+         out: *mut AudioQueueRef,
+     ) -> OSStatus;
+-    fn AudioQueueAllocateBuffer(queue: AudioQueueRef, size: u32, out: *mut *mut AudioQueueBuffer) -> OSStatus;
++    fn AudioQueueAllocateBuffer(
++        queue: AudioQueueRef,
++        size: u32,
++        out: *mut *mut AudioQueueBuffer,
++    ) -> OSStatus;
+     fn AudioQueueEnqueueBuffer(
+         queue: AudioQueueRef,
+         buffer: *mut AudioQueueBuffer,
+@@ -118,7 +125,10 @@ extern "C" {
+     fn AudioQueueStart(queue: AudioQueueRef, start_time: *const c_void) -> OSStatus;
+     fn AudioQueueStop(queue: AudioQueueRef, immediate: u8) -> OSStatus;
+     fn AudioQueueDispose(queue: AudioQueueRef, immediate: u8) -> OSStatus;
+-    fn AudioComponentFindNext(component: AudioComponent, desc: *const AudioComponentDescription) -> AudioComponent;
++    fn AudioComponentFindNext(
++        component: AudioComponent,
++        desc: *const AudioComponentDescription,
++    ) -> AudioComponent;
+     fn AudioComponentInstanceNew(component: AudioComponent, out: *mut AudioUnit) -> OSStatus;
+     fn AudioComponentInstanceDispose(unit: AudioUnit) -> OSStatus;
+     fn AudioUnitSetProperty(
+@@ -149,8 +159,69 @@ const K_AUDIO_UNIT_PROPERTY_STREAM_FORMAT: u32 = 8;
+ const K_AUDIO_UNIT_PROPERTY_SET_RENDER_CALLBACK: u32 = 23;
+ const K_AUDIO_UNIT_SCOPE_INPUT: u32 = 1;
+ 
++#[link(name = "CoreAudio", kind = "framework")]
++extern "C" {
++    fn AudioObjectGetPropertyData(
++        object: u32,
++        address: *const [u32; 3],
++        qualifier_size: u32,
++        qualifier: *const c_void,
++        size: *mut u32,
++        data: *mut c_void,
++    ) -> OSStatus;
++}
++
++// Core Audio's default device can change while a stream is active, or
++// between PREPARE and START. Query it on the worker, never on a callback.
++fn default_device(direction: Direction) -> Option<u32> {
++    let selector = match direction {
++        Direction::Input => fourcc(b"dIn "),
++        Direction::Output => fourcc(b"dOut"),
++    };
++    let address = [selector, fourcc(b"glob"), 0];
++    let mut device = 0u32;
++    let mut size = size_of::<u32>() as u32;
++    // SAFETY: AudioObjectPropertyAddress is three u32 fields; object 1 is
++    // kAudioObjectSystemObject. The default device property is one u32.
++    let status = unsafe {
++        AudioObjectGetPropertyData(
++            1,
++            &address,
++            0,
++            ptr::null(),
++            &mut size,
++            ptr::addr_of_mut!(device).cast(),
++        )
++    };
++    (status == 0).then_some(device)
++}
++
++struct Health {
++    device: Option<u32>,
++    // Give each newly started unit a full check interval to begin.
++    active: AtomicBool,
++}
++
++impl Health {
++    fn new(direction: Direction) -> Self {
++        Self {
++            device: default_device(direction),
++            active: AtomicBool::new(true),
++        }
++    }
++
++    fn changed(&self, device: Option<u32>) -> bool {
++        matches!((self.device, device), (Some(old), Some(new)) if old != new)
++    }
++
++    fn stalled(&self, device: Option<u32>) -> bool {
++        self.changed(device) || !self.active.swap(false, Ordering::Relaxed)
++    }
++}
++
+ /// What the render callback reads: the streams, and which one is its own.
+ struct RenderContext {
++    health: Health,
+     streams: Arc<RwLock<Vec<Stream>>>,
+     stream_id: usize,
+ }
+@@ -173,6 +244,16 @@ enum Unit {
+ // or queue is disposed of.
+ unsafe impl Send for Unit {}
+ 
++impl Unit {
++    fn health(&self) -> &Health {
++        let context = match self {
++            Self::Output { context, .. } | Self::Input { context, .. } => *context,
++        };
++        // SAFETY: the unit owns its callback context until disposal.
++        unsafe { &(*context).health }
++    }
++}
++
+ impl Drop for Unit {
+     fn drop(&mut self) {
+         // SAFETY: the unit or queue was made by Core Audio and is disposed of
+@@ -209,20 +290,55 @@ impl CoreAudioBackend {
+         }
+     }
+ 
+-    fn state(
++    // The sound worker serializes control operations. Validate on a copy
++    // and commit only after the hardware operation succeeds. No stream
++    // lock may be held across Core Audio calls that can wait for callbacks.
++    fn transition(
+         &self,
+-        stream_id: u32,
+-        f: impl FnOnce(&mut PCMState) -> std::result::Result<(), crate::virtio::snd::stream::Error>,
+-        what: &str,
++        id: u32,
++        next: fn(&mut PCMState) -> std::result::Result<(), crate::virtio::snd::stream::Error>,
++        operation: impl FnOnce() -> Result<()>,
+     ) -> Result<()> {
+-        let mut streams = self.streams.write().unwrap();
+-        let st = streams
+-            .get_mut(stream_id as usize)
+-            .ok_or(Error::StreamWithIdNotFound(stream_id))?;
+-        f(&mut st.state).map_err(|err| {
+-            error!("Stream {stream_id} {what} {err}");
+-            Error::Stream(err)
+-        })
++        let mut state = self
++            .streams
++            .read()
++            .unwrap()
++            .get(id as usize)
++            .ok_or(Error::StreamWithIdNotFound(id))?
++            .state;
++        next(&mut state)?;
++        operation()?;
++        self.streams.write().unwrap()[id as usize].state = state;
++        Ok(())
++    }
++
++    fn activate(&self, id: u32, direction: Direction) -> Result<()> {
++        let mut units = self.units.lock().unwrap();
++        let unit = match direction {
++            Direction::Input => self.open_input(id)?,
++            Direction::Output => {
++                // A failed start must not leave a stale unit for the next
++                // attempt. Recreate it if the device changed while paused.
++                let unit = match units.remove(&id) {
++                    Some(old) if !old.health().changed(default_device(direction)) => old,
++                    _ => self.open(id)?.ok_or(Error::MissingAudioBackend)?,
++                };
++                let Unit::Output { unit: output, .. } = &unit else {
++                    return Err(Error::MissingAudioBackend);
++                };
++                unit.health().active.store(true, Ordering::Relaxed);
++                // SAFETY: an initialized output unit, owned until disposal.
++                let status = unsafe { AudioOutputUnitStart(*output) };
++                if status != 0 {
++                    return Err(Error::UnexpectedAudioBackendError(format!(
++                        "output start failed ({status})"
++                    )));
++                }
++                unit
++            }
++        };
++        units.insert(id, unit);
++        Ok(())
+     }
+ 
+     fn open(&self, stream_id: u32) -> Result<Option<Unit>> {
+@@ -243,6 +359,7 @@ impl CoreAudioBackend {
+             component_flags_mask: 0,
+         };
+         let context = Box::into_raw(Box::new(RenderContext {
++            health: Health::new(Direction::Output),
+             streams: self.streams.clone(),
+             stream_id: stream_id as usize,
+         }));
+@@ -300,12 +417,16 @@ impl CoreAudioBackend {
+             (stream_format(st)?, u32::from(st.params.period_bytes))
+         };
+         // A period, or 10 ms if the guest gave none, per buffer.
++        // Long guest periods span several callbacks. Bound the host
++        // buffer size so an active input always makes visible progress.
++        let frame = format.bytes_per_frame;
+         let size = if period > 0 {
+-            period
++            period.min((format.sample_rate as u32 / 50) * frame)
+         } else {
+-            (format.sample_rate as u32 / 100) * format.bytes_per_frame
++            (format.sample_rate as u32 / 100) * frame
+         };
+         let context = Box::into_raw(Box::new(RenderContext {
++            health: Health::new(Direction::Input),
+             streams: self.streams.clone(),
+             stream_id: stream_id as usize,
+         }));
+@@ -331,7 +452,12 @@ impl CoreAudioBackend {
+             for _ in 0..3 {
+                 let mut buffer = ptr::null_mut();
+                 let status = AudioQueueAllocateBuffer(queue, size, &mut buffer);
+-                if status != 0 || AudioQueueEnqueueBuffer(queue, buffer, 0, ptr::null()) != 0 {
++                let status = if status == 0 {
++                    AudioQueueEnqueueBuffer(queue, buffer, 0, ptr::null())
++                } else {
++                    status
++                };
++                if status != 0 {
+                     error!("stream {stream_id}: input buffers failed ({status})");
+                     return Err(Error::UnexpectedAudioBackendConfiguration);
+                 }
+@@ -371,6 +497,7 @@ unsafe extern "C" fn capture(
+             std::slice::from_raw_parts(b.audio_data.cast::<u8>(), b.audio_data_byte_size as usize),
+         )
+     };
++    context.health.active.store(true, Ordering::Relaxed);
+     if let Ok(mut streams) = context.streams.write() {
+         if let Some(st) = streams.get_mut(context.stream_id) {
+             let mut start = 0;
+@@ -475,10 +602,13 @@ unsafe extern "C" fn render(
+     let (context, list) = unsafe { (&*(ref_con as *const RenderContext), &mut *data) };
+     let out = &mut list.buffers[0];
+     // SAFETY: the buffer is data_byte_size bytes long.
+-    let out = unsafe { std::slice::from_raw_parts_mut(out.data.cast::<u8>(), out.data_byte_size as usize) };
++    let out = unsafe {
++        std::slice::from_raw_parts_mut(out.data.cast::<u8>(), out.data_byte_size as usize)
++    };
+     let mut filled = 0;
+     // The worker holds the streams only to queue or complete a buffer, and
+     // nothing holds them while waiting on a unit, so waiting here is short.
++    context.health.active.store(true, Ordering::Relaxed);
+     if let Ok(mut streams) = context.streams.write() {
+         if let Some(st) = streams.get_mut(context.stream_id) {
+             while filled < out.len() {
+@@ -511,9 +641,9 @@ impl AudioBackend for CoreAudioBackend {
+         let streams = self.streams.read().unwrap();
+         let state = streams[stream_id as usize].state;
+         if !matches!(state, PCMState::Start | PCMState::Prepare) {
+-            return Err(Error::Stream(crate::virtio::snd::stream::Error::InvalidState(
+-                "write", state,
+-            )));
++            return Err(Error::Stream(
++                crate::virtio::snd::stream::Error::InvalidState("write", state),
++            ));
+         }
+         Ok(())
+     }
+@@ -522,9 +652,9 @@ impl AudioBackend for CoreAudioBackend {
+         let streams = self.streams.read().unwrap();
+         let state = streams[stream_id as usize].state;
+         if !matches!(state, PCMState::Start | PCMState::Prepare) {
+-            return Err(Error::Stream(crate::virtio::snd::stream::Error::InvalidState(
+-                "read", state,
+-            )));
++            return Err(Error::Stream(
++                crate::virtio::snd::stream::Error::InvalidState("read", state),
++            ));
+         }
+         Ok(())
+     }
+@@ -534,13 +664,18 @@ impl AudioBackend for CoreAudioBackend {
+         let st = streams
+             .get_mut(stream_id as usize)
+             .ok_or(Error::StreamWithIdNotFound(stream_id))?;
++        if request.format >= 64
++            || request.rate >= 64
++            || !(st.channels_min..=st.channels_max).contains(&request.channels)
++            || !st.supports_format(request.format)
++            || !st.supports_rate(request.rate)
++        {
++            return Err(Error::UnexpectedAudioBackendConfiguration);
++        }
+         if let Err(err) = st.state.set_parameters() {
+             error!("Stream {stream_id} set_parameters {err}");
+             return Err(Error::Stream(err));
+         }
+-        if !st.supports_format(request.format) || !st.supports_rate(request.rate) {
+-            return Err(Error::UnexpectedAudioBackendConfiguration);
+-        }
+         st.params.features = request.features;
+         st.params.buffer_bytes = request.buffer_bytes;
+         st.params.period_bytes = request.period_bytes;
+@@ -551,62 +686,78 @@ impl AudioBackend for CoreAudioBackend {
+     }
+ 
+     fn prepare(&self, stream_id: u32) -> Result<()> {
+-        self.state(stream_id, |s| s.prepare(), "prepare")?;
+-        // The old unit, if any, is stopped without the streams locked: its
+-        // callback may be waiting for them.
+-        let old = self.units.lock().unwrap().remove(&stream_id);
+-        drop(old);
+-        if let Some(unit) = self.open(stream_id)? {
+-            self.units.lock().unwrap().insert(stream_id, unit);
+-        }
+-        Ok(())
++        self.transition(stream_id, PCMState::prepare, || {
++            if let Some(unit) = self.open(stream_id)? {
++                self.units.lock().unwrap().insert(stream_id, unit);
++            }
++            Ok(())
++        })
+     }
+ 
+     fn release(&self, stream_id: u32) -> Result<()> {
+-        self.state(stream_id, |s| s.release(), "release")?;
+-        let old = self.units.lock().unwrap().remove(&stream_id);
+-        drop(old);
+-        // Buffers still queued go back to the guest.
+-        let buffers = std::mem::take(&mut self.streams.write().unwrap()[stream_id as usize].buffers);
++        self.transition(stream_id, PCMState::release, || {
++            self.units.lock().unwrap().remove(&stream_id);
++            Ok(())
++        })?;
++        let buffers =
++            std::mem::take(&mut self.streams.write().unwrap()[stream_id as usize].buffers);
+         drop(buffers);
+         Ok(())
+     }
+ 
+     fn start(&self, stream_id: u32) -> Result<()> {
+-        self.state(stream_id, |s| s.start(), "start")?;
+-        let input = self.streams.read().unwrap()[stream_id as usize].direction == Direction::Input;
+-        if input {
+-            let unit = self.open_input(stream_id)?;
+-            let old = self.units.lock().unwrap().insert(stream_id, unit);
+-            drop(old);
+-        } else if let Some(Unit::Output { unit, .. }) = self.units.lock().unwrap().get(&stream_id) {
+-            // SAFETY: a unit made and initialized in `open`.
+-            let status = unsafe { AudioOutputUnitStart(*unit) };
+-            if status != 0 {
+-                error!("stream {stream_id}: starting the output unit failed ({status})");
+-            }
+-        }
+-        Ok(())
++        self.transition(stream_id, PCMState::start, || {
++            let direction = self.streams.read().unwrap()[stream_id as usize].direction;
++            self.activate(stream_id, direction)
++        })
+     }
+ 
+     fn stop(&self, stream_id: u32) -> Result<()> {
+-        self.state(stream_id, |s| s.stop(), "stop")?;
+-        let mut units = self.units.lock().unwrap();
+-        match units.get(&stream_id) {
+-            // SAFETY: as in `start`.
+-            Some(Unit::Output { unit, .. }) => unsafe {
+-                AudioOutputUnitStop(*unit);
+-            },
+-            // The microphone is let go of as soon as the guest stops
+-            // recording.
+-            Some(Unit::Input { .. }) => {
+-                let old = units.remove(&stream_id);
+-                drop(units);
+-                drop(old);
++        self.transition(stream_id, PCMState::stop, || {
++            let mut units = self.units.lock().unwrap();
++            if let Some(Unit::Output { unit, .. }) = units.get(&stream_id) {
++                // SAFETY: the worker owns the live unit. Discard a broken
++                // unit so START reopens it after sleep or unplug.
++                if unsafe { AudioOutputUnitStop(*unit) } == 0 {
++                    return Ok(());
++                }
++            }
++            // Never retain an input queue between recordings.
++            units.remove(&stream_id);
++            Ok(())
++        })
++    }
++
++    fn check_devices(&self) {
++        let count = self.streams.read().unwrap().len();
++        for index in 0..count {
++            let id = index as u32;
++            let direction = {
++                let streams = self.streams.read().unwrap();
++                if streams[index].state != PCMState::Start {
++                    continue;
++                }
++                streams[index].direction
++            };
++            let device = default_device(direction);
++            {
++                let mut units = self.units.lock().unwrap();
++                if units
++                    .get(&id)
++                    .is_some_and(|unit| !unit.health().stalled(device))
++                {
++                    continue;
++                }
++                // Stop the old callbacks before starting the replacement.
++                // Keep guest buffers and offsets intact through the switch.
++                units.remove(&id);
++            }
++            if device != Some(0) {
++                if let Err(err) = self.activate(id, direction) {
++                    error!("stream {id}: reopening device failed: {err}");
++                }
+             }
+-            None => {}
+         }
+-        Ok(())
+     }
+ 
+     #[cfg(test)]
+@@ -614,3 +765,84 @@ impl AudioBackend for CoreAudioBackend {
+         self
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn backend() -> CoreAudioBackend {
++        CoreAudioBackend::new(Arc::new(RwLock::new(vec![Stream::default()])))
++    }
++
++    #[test]
++    fn failed_operations_keep_the_previous_state() {
++        let b = backend();
++        let fail = || Err(Error::MissingAudioBackend);
++        assert!(b.transition(0, PCMState::prepare, fail).is_err());
++        assert_eq!(b.streams.read().unwrap()[0].state, PCMState::SetParameters);
++        b.transition(0, PCMState::prepare, || Ok(())).unwrap();
++        assert!(b.transition(0, PCMState::start, fail).is_err());
++        assert_eq!(b.streams.read().unwrap()[0].state, PCMState::Prepare);
++        b.transition(0, PCMState::start, || Ok(())).unwrap();
++        assert!(b
++            .transition(0, PCMState::start, || panic!("duplicate start"))
++            .is_err());
++        b.stop(0).unwrap();
++        assert!(b.transition(0, PCMState::start, fail).is_err());
++        assert_eq!(b.streams.read().unwrap()[0].state, PCMState::Stop);
++        b.release(0).unwrap();
++    }
++
++    #[test]
++    fn rejected_params_leave_the_stream_prepared() {
++        let b = backend();
++        b.transition(0, PCMState::prepare, || Ok(())).unwrap();
++        let invalid = VirtioSndPcmSetParams {
++            channels: 2,
++            format: u8::MAX,
++            ..Default::default()
++        };
++        assert!(b.set_parameters(0, invalid).is_err());
++        assert_eq!(b.streams.read().unwrap()[0].state, PCMState::Prepare);
++        b.release(0).unwrap();
++    }
++
++    #[test]
++    fn detect_stalled_callback_and_device_switch() {
++        let h = Health {
++            device: Some(5),
++            active: AtomicBool::new(true),
++        };
++        assert!(!h.stalled(Some(5)));
++        h.active.store(true, Ordering::Relaxed);
++        assert!(!h.stalled(None));
++        assert!(h.stalled(Some(5)));
++        h.active.store(true, Ordering::Relaxed);
++        assert!(h.stalled(Some(6)));
++    }
++
++    #[test]
++    #[ignore = "requires a Mac with a default output device"]
++    fn rebuild_silent_output_after_loss() {
++        let b = backend();
++        b.prepare(0).unwrap();
++        b.start(0).unwrap();
++        for _ in 0..2 {
++            b.units.lock().unwrap().remove(&0);
++            b.check_devices();
++            b.units.lock().unwrap()[&0]
++                .health()
++                .active
++                .store(false, Ordering::Relaxed);
++            std::thread::sleep(std::time::Duration::from_millis(250));
++            assert!(b.units.lock().unwrap()[&0]
++                .health()
++                .active
++                .load(Ordering::Relaxed));
++        }
++        b.stop(0).unwrap();
++        b.release(0).unwrap();
++        b.check_devices();
++        assert!(b.units.lock().unwrap().is_empty());
++    }
++}
+diff --git a/src/devices/src/virtio/snd/worker.rs b/src/devices/src/virtio/snd/worker.rs
+index 75aaee7..11f5c30 100644
+--- a/src/devices/src/virtio/snd/worker.rs
++++ b/src/devices/src/virtio/snd/worker.rs
+@@ -140,9 +140,15 @@ impl SndWorker {
+             )
+             .unwrap();
+ 
++        let mut epoll_events = vec![EpollEvent::new(EventSet::empty(), 0); 32];
++        #[cfg(target_os = "macos")]
++        let mut timeout = -1;
++        #[cfg(not(target_os = "macos"))]
++        let timeout = -1;
++        #[cfg(target_os = "macos")]
++        let mut checked = std::time::Instant::now();
+         loop {
+-            let mut epoll_events = vec![EpollEvent::new(EventSet::empty(), 0); 32];
+-            match epoll.wait(epoll_events.len(), -1, epoll_events.as_mut_slice()) {
++            match epoll.wait(epoll_events.len(), timeout, epoll_events.as_mut_slice()) {
+                 Ok(ev_cnt) => {
+                     for event in &epoll_events[0..ev_cnt] {
+                         let source = event.fd();
+@@ -151,6 +157,21 @@ impl SndWorker {
+                         match event_set {
+                             EventSet::IN if data < QUEUE_INDEXES.len() as u64 => {
+                                 self.handle_event(data.try_into().unwrap());
++                                #[cfg(target_os = "macos")]
++                                if data == CTL_INDEX as u64 {
++                                    // Only active streams need a liveness check.
++                                    timeout = if self
++                                        .streams
++                                        .read()
++                                        .unwrap()
++                                        .iter()
++                                        .any(|s| s.state == PCMState::Start)
++                                    {
++                                        1000
++                                    } else {
++                                        -1
++                                    };
++                                }
+                             }
+                             EventSet::IN if source == stop_ev_fd => {
+                                 debug!("stopping worker thread");
+@@ -169,6 +190,12 @@ impl SndWorker {
+                     debug!("failed to consume muxer epoll event: {e}");
+                 }
+             }
++            // A busy sibling stream keeps waking the worker as well.
++            #[cfg(target_os = "macos")]
++            if timeout > 0 && checked.elapsed().as_secs() >= 1 {
++                self.audio_backend.write().unwrap().check_devices();
++                checked = std::time::Instant::now();
++            }
+         }
+     }
+ 
+@@ -425,78 +452,38 @@ impl SndWorker {
+                     }
+                 }
+             }
+-            ControlMessageKind::PcmPrepare => {
++            ControlMessageKind::PcmPrepare
++            | ControlMessageKind::PcmRelease
++            | ControlMessageKind::PcmStart
++            | ControlMessageKind::PcmStop => {
+                 let request = self
+                     .mem
+                     .read_obj::<VirtioSoundPcmHeader>(desc_request.addr)
+                     .map_err(|_| Error::DescriptorReadFailed)?;
+                 let stream_id = request.stream_id.into();
+-
+                 if stream_id as usize >= self.streams_no {
+-                    log::error!("{}", Error::from(StreamError::InvalidStreamId(stream_id)));
+                     resp.code = VIRTIO_SND_S_BAD_MSG.into();
+                 } else {
+-                    self.audio_backend
+-                        .write()
+-                        .unwrap()
+-                        .prepare(stream_id)
+-                        .unwrap();
+-                }
+-            }
+-            ControlMessageKind::PcmRelease => {
+-                let request = self
+-                    .mem
+-                    .read_obj::<VirtioSoundPcmHeader>(desc_request.addr)
+-                    .map_err(|_| Error::DescriptorReadFailed)?;
+-                let stream_id = request.stream_id.into();
+-
+-                if stream_id as usize >= self.streams_no {
+-                    log::error!("{}", Error::from(StreamError::InvalidStreamId(stream_id)));
+-                    resp.code = VIRTIO_SND_S_BAD_MSG.into();
+-                } else if let Err(err) = self.audio_backend.write().unwrap().release(stream_id) {
+-                    match err {
+-                        Error::Stream(_) | Error::StreamWithIdNotFound(_) => {
+-                            resp.code = VIRTIO_SND_S_BAD_MSG.into()
+-                        }
+-                        _ => {
+-                            log::error!("{err}");
+-                            resp.code = VIRTIO_SND_S_IO_ERR.into()
++                    let backend = self.audio_backend.write().unwrap();
++                    let result = match code {
++                        ControlMessageKind::PcmPrepare => backend.prepare(stream_id),
++                        ControlMessageKind::PcmRelease => backend.release(stream_id),
++                        ControlMessageKind::PcmStart => backend.start(stream_id),
++                        ControlMessageKind::PcmStop => backend.stop(stream_id),
++                        _ => unreachable!(),
++                    };
++                    if let Err(err) = result {
++                        log::error!("stream {stream_id} {code:?}: {err}");
++                        resp.code = match err {
++                            Error::Stream(_) | Error::StreamWithIdNotFound(_) => {
++                                VIRTIO_SND_S_BAD_MSG
++                            }
++                            _ => VIRTIO_SND_S_IO_ERR,
+                         }
++                        .into();
+                     }
+                 }
+             }
+-            ControlMessageKind::PcmStart => {
+-                let request = self
+-                    .mem
+-                    .read_obj::<VirtioSoundPcmHeader>(desc_request.addr)
+-                    .map_err(|_| Error::DescriptorReadFailed)?;
+-                let stream_id = request.stream_id.into();
+-
+-                if stream_id as usize >= self.streams_no {
+-                    log::error!("{}", Error::from(StreamError::InvalidStreamId(stream_id)));
+-                    resp.code = VIRTIO_SND_S_BAD_MSG.into();
+-                } else {
+-                    self.audio_backend
+-                        .write()
+-                        .unwrap()
+-                        .start(stream_id)
+-                        .unwrap();
+-                }
+-            }
+-            ControlMessageKind::PcmStop => {
+-                let request = self
+-                    .mem
+-                    .read_obj::<VirtioSoundPcmHeader>(desc_request.addr)
+-                    .map_err(|_| Error::DescriptorReadFailed)?;
+-                let stream_id = request.stream_id.into();
+-
+-                if stream_id as usize >= self.streams_no {
+-                    log::error!("{}", Error::from(StreamError::InvalidStreamId(stream_id)));
+-                    resp.code = VIRTIO_SND_S_BAD_MSG.into();
+-                } else {
+-                    self.audio_backend.write().unwrap().stop(stream_id).unwrap();
+-                }
+-            }
+         }
+         debug!(
+             "returned {} for ctrl msg {:?}",
+@@ -604,7 +591,9 @@ impl SndWorker {
+                     let stream_id: u32 = xfer.stream_id.into();
+                     let streams = self.streams.read().unwrap();
+                     let Some(stream) = streams.get(stream_id as usize) else {
+-                        message.status.store(VIRTIO_SND_S_BAD_MSG, Ordering::Relaxed);
++                        message
++                            .status
++                            .store(VIRTIO_SND_S_BAD_MSG, Ordering::Relaxed);
+                         return Ok(());
+                     };
+                     // Control and PCM use separate queues. STOP or RELEASE

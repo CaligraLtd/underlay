@@ -1,6 +1,11 @@
 // Underlay: runs underlayd and is the guest's screen, keyboard and pointer.
 //
-//   Underlay                       from the app bundle: everything bundled
+//   Underlay                       from the app bundle: the library, which
+//                                  starts a Linux (Library.swift)
+//   Underlay --start               from the bundle: straight into the Linux
+//                                  last chosen
+//   Underlay --new                 from the bundle: the library, asking for
+//                                  a new Linux
 //   Underlay --underlayd PATH -- [underlayd arguments...]
 //   Underlay --pack-image DISK OUT    pack a disk image for the bundle
 //   Underlay --build-image DISK       from the bundle: make a new machine's
@@ -10,15 +15,19 @@
 // Displays, the control socket and the display channel are added to
 // underlayd's arguments here. Ctrl+Option+Command+Q stops the guest.
 import AppKit
-import AVFoundation
 import Carbon.HIToolbox
 
 struct Options {
     var underlayd = ""
     var passthrough: [String] = []
     var windowed = false
-    /// Show the first run's window, as a new install does.
+    /// Show the library in a development run, which has no machines of
+    /// its own: the window as a new install shows it.
     var onboarding = false
+    /// From the bundle: start the current machine at once, or ask for a
+    /// new one.
+    var start = false
+    var newLinux = false
     /// Start behind the other apps, for a development run that should not
     /// take the screen.
     var background = false
@@ -41,6 +50,8 @@ struct Options {
             case "--windowed": o.windowed = true
             case "--onboarding": o.onboarding = true
             case "--background": o.background = true
+            case "--start": o.start = true
+            case "--new": o.newLinux = true
             case "--ui-snapshots": o.snapshots = it.next()
             case "--pack-image":
                 guard let src = it.next(), let dst = it.next() else { break }
@@ -71,6 +82,13 @@ struct Options {
             }
         }
         if o.snapshots != nil { return o }
+        // The bundle in a window, for trying it beside whatever else is
+        // on the screen.
+        if o.underlayd.isEmpty, o.passthrough.isEmpty, Bundled.isBundle {
+            o.bundled = true
+            o.underlayd = Bundled.underlayd.path
+            return o
+        }
         if o.underlayd.isEmpty {
             FileHandle.standardError.write("usage: Underlay --underlayd PATH [--windowed] -- [underlayd arguments]\n".data(using: .utf8)!)
             exit(2)
@@ -93,11 +111,6 @@ final class App: NSObject, NSApplicationDelegate {
     lazy var power = PowerSource { [weak self] s in self?.control?.send(Proto.power(s)) }
     lazy var prefs = MacPrefs { [weak self] p in self?.control?.send(p) }
     let sleep = SleepWatch()
-    let webcam = Webcam()
-    var webcamSocket: String?
-    var cameraProblem: String?
-    private var macSleeping = false
-    private var macSessionActive = true
     var synthetic: SyntheticTouch?
     var control: Control!
     let clipboard = Clipboard()
@@ -123,7 +136,18 @@ final class App: NSObject, NSApplicationDelegate {
     var statusItem: NSStatusItem?
     var remote: Remote?
     var hotKey: HotKey?
-    var settings: SettingsWindow?
+    var library: LibraryWindow?
+    /// launch() ran: this run of the app has, or had, its guest.
+    var launched = false
+    /// The guest's agent has spoken on this boot.
+    var agentUp = false
+    /// Quit was asked for: the guest's end is the app's.
+    var quitting = false
+    /// Where the `underlay` command finds the running guest.
+    var execSocket: URL?
+    var firstBootWatch: Timer?
+    var edgeBar: EdgeBar?
+    var edgePush: CGFloat = 0
     var escape: EscapeOverlay?
     var escapeTimer: Timer?
     /// The display on each scanout that has a window.
@@ -140,8 +164,10 @@ final class App: NSObject, NSApplicationDelegate {
     var restarting = false
     /// Two fingers or more are on the trackpad (see `scrolling`).
     var fingersScrolling = false
-    /// Open the app again once it has ended: another machine was chosen.
+    /// Open the app again once it has ended, with these arguments: another
+    /// machine was chosen, or the guest ended with the library showing.
     var openAgain = false
+    var openArguments: [String] = []
     var bootedAt = Date()
     var bootedWith: MachineSettings?
     var usr1: DispatchSourceSignal?
@@ -153,30 +179,44 @@ final class App: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         remote = Remote(app: self)
         if let dir = options.snapshots { return Snapshots.run(to: URL(fileURLWithPath: dir)) }
-        let firstRun = options.bundled && !FileManager.default.fileExists(atPath: Bundled.disk.path)
-        guard options.onboarding || firstRun else { return launch() }
+        // A development run with a guest named on the command line goes
+        // straight to it; the bundle opens on the library.
+        guard options.bundled || options.onboarding else { return startLinux() }
         NSApp.setActivationPolicy(.regular)
-        installMainMenu(true, guest: false)
-        let prepare: Onboarding.Prepare? = options.bundled ? { try Bundled.prepareDisk(progress: $0) } : nil
-        onboarding = Onboarding(prepare: prepare) { [weak self] account in
-            // The window offered the permission; this version does not
-            // ask again.
-            UserDefaults.standard.set(true, forKey: "askedAccessibility")
-            UserDefaults.standard.set(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "",
-                                      forKey: "askedAccessibilityVersion")
-            self?.firstAccount = account
-            // The machine's name in the app is the guest's host name.
-            if self?.options.bundled == true { self?.firstAccount?.host = Machines.current.hostName }
-            self?.onboarding = nil
-            self?.launch()
+        if options.start, UserDefaults.standard.string(forKey: "machine") != nil, Machines.current.installed {
+            if Machines.current.pendingAutologin != nil {
+                showLibrary()
+                library?.model.start()
+                return
+            }
+            return startLinux()
         }
-        onboarding?.start()
+        showLibrary()
+        if options.newLinux { library?.model.new() }
     }
 
-    /// The first run's window, while it shows, and the account it asked
-    /// for, given to every boot of this run; the guest makes it once.
-    var onboarding: Onboarding?
+    /// The account a new Linux's first boot makes, given to every boot of
+    /// this run; the guest makes it once.
     var firstAccount: FirstAccount?
+
+    /// Starts the current machine: with the screen, or behind the library
+    /// (a first start, which sets itself up for minutes).
+    func startLinux(behind: Bool = false) {
+        guard !launched else { return goToLinux() }
+        launched = true
+        if behind {
+            away = true
+            settingsFromLinux = true
+        } else {
+            away = false
+            library?.window.orderOut(nil)
+        }
+        launch()
+        if behind {
+            installMainMenu(true)
+            watchFirstBoot()
+        }
+    }
 
     func launch() {
         installMainMenu(false)
@@ -208,10 +248,6 @@ final class App: NSObject, NSApplicationDelegate {
         display.onCursor = { [weak self] scanout, cursor in
             self?.windows[Int(scanout)]?.view.setCursor(cursor)
         }
-        webcam.onProblem = { [weak self] problem in
-            self?.cameraProblem = problem
-            self?.settings?.model.cameraProblem = problem
-        }
         display.start()
         boot()
         if trackpadSize != nil {
@@ -222,11 +258,11 @@ final class App: NSObject, NSApplicationDelegate {
         }
 
         NSApp.setActivationPolicy(.regular)
-        if !options.windowed {
+        if !options.windowed, !away {
             // Nothing of macOS shows while the guest is in front.
             NSApp.presentationOptions = App.guestPresentation
         }
-        if !options.background { NSApp.activate() }
+        if !options.background, !away { NSApp.activate() }
         syncScreens(initial: true)
         if options.background { NSApp.hide(nil) }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
@@ -239,36 +275,34 @@ final class App: NSObject, NSApplicationDelegate {
                                                object: nil, queue: .main) { [weak self] _ in
             self?.windows.values.forEach { $0.view.input.releaseAll() }
             self?.hideEscape()
+            self?.hideEdgeBar()
             self?.releasePointer()
             if self?.away == false { self?.clipboard.leaving() }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             self?.cameBack()
-            self?.refreshWebcam()
         }
         // The guest's counter stopped while the Mac slept; its agent sets
         // the clock again.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
             self?.sleep.manual = false
-            self?.macSleeping = false
-            self?.refreshWebcam()
             self?.control.send(Proto.wake())
+            self?.capture.trackpad?.resetAfterWake()
+            self?.capture.mouse.releaseAll()
+            if let self {
+                self.syncScreens()
+                self.windows.keys.forEach(self.reattachLinks)
+            }
+            self?.windows.values.forEach { $0.view.input.releaseAll() }
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification,
-                                                          object: nil, queue: .main) { [weak self] _ in
-            self?.macSessionActive = false
-            self?.refreshWebcam()
-        }
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification,
-                                                          object: nil, queue: .main) { [weak self] _ in
-            self?.macSessionActive = true
-            self?.refreshWebcam()
+                                                          object: nil, queue: .main) { _ in
+            CameraSharing.shared.disable()
         }
         sleep.onWillSleep = { [weak self] in
-            self?.macSleeping = true
-            self?.refreshWebcam()
+            CameraSharing.shared.disable()
             self?.control.send(Proto.sleep())
         }
         sleep.onNoSleep = { [weak self] in self?.control.send(Proto.wake()) }
@@ -276,6 +310,8 @@ final class App: NSObject, NSApplicationDelegate {
         sleep.start()
         power.start()
         prefs.start()
+        Focus.shared.has = { [weak self] in NSApp.isActive && self?.away == false }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Focus.shared.check() }
         awake.start()
         if KeyTap.allowed() {
             startKeyTap()
@@ -328,6 +364,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// Starts the guest: a control socket of its own for each boot, the
     /// displays as they are now, and in the bundle the disk and network.
     func boot() {
+        display.newBoot()
         do {
             control = try Control()
         } catch {
@@ -335,9 +372,11 @@ final class App: NSObject, NSApplicationDelegate {
         }
         bootedAt = Date()
         bootedWith = MachineSettings()
-        settings?.model.booted = bootedWith
+        library?.model.settings?.booted = bootedWith
+        agentUp = false
         // underlayd's exit, not the socket closing, ends or restarts a boot.
         control.serve(onOpen: { [weak self] in
+            DispatchQueue.main.async { self?.agentUp = true }
             self?.sendNotches()
             self?.power.resend()
             self?.prefs.resend()
@@ -352,7 +391,7 @@ final class App: NSObject, NSApplicationDelegate {
             if kind == Proto.Kind.bridge.rawValue { Bridge.receive(payload) }
         }) {}
         Bridge.send = { [weak self] data in self?.control.send(data) }
-        DiskLock.shared.show = { [weak self] in self?.showSettings(tab: 0) }
+        DiskLock.shared.show = { [weak self] in self?.showLibrary(tab: .resources) }
         _ = Media.shared
 
         // Launching is asking for Linux: it has a display to come up on.
@@ -373,10 +412,22 @@ final class App: NSObject, NSApplicationDelegate {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 do {
                     try Bundled.prepareDisk()
-                    let (net, sock) = try Bundled.startNetwork()
+                    let net: Process?, sock: URL, bridge: String?
+                    if let nic = Machines.current.bridgeInterface {
+                        guard let path = LAN.available[nic] else {
+                            throw NSError(domain: "Underlay", code: 1, userInfo: [
+                                NSLocalizedDescriptionKey: "The bridge for \(nic) is unavailable. Select the shared network in Resources."
+                            ])
+                        }
+                        (net, sock, bridge) = (nil, try Bundled.networkPath(), path)
+                    } else {
+                        (net, sock) = try Bundled.startNetwork()
+                        bridge = nil
+                    }
                     DispatchQueue.main.async {
-                        self?.watchNetwork(net)
-                        self?.startVM(Bundled.underlaydArguments(net: sock) + vmArgs)
+                        self?.execSocket = sock.deletingLastPathComponent().appendingPathComponent("exec.sock")
+                        if let net { self?.watchNetwork(net) }
+                        self?.startVM(Bundled.underlaydArguments(net: sock, bridge: bridge) + vmArgs)
                     }
                 } catch {
                     DispatchQueue.main.async { self?.fail("\(error.localizedDescription)") }
@@ -398,8 +449,7 @@ final class App: NSObject, NSApplicationDelegate {
             NSLog("Underlay: underlayd exited with %d", proc.terminationStatus)
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.webcamSocket = nil
-                self.refreshWebcam()
+                CameraSharing.shared.detach()
                 if self.restarting, !self.stopping {
                     self.restarting = false
                     self.reboot()
@@ -425,21 +475,9 @@ final class App: NSObject, NSApplicationDelegate {
         }
         do { try p.run() } catch { fail("starting \(options.underlayd): \(error.localizedDescription)") }
         vm = p
-        webcamSocket = arguments.firstIndex(of: "--webcam").flatMap { index in
-            arguments.dropFirst(index + 1).first
+        if options.bundled, let index = arguments.firstIndex(of: "--webcam"), arguments.indices.contains(index + 1) {
+            CameraSharing.shared.attach(machine: Machines.current.id, endpoint: WebcamEndpoint(path: arguments[index + 1], process: p))
         }
-        settings?.model.cameraRelayAvailable = webcamSocket != nil
-        refreshWebcam()
-    }
-
-    func refreshWebcam() {
-        guard Machines.current.shareCamera == true, !stopping, !restarting,
-              !sleep.manual, !macSleeping, macSessionActive, let vm, vm.isRunning, let webcamSocket,
-              AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
-            webcam.useEndpoint(nil)
-            return
-        }
-        webcam.useEndpoint(WebcamEndpoint(path: webcamSocket, process: vm))
     }
 
     /// Tells the guest, through its agent, which part of each scanout the
@@ -565,7 +603,10 @@ final class App: NSObject, NSApplicationDelegate {
     /// stops at the edge of its outputs; pushed on against an edge with a
     /// display of macOS's behind it, the pointer goes over to macOS there.
     func pointerMoved(dx: CGFloat, dy: CGFloat) {
-        guard mixed, capture.on, !options.windowed else { return }
+        Touch.shared.presence()
+        guard capture.on, !options.windowed else { return }
+        if pushedAtTop(dx: dx, dy: dy) { return }
+        guard mixed else { return }
         guard let w = cursorWindow(), let hot = w.view.overlay.hotSpot() else { return }
         let picture = w.view.tiles.rect(in: w.view.bounds)
         // The view's y grows upwards; an event's dy grows downwards.
@@ -726,6 +767,12 @@ final class App: NSObject, NSApplicationDelegate {
         return events.contains { $0.type == 2 && [6, 8, 11, 12].contains($0.code) }
     }
 
+    func reattachLinks(_ slot: Int) {
+        guard let view = windows[slot]?.view else { return }
+        pacers[slot]?.attach(to: view)
+        display.trace.attach(slot, to: view)
+    }
+
     func open(_ slot: Int, on screen: NSScreen) {
         let input = InputTranslator(scanout: slot) { [weak self] device, events in
             self?.sendInput(device, events)
@@ -738,10 +785,12 @@ final class App: NSObject, NSApplicationDelegate {
         win.view.overlay.show(capture.on)
         display.setLayer(win.view.tiles, pacer: pacer, overlay: win.view.overlay, for: UInt32(slot))
         windows[slot] = win
+        win.view.onRateChange = { [weak self] in self?.reattachLinks(slot) }
+        display.trace.attach(slot, to: win.view)
         showHUD(slot)
         // Not while on macOS: showing a window would bring the app back.
         // Coming back to Linux shows every one of them.
-        if !NSApp.isHidden { win.makeKeyAndOrderFront(nil) }
+        if !away, !NSApp.isHidden { win.makeKeyAndOrderFront(nil) }
     }
 
     /// The stutter figures over a screen, as the "hud" default says.
@@ -752,6 +801,8 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func close(_ slot: Int) {
+        windows[slot]?.view.onRateChange = nil
+        display.trace.detach(slot)
         display.setLayer(nil, for: UInt32(slot))
         pacers.removeValue(forKey: slot)?.stop()
         windows[slot]?.close()
@@ -792,7 +843,7 @@ final class App: NSObject, NSApplicationDelegate {
             hideEscape()
             NSApp.hide(nil)
         case 0x2B:
-            showSettings()
+            showLibrary(settings: true)
         case 0x01:
             suspendGuest()
         case 0x0F:
@@ -827,15 +878,24 @@ final class App: NSObject, NSApplicationDelegate {
                     self.network = nil
                     return
                 }
-                DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(failures)) { [weak self] in
-                    guard let (net, _) = try? Bundled.startNetwork() else {
-                        DispatchQueue.main.async { self?.network = nil }
-                        NSLog("Underlay: could not restart gvproxy")
-                        return
-                    }
-                    DispatchQueue.main.async {
-                        guard let self, !self.stopping, self.vm?.isRunning == true else { net.terminate(); return }
-                        self.watchNetwork(net, failures: failures)
+                DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(max(1, failures))) { [weak self] in
+                    guard let self, self.network === proc, !self.stopping, self.vm?.isRunning == true else { return }
+                    DispatchQueue.global().async { [weak self] in
+                        guard let (net, _) = try? Bundled.startNetwork() else {
+                            DispatchQueue.main.async { if self?.network === proc { self?.network = nil } }
+                            NSLog("Underlay: could not restart gvproxy")
+                            return
+                        }
+                        DispatchQueue.main.async {
+                            guard let self, self.network === proc, !self.stopping, self.vm?.isRunning == true else { net.terminate(); return }
+                            self.watchNetwork(net, failures: failures)
+                            Bridge.post("network-ready", [])
+                            // A transmit during startup may have hit libkrun's
+                            // one-second reconnect backoff.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                                if self?.network === net, net.isRunning { Bridge.post("network-wake", []) }
+                            }
+                        }
                     }
                 }
             }
@@ -849,12 +909,17 @@ final class App: NSObject, NSApplicationDelegate {
         if network?.isRunning == true { network?.terminate() }
         network = nil
         boot()
+        if library?.model.setup?.phase == .firstBoot {
+            library?.model.setup?.boot = .booting
+            watchFirstBoot()
+        }
     }
 
     func stop() {
+        keepPicture()
+        CameraSharing.shared.detach()
         stopping = true
         restarting = false
-        refreshWebcam()
         control.send(Proto.stop())
         // Give the guest time to power off, then make sure.
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.vm?.terminate() }
@@ -870,8 +935,8 @@ final class App: NSObject, NSApplicationDelegate {
         } else {
             NSApp.activate()
             let alert = NSAlert()
-            alert.messageText = "The guest is already running"
-            alert.informativeText = "Another program is using the guest's disk. Quit it, then open Underlay again."
+            alert.messageText = "This machine is already running"
+            alert.informativeText = "Another program is using its disk. Quit that program, then open Underlay again."
             alert.runModal()
         }
         vmGone()
@@ -899,7 +964,7 @@ final class App: NSObject, NSApplicationDelegate {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "Linux stopped unexpectedly"
-        var text = "The virtual machine ended with \(how). Its disk is as it was at that moment, like a computer that lost power."
+        var text = "The virtual machine exited with \(how). As after a power cut, anything not yet saved to disk is lost."
         if options.bundled, let log = try? String(contentsOf: Bundled.underlaydLog, encoding: .utf8) {
             let tail = log.split(separator: "\n").suffix(6).joined(separator: "\n")
             if !tail.isEmpty { text += "\n\n" + tail }
@@ -921,15 +986,19 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The guest has ended. With the library showing, the app opens again
+    /// on it, for another start; else the guest's end is the app's.
     func vmGone() {
         if vm?.isRunning == true { vm?.terminate() }
         if network?.isRunning == true { network?.terminate() }
+        if !quitting, !openAgain, options.bundled, library?.isVisible == true { openAgain = true }
+        vm = nil
         NSApp.terminate(nil)
     }
 
-    /// A click on the Dock's icon while the settings show: back to Linux.
+    /// A click on the Dock's icon: the library if it shows, else Linux.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if away { goToLinux() }
+        if library?.isVisible == true { library?.window.makeKeyAndOrderFront(nil) } else if away { goToLinux() }
         return true
     }
 
@@ -940,6 +1009,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let vm, vm.isRunning else { return .terminateNow }
+        quitting = !openAgain
         stop()
         return .terminateCancel
     }

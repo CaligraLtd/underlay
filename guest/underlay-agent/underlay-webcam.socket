@@ -1,3 +1,4 @@
+# Adapted from Robert Borg, seg6/underlay PR #5 (76d2ad8), GPL-3.0-only.
 [Unit]
 Description=Underlay guest camera socket
 

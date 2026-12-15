@@ -19,6 +19,11 @@ let package = Package(
                 "-Xlinker", "__info_plist", "-Xlinker", Context.packageDirectory + "/Info.plist",
             ])]
         ),
+        .executableTarget(
+            name: "underlay-usb", path: "Sources/UnderlayUSB",
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .testTarget(name: "USBTests", dependencies: ["underlay-usb"]),
         .testTarget(name: "UnderlayTests", dependencies: ["Underlay"]),
     ]
 )

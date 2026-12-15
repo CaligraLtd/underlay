@@ -12,7 +12,7 @@ post_install() {
 }
 
 post_upgrade() {
-    if (( $(vercmp "$2" 0.1.0-17) < 0 )); then
+    if (( $(vercmp "$2" 0.1.0-22) < 0 )); then
         systemctl disable --now underlay-webcam.service >/dev/null 2>&1 || true
         enable_webcam_socket
     fi

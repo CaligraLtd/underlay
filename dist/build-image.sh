@@ -10,6 +10,9 @@
 # PKGDIR holds the packages to install (linux-underlay, underlay-guest).
 # CONFDIR, if given, is copied to the share as it is: image.conf, and
 # customize.sh with whatever it needs (see guest/image/build-image.sh).
+# An image.conf with DISTRO= makes another distribution's image instead
+# (guest/image/import-image.sh), and what the app needs to boot it is
+# left beside the disk as disk.img.conf.
 # The VM's network comes from gvproxy (GVPROXY, or the one vendor/build.sh
 # builds).
 set -euo pipefail
@@ -29,12 +32,14 @@ gvproxy=${GVPROXY:-$root/target/vendor/prefix/bin/gvproxy}
 underlayd=${UNDERLAYD:-$root/target/release/underlayd}
 
 work=$(mktemp -d)
-trap 'kill $gv 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -z "${gv:-}" ] || kill "$gv" 2>/dev/null || true; rm -rf "$work"' EXIT
 mkdir "$work/share" "$work/share/pkgs"
 cp "$pkgs"/*.pkg.tar.* "$work/share/pkgs/"
 rm -f "$work"/share/pkgs/*-headers-*
 [ -n "$conf" ] && cp -R "$conf"/. "$work/share/"
-cp "$root/guest/image/build-image.sh" "$work/share/build-image.sh"
+cp "$root/guest/image/build-image.sh" "$root/guest/image/import-image.sh" "$work/share/"
+cp -R "$root/guest/image/keys" "$work/share/keys"
+"$root/guest/kit/build.sh" "$pkgs" "$work/share/kit" "$kernel" >/dev/null
 
 # No port forwards: the build needs none, and they would clash with a VM
 # already running.
@@ -59,4 +64,5 @@ if ! grep -q "underlay-image: done" "$console" 2>/dev/null; then
     rm -f "$out"
     exit 1
 fi
+[ -f "$work/share/machine.conf" ] && cp "$work/share/machine.conf" "$out.conf"
 echo "built $out"

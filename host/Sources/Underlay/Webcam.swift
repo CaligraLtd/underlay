@@ -1,3 +1,4 @@
+// Adapted from Robert Borg, seg6/underlay PR #5 (76d2ad8), GPL-3.0-only.
 import AVFoundation
 import Darwin
 import Foundation
@@ -316,7 +317,7 @@ final class Webcam: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 }
 
 /// Packs full-range BT.601 NV12 without the Core Video row padding.
-private final class WebcamFramePacker {
+final class WebcamFramePacker {
     let transfer: VTPixelTransferSession
     let frame: CVPixelBuffer
 

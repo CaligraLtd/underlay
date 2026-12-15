@@ -1,0 +1,8 @@
+; What Underlay's agent needs of SELinux's stock policy (Fedora's
+; "targeted") beyond running as an ordinary unconfined service: a command
+; from the Mac (the underlay command) runs as a service of its own, which
+; systemd-run asks systemd for, handing over the pipes the command reads
+; and writes. The agent made them, and neither the system bus nor systemd
+; may otherwise pass on a pipe of an unconfined service's.
+(allow system_dbusd_t unconfined_service_t (fifo_file (read write getattr)))
+(allow init_t unconfined_service_t (fifo_file (read write getattr ioctl)))

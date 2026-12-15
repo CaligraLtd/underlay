@@ -3,8 +3,9 @@
 # command as helpers, the
 # vendored libraries with every non-system library they load, the Vulkan
 # driver's manifest, the guest image packed for first run, our guest
-# packages as a pacman repository the guest updates from, and Metal shader
-# sources to compile at start. Signed ad hoc; a release signs again with a
+# packages as a pacman repository the guest updates from and as the kit a
+# guest that is not Arch takes them from, and Metal shader sources to
+# compile at start. Signed ad hoc; a release signs again with a
 # Developer ID.
 #
 #   dist/bundle.sh [-i disk.img | -k Image -b builder.img] [-p packages-dir]
@@ -14,7 +15,7 @@
 # the bundle, some 500 MB of it. -k and -b put the image builder there
 # instead (the kernel and guest/image/make-builder.sh's initramfs), and the
 # app builds the image on first run from the network, with the packages of
-# -p. With neither the bundle only runs with arguments. Without -p the guest
+# -p: Arch from its tarball, the other distributions from their own images. With neither the bundle only runs with arguments. Without -p the guest
 # keeps the packages it has. -s takes a shader log (underlayd --shader-log) gathered
 # with the same Mesa; without it a new install compiles shaders as it
 # meets them.
@@ -30,6 +31,7 @@ rm -rf "$app"
 c=$app/Contents
 mkdir -p "$c/MacOS" "$c/Helpers" "$c/Frameworks" "$c/Resources/vulkan"
 
+cp "$root/host/.build/release/underlay-usb" "$c/Helpers/"
 cp "$root/host/.build/release/Underlay" "$c/MacOS/Underlay"
 cp "$root/target/release/underlayd" "$root/target/release/underlay" "$prefix/bin/gvproxy" "$c/Helpers/"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
@@ -55,12 +57,15 @@ cat > "$c/Info.plist" <<EOF
 </plist>
 EOF
 
-# The icon, and the logo by itself for the menu bar.
+# The icon, and Tux by himself for the menu bar.
 iconset=$(mktemp -d)/AppIcon.iconset
-swift "$root/dist/icon/icon.swift" "$root/dist/icon/archlinux-logo.svg" "$iconset"
+swift "$root/dist/icon/icon.swift" "$root/dist/icon/tux.svg" "$iconset"
 iconutil -c icns "$iconset" -o "$c/Resources/AppIcon.icns"
 rm -rf "$(dirname "$iconset")"
-cp "$root/dist/icon/archlinux-logo.svg" "$c/Resources/logo.svg"
+cp "$root/dist/icon/tux.svg" "$c/Resources/logo.svg"
+# Each distribution's logo, where the app has one; Tux stands for the rest.
+mkdir -p "$c/Resources/distros"
+cp "$root"/dist/distros/*.svg "$c/Resources/distros/"
 
 # Libraries: the vendored ones and, transitively, whatever they load from
 # outside the system, each referred to as @rpath/<name>.
@@ -151,7 +156,13 @@ if not sdks:
 if sdks:
     have = {"dyld_stub_binder"}
     for t in glob.glob(sdks[-1] + "/usr/lib/system/*.tbd") + [sdks[-1] + "/usr/lib/libSystem.B.tbd"]:
-        have |= set(re.findall(r"[\s\[,'\"](_[\w$.]+)", open(t, errors="ignore").read()))
+        exports = open(t, errors="ignore").read()
+        have |= set(re.findall(r"[\s\[,'\"](_[\w$.]+)", exports))
+        # Text-based stubs list Objective-C classes by name. nm shows
+        # the runtime symbols for those same classes in Swift helpers.
+        for group in re.findall(r"objc-classes:\s*\[([^]]*)\]", exports):
+            for name in re.findall(r"[\w$.]+", group):
+                have.update(["_OBJC_CLASS_$_" + name, "_OBJC_METACLASS_$_" + name])
     bad = []
     for p in [os.path.join(fw, b) for b in names.values()] + glob.glob(os.path.join(contents, "Helpers", "*")):
         out = subprocess.run(["nm", "-m", "-u", p], capture_output=True, text=True).stdout
@@ -188,7 +199,23 @@ if [ -n "$kernel$builder" ]; then
     mkdir -p "$c/Resources/builder"
     "$c/MacOS/Underlay" --pack-image "$kernel" "$c/Resources/builder/Image.lzfse"
     cp "$builder" "$c/Resources/builder/builder.img"
-    cp "$root/guest/image/build-image.sh" "$c/Resources/builder/build-image.sh"
+    cp "$root/guest/image/build-image.sh" "$root/guest/image/import-image.sh" "$c/Resources/builder/"
+    cp -R "$root/guest/image/keys" "$c/Resources/builder/keys"
+    # What a guest that is not Arch has of ours, and the kernel's modules.
+    echo "guest kit from $packages"
+    "$root/guest/kit/build.sh" "$packages" "$c/Resources/kit" "$kernel"
+    # The app boots the kernel of -k with the modules of -p's package: a
+    # guest whose kernel has none of its modules has no display and no agent.
+    release=$(cat "$c/Resources/kit/release")
+    grep -aq "Linux version $release " "$kernel" || {
+        echo "$kernel is not the kernel of $packages ($release)" >&2; exit 1; }
+    # The installer loads its network driver from its own modules: of
+    # another release, it has no network and no download succeeds.
+    zstd -dqc < <(python3 -c '
+import sys; d = open(sys.argv[1], "rb").read(); i = d.find(b"TRAILER!!!") + 10
+while d[i] == 0: i += 1
+sys.stdout.buffer.write(d[i:])' "$builder") | cpio -it 2>/dev/null | grep -q "^usr/lib/modules/$release/" || {
+        echo "$builder does not hold the modules of $release" >&2; exit 1; }
 fi
 
 if [ -n "$packages" ]; then
@@ -210,7 +237,7 @@ fi
 # new app to it each time, one signed with the same certificate is not.
 sign=(-s "${SIGN_IDENTITY:--}" -f)
 [ -n "${SIGN_KEYCHAIN:-}" ] && sign+=(--keychain "$SIGN_KEYCHAIN")
-for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay"; do
+for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay" "$c/Helpers/underlay-usb"; do
     codesign "${sign[@]}" "$f"
 done
 codesign "${sign[@]}" --entitlements "$root/dist/underlayd.entitlements" "$c/Helpers/underlayd"

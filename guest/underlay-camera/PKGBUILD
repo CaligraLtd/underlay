@@ -1,0 +1,35 @@
+# v4l2loopback integration and fresh-frame fix adapted from Robert Borg,
+# seg6/underlay PR #5 at 76d2ad8. Bump pkgrel with every kernel revision.
+pkgname=underlay-camera
+pkgver=0.15.4
+pkgrel=1
+_kernel=7.3.8-13
+pkgdesc="On-demand camera loopback for Underlay"
+arch=('aarch64')
+url="https://github.com/v4l2loopback/v4l2loopback"
+license=('GPL-2.0-or-later' 'GPL-3.0-only')
+depends=("linux-underlay=$_kernel" 'underlay-agent>=0.1.0-22')
+makedepends=("linux-underlay-headers=$_kernel" 'git' 'kmod')
+options=('!strip' '!lto')
+source=("v4l2loopback-$pkgver.tar.gz::https://codeload.github.com/v4l2loopback/v4l2loopback/tar.gz/refs/tags/v$pkgver"
+        'fresh-frame.patch')
+sha256sums=('21a17702648aa6a937b88a93bd71ef9f547815ead28719cafcfcc247396643dc'
+            '7ab5c24450ba8a5c7a8e1f21839bc4250ac128e09d7925cf68bf6c27dc61d89e')
+
+prepare() {
+    git -C "$srcdir/v4l2loopback-$pkgver" apply "$srcdir/fresh-frame.patch"
+}
+
+build() {
+    local release=$_kernel-underlay-ARCH
+    local headers=${KDIR:-/usr/lib/modules/$release/build}
+    [[ $(<"$headers/include/config/kernel.release") == "$release" ]] || return 1
+    unset LDFLAGS
+    make -C "$headers" M="$srcdir/v4l2loopback-$pkgver" modules
+    [[ $(modinfo -F vermagic "$srcdir/v4l2loopback-$pkgver/v4l2loopback.ko") == "$release "* ]] || return 1
+}
+
+package() {
+    install -Dm644 "$srcdir/v4l2loopback-$pkgver/v4l2loopback.ko" \
+        "$pkgdir/usr/lib/modules/$_kernel-underlay-ARCH/updates/underlay/v4l2loopback.ko"
+}

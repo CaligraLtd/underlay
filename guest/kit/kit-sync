@@ -1,0 +1,61 @@
+#!/bin/sh
+# Brings this guest up to the app that started it, early in the boot. The
+# app boots its own kernel and shares, read-only as the virtio-fs tag
+# underlay-kit, what goes with it (guest/kit/build.sh):
+#
+#   release           the kernel's release, as uname -r gives it
+#   modules.tar.gz    its modules, usr/lib/modules/RELEASE
+#   root.tar.gz       the agent and Underlay's settings, from /
+#   install           puts root.tar.gz in place (guest/kit/install)
+#   version           changes whenever any of these does
+#
+# install unpacks the modules when the disk lacks them, before udev looks
+# for any, and the rest when the version is not the one installed last.
+# Then the root file system is grown into a disk the app has made larger.
+# Without the share (a kernel booted by hand) nothing is installed.
+set -u
+kit=/run/underlay/kit
+
+say() { echo "underlay-kit: $*"; }
+
+grow() {
+    src=$(findmnt -no SOURCE /) || return 0
+    dev=${src%%\[*}
+    name=${dev#/dev/}
+    [ -e "/sys/class/block/$name" ] || return 0
+    if [ -e "/sys/class/block/$name/partition" ]; then
+        n=$(cat "/sys/class/block/$name/partition")
+        disk=$(basename "$(readlink -f "/sys/class/block/$name/..")")
+        end=$(( $(cat "/sys/class/block/$name/start") + $(cat "/sys/class/block/$name/size") ))
+        total=$(cat "/sys/class/block/$disk/size")
+        # Only the last partition can grow, and only by more than the
+        # table's own copy at the end of the disk takes (16 MiB here).
+        for p in /sys/class/block/"$disk"/*/start; do
+            [ "$(cat "$p")" -ge "$end" ] && return 0
+        done
+        [ $(( total - end )) -gt 32768 ] || return 0
+        say "growing /dev/$name into the disk"
+        # Not growpart, where there is one: it waits for udev, which
+        # starts after this.
+        echo ", +" | sfdisk --force --no-reread --no-tell-kernel -N "$n" "/dev/$disk" >/dev/null 2>&1
+        partx -u -n "$n" "/dev/$disk" >/dev/null 2>&1
+    fi
+    case $(findmnt -no FSTYPE /) in
+        ext4) resize2fs "$dev" >/dev/null 2>&1 ;;
+        btrfs) btrfs filesystem resize max / >/dev/null 2>&1 ;;
+        xfs) xfs_growfs / >/dev/null 2>&1 ;;
+    esac
+    return 0
+}
+
+status=0
+mkdir -p "$kit"
+if mount -t virtiofs -o ro underlay-kit "$kit" 2>/dev/null; then
+    if ! sh "$kit/install" "$kit"; then
+        say "installation failed, will retry at next boot"
+        status=1
+    fi
+    umount "$kit"
+fi
+grow
+exit "$status"

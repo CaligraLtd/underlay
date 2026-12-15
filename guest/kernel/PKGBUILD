@@ -9,8 +9,7 @@ _srcname=linux-7.3
 _kernelname=${pkgbase#linux}
 _desc="Underlay guest (Arch Linux ARM linux-aarch64 with virtio changes)"
 pkgver=7.3.8
-pkgrel=12
-_loopbackver=0.15.4
+pkgrel=13
 arch=('aarch64')
 url="http://www.kernel.org/"
 license=('GPL-2.0-only')
@@ -18,7 +17,6 @@ makedepends=('xmlto' 'docbook-xsl' 'kmod' 'inetutils' 'bc' 'git' 'python')
 options=('!strip')
 source=("https://www.kernel.org/pub/linux/kernel/v7.x/${_srcname}.tar.xz"
         "https://www.kernel.org/pub/linux/kernel/v7.x/patch-${pkgver}.xz"
-        "v4l2loopback-${_loopbackver}.tar.gz::https://codeload.github.com/v4l2loopback/v4l2loopback/tar.gz/refs/tags/v${_loopbackver}"
         '0001-arm64-dts-rockchip-disable-pwm0-on-rk3399-firefly.patch'
         '0002-pps-Compatibility-hack-should-be-X86-specific.patch'
         '0003-Revert-arm64-dts-rockchip-Move-rk3568-PCIe3-MSI-to-u.patch'
@@ -29,13 +27,13 @@ source=("https://www.kernel.org/pub/linux/kernel/v7.x/${_srcname}.tar.xz"
         '0103-power-supply-the-power-supplies-of-an-Underlay-host.patch'
         '0104-drm-virtio-keep-a-blob-s-damage-across-page-flips.patch'
         '0105-drm-virtio-scan-out-alpha-and-RGBA-ordered-framebuffers.patch'
-        '0106-v4l2loopback-wait-for-a-fresh-camera-frame.patch'
+        '0106-drm-virtio-round-a-blob-s-size-up-to-the-host-s-alignment.patch'
+        '0107-drm-virtio-time-a-host-paced-flip-when-the-host-shows-it.patch'
         'config'
         'underlay.config'
         'linux.preset')
 sha256sums=('87363c24f10e06321eb362765521094e94471f6bff8bce2d6b3e40f39f004953'
             '3ae93412aa342bc40fe1bc372308c435505c01b2e266b73c01f55d2ef801523c'
-            '21a17702648aa6a937b88a93bd71ef9f547815ead28719cafcfcc247396643dc'
             '3cc4e31aef52c091b86609f2750069cad44a089c3b9228585d2375b72967d076'
             'b0ac7e7828601b034c5f82cf5d0bf7a0fdc67fc79644fc4ebd2ac20c167c13a7'
             '9b7bbd201e08602a829fb1293541764863dddcc4f046e5befd801a9af78ca9e9'
@@ -46,13 +44,13 @@ sha256sums=('87363c24f10e06321eb362765521094e94471f6bff8bce2d6b3e40f39f004953'
             'ab19842d87378a47e39098695072b3076038bd47c70530ed7bd7e0ae298c036f'
             'd516eb009e0940e97952094a2f07e98aac517b1d1b67345c6b009a3deeecb3c8'
             '3d24921a5b6036e698eb4478f4b523ffccec8953ed83de3d7f5a51a10c5edadd'
-            '7ab5c24450ba8a5c7a8e1f21839bc4250ac128e09d7925cf68bf6c27dc61d89e'
+            '2369cb599c97a01dfe96d29e58004bec1aa1d2fa6b27ab5114157cc1d2c9b55d'
+            'd78725036cb226e559b8af33951f77be164a85c396f0d9cd9a20edf4fe745340'
             'ab18532b33f0d93b1b2ee2a9eaa97406eb06b3bf9c226a015808489f329d3897'
-            '9f44b9d38e9e1758a233985d2f7e39c3cce2b67ef5fbfc05a81e12141a942730'
+            'a9d7f94718d09b31c50ed02c05e2d2fa143d043b4c7a2124e072cf721f23f3aa'
             '73fdca55e375b3f44831b010242a0c28dd389d8085c06abb4b5d75b2ed4c2372')
 
 prepare() {
-  git -C "$srcdir/v4l2loopback-${_loopbackver}" apply "$srcdir/0106-v4l2loopback-wait-for-a-fresh-camera-frame.patch"
   cd $_srcname
 
   echo "Setting version..."
@@ -77,6 +75,8 @@ prepare() {
   git apply ../0103-power-supply-the-power-supplies-of-an-Underlay-host.patch
   git apply ../0104-drm-virtio-keep-a-blob-s-damage-across-page-flips.patch
   git apply ../0105-drm-virtio-scan-out-alpha-and-RGBA-ordered-framebuffers.patch
+  git apply ../0106-drm-virtio-round-a-blob-s-size-up-to-the-host-s-alignment.patch
+  git apply ../0107-drm-virtio-time-a-host-paced-flip-when-the-host-shows-it.patch
 
   cat "${srcdir}/config" > ./.config
   scripts/kconfig/merge_config.sh -m .config "${srcdir}/underlay.config"
@@ -98,7 +98,7 @@ build() {
   # build!
   unset LDFLAGS
   make ${MAKEFLAGS} Image Image.gz modules
-  make ${MAKEFLAGS} M="$srcdir/v4l2loopback-${_loopbackver}" modules
+  # Generate device tree blobs with symbols to support applying device tree overlays in U-Boot
 }
 
 _package() {
@@ -123,8 +123,6 @@ _package() {
 
   echo "Installing modules..."
   make INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 DEPMOD=/doesnt/exist modules_install
-  make M="$srcdir/v4l2loopback-${_loopbackver}" INSTALL_MOD_PATH="$pkgdir/usr" \
-    INSTALL_MOD_DIR=updates/underlay INSTALL_MOD_STRIP=1 DEPMOD=/doesnt/exist modules_install
 
   # remove build link
   rm "$modulesdir"/build

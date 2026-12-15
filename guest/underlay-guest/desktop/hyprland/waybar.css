@@ -22,3 +22,11 @@ window#waybar {
 }
 .modules-left { margin-left: 8px; }
 .modules-right { margin-right: 14px; }
+#custom-apps {
+    color: #35b4f0;
+    font-weight: bold;
+    padding: 0 6px;
+}
+#custom-apps:hover, #custom-terminal:hover {
+    color: white;
+}

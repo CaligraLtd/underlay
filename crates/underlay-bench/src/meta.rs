@@ -1,6 +1,7 @@
 //! What every result carries: which machine, which macOS, which build of
 //! ours, and what the machine was running on when it was measured.
 
+use std::path::Path;
 use std::process::Command;
 
 use serde::Serialize;
@@ -15,6 +16,8 @@ pub struct Meta {
     pub machine: Machine,
     pub macos: Macos,
     pub app_commit: String,
+    /// The app's packaged kit is distinct from the guest actually running.
+    pub bundled_kit: Option<Kit>,
     pub image_version: Option<String>,
     pub power: Power,
 }
@@ -66,6 +69,52 @@ pub fn power_source() -> String {
     }
 }
 
+#[derive(Debug, Serialize)]
+pub struct Kit {
+    kernel: String,
+    agent: String,
+    guest: String,
+    sha256: String,
+}
+
+fn parse_kit(release: &str, version: &str) -> Option<Kit> {
+    let mut lines = version.lines();
+    let fields = lines.next()?.split_whitespace().collect::<Vec<_>>();
+    let [agent, guest, kernel] = fields.as_slice() else {
+        return None;
+    };
+    let hash = lines.next()?;
+    if *kernel != release.trim()
+        || !agent.starts_with("underlay-agent-")
+        || !guest.starts_with("underlay-guest-")
+        || hash.len() != 64
+        || !hash.bytes().all(|b| b.is_ascii_hexdigit())
+        || lines.next().is_some()
+    {
+        return None;
+    }
+    Some(Kit {
+        kernel: (*kernel).into(),
+        agent: (*agent).into(),
+        guest: (*guest).into(),
+        sha256: hash.into(),
+    })
+}
+
+fn bundled_kit() -> Option<Kit> {
+    // Never infer the benchmark target from another installed copy.
+    let app = std::env::var_os("UNDERLAY_BENCH_APP")?;
+    let kit = Path::new(&app).join("Contents/Resources/kit");
+    let read = |file: &str| std::fs::read_to_string(kit.join(file)).ok();
+    let parsed = read("release")
+        .zip(read("version"))
+        .and_then(|(r, v)| parse_kit(&r, &v));
+    if parsed.is_none() {
+        eprintln!("missing or inconsistent kit metadata at {}", kit.display());
+    }
+    parsed
+}
+
 pub fn collect(image_version: Option<String>) -> Meta {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -92,10 +141,25 @@ pub fn collect(image_version: Option<String>) -> Meta {
             build: output("/usr/bin/sw_vers", &["-buildVersion"]),
         },
         app_commit: if dirty { format!("{commit}-dirty") } else { commit },
+        bundled_kit: bundled_kit(),
         image_version,
         power: Power {
             source: power_source(),
             battery: battery::read(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kit_requires_matching_release_and_digest() {
+        let version = format!("underlay-agent-1 underlay-guest-1 7-underlay\n{}\n", "a".repeat(64));
+        assert_eq!(parse_kit("7-underlay\n", &version).unwrap().kernel, "7-underlay");
+        assert!(parse_kit("old", &version).is_none());
+        assert!(parse_kit("7-underlay", &version[..version.len() - 2]).is_none());
+        assert!(parse_kit("7-underlay", &version.replace('a', "g")).is_none());
     }
 }

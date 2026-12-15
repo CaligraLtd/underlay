@@ -4,7 +4,8 @@
 //! where that is all the compositor has) and writes each new copy to stdout
 //! as [`Clip`] chunks; the chunks it reads on stdin, the Mac's copies, it
 //! makes the session's selection. No window, no focus: data-control is how
-//! clipboard managers work.
+//! clipboard managers work. GNOME has neither protocol: there the helper
+//! does the same through Xwayland (see `xselection`).
 //!
 //! One representation per copy: a PNG if the copy has one, else UTF-8 text.
 //! A selection this helper set itself carries [`OURS`] and is not sent
@@ -31,7 +32,7 @@ const OURS: &str = "application/x-underlay-from-host";
 pub const TEXT: &str = "text/plain;charset=utf-8";
 pub const PNG: &str = "image/png";
 /// What text is offered as, for Wayland and X clients alike.
-const TEXT_TYPES: [&str; 5] = [TEXT, "UTF8_STRING", "text/plain", "STRING", "TEXT"];
+pub const TEXT_TYPES: [&str; 5] = [TEXT, "UTF8_STRING", "text/plain", "STRING", "TEXT"];
 /// How long a copying client gets to hand over its data.
 const READ_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -86,7 +87,10 @@ fn main_loop() -> Result<()> {
     } else if let Ok(m) = globals.bind(&qh, 1..=2, ()) {
         Manager::Wlr(m)
     } else {
-        bail!("the compositor has no data-control protocol, so no clipboard to share");
+        // GNOME: the same clipboard through Xwayland.
+        drop(queue);
+        drop(conn);
+        return crate::xselection::main_loop();
     };
     let device = match &manager {
         Manager::Ext(m) => Device::Ext(m.get_data_device(&seat, &qh, ())),
@@ -185,7 +189,7 @@ fn read_selection(conn: &Connection, offer: &Offer, types: &[String]) -> Option<
     result
 }
 
-fn send_up(serial: u32, mime: &str, data: &[u8]) -> Result<()> {
+pub fn send_up(serial: u32, mime: &str, data: &[u8]) -> Result<()> {
     let mut out = Vec::new();
     for c in Clip::chunks(serial, mime, data) {
         Msg::Clip(c).encode(&mut out);

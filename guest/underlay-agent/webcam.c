@@ -1,3 +1,4 @@
+// Adapted from Robert Borg, seg6/underlay PR #5 (76d2ad8), GPL-3.0-only.
 // SPDX-License-Identifier: GPL-3.0-only
 #define _GNU_SOURCE
 #include <dirent.h>

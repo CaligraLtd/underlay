@@ -13,34 +13,36 @@ the harness described in [benchmarking.md](benchmarking.md).
 **Platform**
 
 1. [The guest is stock Arch Linux ARM, booted by EFI](#the-guest-is-stock-arch-linux-arm-booted-by-efi)
-2. [The platform exposes standard Linux interfaces only](#the-platform-exposes-standard-linux-interfaces-only)
-3. [The VMM is built on libkrun 1.19](#the-vmm-is-built-on-libkrun-119)
-4. [A guest agent handles what no device covers](#a-guest-agent-handles-what-no-device-covers)
-5. [The desktop is installed at first run](#the-desktop-is-installed-at-first-run)
+2. [Other distributions run their own image on the app's kernel](#other-distributions-run-their-own-image-on-the-apps-kernel)
+3. [The platform exposes standard Linux interfaces only](#the-platform-exposes-standard-linux-interfaces-only)
+4. [The VMM is built on libkrun 1.19](#the-vmm-is-built-on-libkrun-119)
+5. [A guest agent handles what no device covers](#a-guest-agent-handles-what-no-device-covers)
+6. [The desktop is installed at first run](#the-desktop-is-installed-at-first-run)
+7. [What Underlay changes in a desktop](#what-underlay-changes-in-a-desktop)
 
 **Graphics**
 
-6. [Vulkan through Venus and KosmicKrisp](#vulkan-through-venus-and-kosmickrisp)
-7. [Frames reach the app as IOSurfaces](#frames-reach-the-app-as-iosurfaces)
-8. [Frame pacing is driven by the Mac's display](#frame-pacing-is-driven-by-the-macs-display)
-9. [Built-in and external displays are both supported](#built-in-and-external-displays-are-both-supported)
+8. [Vulkan through Venus and KosmicKrisp](#vulkan-through-venus-and-kosmickrisp)
+9. [Frames reach the app as IOSurfaces](#frames-reach-the-app-as-iosurfaces)
+10. [Frame pacing is driven by the Mac's display](#frame-pacing-is-driven-by-the-macs-display)
+11. [Built-in and external displays are both supported](#built-in-and-external-displays-are-both-supported)
 
 **Input**
 
-10. [The trackpad is passed through raw](#the-trackpad-is-passed-through-raw)
-11. [The host draws the guest's cursor](#the-host-draws-the-guests-cursor)
-12. [Media keys go to the guest](#media-keys-go-to-the-guest)
+12. [The trackpad is passed through raw](#the-trackpad-is-passed-through-raw)
+13. [The host draws the guest's cursor](#the-host-draws-the-guests-cursor)
+14. [Media keys go to the guest](#media-keys-go-to-the-guest)
 
 **Integration**
 
-13. [The clipboard is synchronised on switching](#the-clipboard-is-synchronised-on-switching)
-14. [Suspend goes through logind](#suspend-goes-through-logind)
-15. [Idle timing belongs to the Mac](#idle-timing-belongs-to-the-mac)
+15. [The clipboard is synchronised on switching](#the-clipboard-is-synchronised-on-switching)
+16. [Suspend goes through logind](#suspend-goes-through-logind)
+17. [Idle timing belongs to the Mac](#idle-timing-belongs-to-the-mac)
 
 **Project**
 
-16. [One Cargo workspace for host and guest](#one-cargo-workspace-for-host-and-guest)
-17. [The harness uses public tools only](#the-harness-uses-public-tools-only)
+18. [One Cargo workspace for host and guest](#one-cargo-workspace-for-host-and-guest)
+19. [The harness uses public tools only](#the-harness-uses-public-tools-only)
 
 ---
 
@@ -71,6 +73,46 @@ from its own EFI system partition.
 seconds but ties the guest's kernel to the app. It remains available for
 kernel development.
 
+## Other distributions run their own image on the app's kernel
+
+**Context.** Fedora, Ubuntu and Debian do not package the kernel the
+platform needs, and each has its own boot loader, initramfs generator and
+update tooling that a replaced kernel would have to be fitted into.
+
+**Decision.** A machine of another distribution is that distribution's
+official cloud image, checked against its published checksums and written
+to the disk as it is, with its own partitions and file systems. The app
+boots its own kernel directly, without firmware or an initramfs, and tells
+it where the image's root is. Underlay's side of the guest (the agent, the
+configuration and the kernel's modules) is the guest kit, a folder the
+app shares read-only. A service early in boot installs it when the app's
+copy differs from the guest's.
+
+**Consequences.**
+
+- The system is the distribution's own: its packages, its updates, its
+  security module (SELinux on Fedora, AppArmor on Ubuntu and Debian). The
+  distribution's kernels are removed, since nothing boots them.
+- The kernel is the app's. A new version of the app brings a new kernel
+  and its modules at the next start, and the two cannot fall out of step.
+- The same path takes a disk image the user already has: whatever Linux
+  is found on it gets the kit and boots on the app's kernel.
+- The kernel carries what every one of them needs built in: SELinux and
+  AppArmor, off unless the machine's kernel arguments ask for one, and
+  virtiofs, so the modules can be fetched before any module is loaded.
+- Disk encryption is not offered there, since the unlock step lives in
+  Arch's initramfs.
+- The desktop is installed by the same `setup-desktop`, from the
+  distribution's own groups: Fedora Workstation or its KDE edition,
+  Ubuntu Desktop or Kubuntu's, GNOME or Plasma on Debian.
+
+**Alternatives.** Packaging the kernel for each distribution (an RPM, a
+deb) and booting by EFI as Arch does would leave the kernel with the
+guest, at the cost of three packaging pipelines and of each
+distribution's boot tooling. Arch itself could move to the kit; it keeps
+its packages because they already work and because pacman updating the
+kernel is what an Arch user expects.
+
 ## The platform exposes standard Linux interfaces only
 
 **Context.** A desktop shell is installed on top of the guest. Adding
@@ -83,7 +125,7 @@ nothing in it names a shell:
 |---|---|
 | Battery and mains power | `power_supply`, read by UPower |
 | Lid | `SW_LID` |
-| Touch ID | PAM, ahead of the password in `sudo` and `polkit-1` |
+| Touch ID | PAM, ahead of the password in `sudo`, `polkit-1` and the screen lockers' services |
 | Notifications | `org.freedesktop.Notifications` |
 | The Mac's media player | MPRIS |
 | Mac applications | Desktop entries |
@@ -146,9 +188,10 @@ first experience. Sound needs a server, and a desktop's network settings
 need NetworkManager.
 
 **Decision.** The image contains no desktop. The first run asks which
-desktop to install (KDE Plasma, Hyprland, GNOME or none), and the guest
-installs it from Arch's repositories on its first boot, together with a
-sound server, NetworkManager, fonts and a browser.
+desktop to install (GNOME, KDE Plasma or none, and Hyprland on Arch),
+and the guest installs it from its distribution's repositories on its
+first boot, together with a sound server, NetworkManager, fonts and a
+browser.
 
 **Alternatives.** Including one desktop in the image would make the
 choice for everyone and would age with the image. Including three would
@@ -168,6 +211,46 @@ triple its size.
   a session that logind classifies as graphical.
 - `setup-desktop` is a convenience. Removing it changes nothing else in
   the platform.
+
+## What Underlay changes in a desktop
+
+**Context.** Underlay runs any desktop, including one on a disk brought
+from elsewhere, and some of what it does changes what those desktops
+meet: displays move between Linux and macOS, the mouse's motion arrives
+already accelerated by macOS, and the person spends time in macOS that
+the desktop sees as idleness. Each desktop has its own settings and its
+own internals for these, and code that reaches into them breaks with the
+desktop's next release.
+
+**Decision.** In order of preference:
+
+1. What Linux is told about the machine is fixed at the device: a
+   display's physical size in its EDID, the Mac's battery as a power
+   supply, page flips paced by the Mac's display.
+2. What follows from Underlay's own behaviour is handled by the agent
+   through interfaces desktops share (an idle inhibitor while Linux does
+   not have the input, logind for suspend), so a brought disk is covered
+   as well as one the app set up.
+3. Where no shared interface exists, the agent speaks to a desktop
+   directly, only to undo what Underlay itself caused, and leaves
+   anything else alone: libinput's flat profile for the mouse, a Plasma
+   panel moved to a screen there is when none is on one.
+4. Settings that follow the Mac (scrolling, the time zone) are applied
+   the same way, and each can be switched off in the app.
+5. Preferences are the person's. A desktop the app sets up gets a
+   starting configuration, written once; a brought disk keeps its own,
+   and what it lacks (a Mesa too old for Venus) is said in the app, not
+   changed on the disk.
+
+**Alternatives.** Patching the desktops would mean carrying our own
+packages of each for every distribution. Doing nothing leaves people to
+find the setting each time (a missing panel, a locked screen on return).
+
+**Consequences.** The direct cases (3) are tied to a desktop's internals
+and are checked when a desktop's new release is tested.
+
+**Reconsider if** a desktop gains a shared interface for one of them, or
+fixes the behaviour itself.
 
 ---
 
@@ -450,8 +533,12 @@ a suspend in the guest puts the Mac to sleep.
 1. A suspend that the guest starts on its own puts the Mac to sleep only
    while the guest has the screen and the keyboard. Otherwise the suspend
    is ended immediately.
-2. The starting configurations of Plasma and GNOME disable their idle
-   timers. Screen dimming, locking and sleep are left to the Mac.
+2. While Linux does not have the input (the app is not in front, or its
+   screens are put away), the agent holds an idle inhibitor in each
+   session, through `org.freedesktop.ScreenSaver` or GNOME's session
+   manager, as a video player would. The desktop does not dim, lock or
+   sleep for time spent in macOS, whichever desktop it is. The starting
+   configurations of Plasma and GNOME also disable their idle timers.
 3. While the guest is in front and has drawn at least twenty frames per
    second for half a minute, the app keeps the Mac's display awake. This
    covers video playback in the guest, which is not input to the Mac.
@@ -459,8 +546,8 @@ a suspend in the guest puts the Mac to sleep.
 **Consequences.** An animation that never ends keeps the display on, as a
 video would. That is the cost of not inspecting each desktop's idle
 inhibitors. Users who want the guest's own timers can enable them in the
-desktop's settings. The first rule prevents them from affecting a Mac
-that is in use.
+desktop's settings; they then count only time spent in Linux. The first
+rule prevents them from affecting a Mac that is in use.
 
 ---
 
