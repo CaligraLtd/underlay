@@ -54,6 +54,9 @@ struct Args {
     /// Use libkrun’s default page reporting for diagnostic comparisons.
     #[arg(long)]
     no_reclaim_memory: bool,
+    /// Expose EL2 to a directly booted kernel. The bundled EFI firmware stalls at EL2.
+    #[arg(long, requires = "kernel")]
+    nested: bool,
     /// Displays, as WIDTHxHEIGHT[@HZ][/WIDTHxHEIGHT mm][,off], one scanout
     /// each in order. The app turns them on and off as screens come and go;
     /// ",off" starts one disconnected. The size in millimetres goes into
@@ -264,6 +267,12 @@ fn main() -> Result<()> {
             "krun_set_vm_config",
             krun::krun_set_vm_config(ctx, args.cpus, args.memory),
         )?;
+        if args.nested {
+            if krun::krun_check_nested_virt() != 1 {
+                bail!("This Mac cannot run nested virtual machines. Turn off nested virtualization in Resources.");
+            }
+            k("krun_set_nested_virt", krun::krun_set_nested_virt(ctx, true))?;
+        }
         if !args.no_reclaim_memory {
             let rc = krun::krun_set_balloon_free_page_reporting_mode(ctx, krun::KRUN_FREE_PAGE_REPORTING_MODE_REPLACE);
             if rc < 0 {
@@ -488,4 +497,19 @@ fn main() -> Result<()> {
     let ret = unsafe { krun::krun_start_enter(ctx) };
     krun::check("krun_start_enter", ret)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod boot_tests {
+    use super::*;
+
+    #[test]
+    fn nested_requires_direct_boot() {
+        let args = ["underlayd", "--disk", "disk.img", "--nested"];
+        let error = Args::try_parse_from(args).err().unwrap();
+        assert_eq!(error.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+        assert!(error.to_string().contains("--kernel"));
+        let direct = Args::try_parse_from(args.into_iter().chain(["--kernel", "Image"])).unwrap();
+        assert!(direct.nested);
+    }
 }

@@ -76,3 +76,18 @@ import Testing
     model.select(running.id)
     #expect(model.editor === active)
 }
+
+@MainActor @Test func nestedIsPerMachineAndAppliesAtBoot() {
+    var machine = Machine(id: "nested-machine", name: "Lab")
+    machine.nested = true
+    #expect(!machine.startNested)
+    #expect(!SettingsModel(target: machine).nested)
+    machine.kernelArguments = "root=/dev/vda2"
+    #expect(machine.startNested)
+    let model = SettingsModel(target: machine)
+    #expect(model.nested)
+    model.booted = model.machine
+    #expect(!model.needsRestart)
+    model.booted?.nested = false
+    #expect(model.needsRestart)
+}

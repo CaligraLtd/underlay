@@ -181,6 +181,8 @@ pub struct krun_input_event_provider {
 unsafe extern "C" {
     pub fn krun_set_log_level(level: u32) -> i32;
     pub fn krun_create_ctx() -> i32;
+    pub fn krun_check_nested_virt() -> i32;
+    pub fn krun_set_nested_virt(ctx: u32, enabled: bool) -> i32;
     pub fn krun_set_vm_config(ctx: u32, vcpus: u8, ram_mib: u32) -> i32;
     pub fn krun_set_balloon_free_page_reporting_mode(ctx: u32, mode: u32) -> i32;
     pub fn krun_set_gpu_options2(ctx: u32, virgl_flags: u32, shm_size: u64) -> i32;

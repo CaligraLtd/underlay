@@ -512,6 +512,7 @@ within Linux quits the app.
 | `cpus` | All of the Mac's cores but two |
 | `memoryMiB` | Half of the Mac's memory |
 | `diskGiB` | 128. The disk can be enlarged but not shrunk. |
+| `nested` | Off. Exposes KVM on supported Macs. |
 
 These values are read when the guest starts. The Resources tab
 indicates when a change requires a restart.
@@ -519,6 +520,15 @@ indicates when a change requires a restart.
 The balloon reports free 2 MiB blocks. The VMM asks libkrun to replace
 their backing pages, returning memory to macOS. For diagnostic comparisons
 `underlayd --no-reclaim-memory` uses libkrun's original page reporting.
+
+With nested virtualization enabled, the VMM starts Linux at EL2 for KVM.
+The app checks support through Hypervisor.framework and allows a machine
+moved from another Mac to turn the option off. Only direct boots support
+nesting. The bundled EFI path stalls before Linux starts at EL2, so the app
+ignores any saved preference for an EFI disk and the VMM requires
+`--kernel` with `--nested`. The same Arch kernel starts at EL2 when
+loaded directly. Its normal EFI boot retains guest-managed kernel updates,
+recovery entries and the initramfs for unlocking an encrypted disk.
 
 ### Building the disk
 

@@ -24,6 +24,10 @@ struct Machine: Codable, Equatable, Identifiable {
     /// 0: the app's default for this Mac.
     var cpus = 0
     var memoryMiB = 0
+    var nested: Bool?
+    // Never start the embedded EFI firmware at EL2, even if an older
+    // build saved the preference for this machine.
+    var startNested: Bool { direct && nested == true }
     var bridgeInterface: String?
     var diskGiB = 0
     var effectiveCPUs: Int { cpus > 0 ? cpus : max(2, ProcessInfo.processInfo.activeProcessorCount - 2) }

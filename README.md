@@ -30,6 +30,7 @@ from its own servers, builds the disk and boots it.
 | Hardware | Sound, the microphone, networking, the battery, the lid, sleep, the clock and the time zone. |
 | Storage | A sparse disk image that grows on demand. On Arch Linux, optional LUKS encryption unlocked by the Mac's keychain after Touch ID, or by a passphrase. |
 | Shared folders | Edit folders and permissions under Sharing. Retry missing mounts there. New folders, removals and access changes take effect after a restart. |
+| Virtualization | Enable KVM under Resources for direct kernel boots on supported Macs. Arch’s default EFI boot is excluded. |
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |
 | Networking | Forward Linux ports to `localhost` on the Mac or use an existing [socket_vmnet bridge](docs/architecture.md#port-forwarding). |
 | Command line | `underlay CMD` runs a command in Linux from the Mac's terminal. `mac-open` in Linux opens a URL, a shared file or a Mac application. |

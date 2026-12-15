@@ -246,6 +246,7 @@ enum Bundled {
         var args = ["--disk", disk.path, bridge == nil ? "--net" : "--bridge-socket", bridge ?? net.path, "--icd", icd.path, "--console", consoleLog.path,
                     "--cpus", String(cpus), "--memory", String(memoryMiB)]
         let machine = Machines.current
+        if machine.startNested { args.append("--nested") }
         if machine.direct {
             // Not Arch: the app's kernel, told where this system's root
             // is, and the kit that goes with the kernel. The console's

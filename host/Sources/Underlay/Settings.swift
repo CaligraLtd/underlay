@@ -4,6 +4,7 @@
 // in, the keys and permissions, the logs) under Settings.
 import AppKit
 import AVFoundation
+import Hypervisor
 import SwiftUI
 
 /// What the guest was started with, to say when a change waits for a restart.
@@ -11,6 +12,7 @@ struct MachineSettings: Equatable {
     var cpus = Bundled.cpus
     var memoryMiB = Bundled.memoryMiB
     var diskBytes = Bundled.diskBytes
+    var nested = Machines.current.startNested
     var bridgeInterface = Machines.current.bridgeInterface
     var shares = Machines.current.shares
     var forwardPorts = Config.forwardPorts
@@ -25,8 +27,13 @@ final class SettingsModel: ObservableObject {
     // guest is running or selection changes while a sheet is open.
     private(set) var target: Machine
     private var restoring = false
+    static let canNest: Bool = {
+        var supported = false
+        return hv_vm_config_get_el2_supported(&supported) == HV_SUCCESS && supported
+    }()
     @Published var bridges = LAN.available
     @Published var bridgeInterface: String? { didSet { edit { $0.bridgeInterface = bridgeInterface } } }
+    @Published var nested: Bool { didSet { edit { $0.nested = nested } } }
     @Published var cpus: Double { didSet { edit { $0.cpus = Int(cpus) } } }
     @Published var memoryGB: Double { didSet { edit { $0.memoryMiB = Int(memoryGB) * 1024 } } }
     @Published var diskGB: Int { didSet { edit { $0.diskGiB = diskGB } } }
@@ -121,6 +128,7 @@ final class SettingsModel: ObservableObject {
             memoryGB = Double(max(1, target.effectiveMemoryMiB / 1024))
             diskGB = max(target.effectiveDiskGB, minDiskGB)
             bridgeInterface = target.bridgeInterface
+            nested = target.startNested
             shares = target.shares
             restoring = false
             DispatchQueue.main.async { Ask.failed("Couldn’t save machine settings", error) }
@@ -141,6 +149,7 @@ final class SettingsModel: ObservableObject {
         minDiskGB = max(16, (size + (1 << 30) - 1) >> 30)
         diskGB = max(disk, minDiskGB)
         bridgeInterface = target.bridgeInterface
+        nested = target.startNested
         shares = target.shares
         clipToLinux = Config.clipboardToLinux
         clipToMac = Config.clipboardToMac
@@ -156,7 +165,7 @@ final class SettingsModel: ObservableObject {
 
     var machine: MachineSettings {
         MachineSettings(cpus: Int(cpus), memoryMiB: Int(memoryGB) * 1024, diskBytes: UInt64(diskGB) << 30,
-                        bridgeInterface: bridgeInterface, shares: shares, forwardPorts: forwardPorts,
+                        nested: nested, bridgeInterface: bridgeInterface, shares: shares, forwardPorts: forwardPorts,
                         openOnMac: openOnMac, appIDs: MacApps.ids)
     }
 
@@ -281,6 +290,14 @@ struct MachineTab: View {
                              ? "Switch to the shared network or start the bridge before starting Linux."
                              : "Linux joins the local network directly. Other devices can reach its services. Requires the updated Linux agent. Localhost forwarding is off.")
                             .font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                if model.target.direct && (SettingsModel.canNest || model.nested) {
+                    Toggle(isOn: $model.nested) {
+                        Text("Nested virtualization")
+                        Text(SettingsModel.canNest
+                             ? "Run virtual machines inside Linux with KVM. This can slow down the guest."
+                             : "Turn this off to start Linux on this Mac.")
                     }
                 }
             }
