@@ -45,28 +45,75 @@ plasma_session() {
     echo "dbus-run-session $(command -v startplasma-wayland)"
 }
 
-# apt, for Debian and Ubuntu. A package set up there starts its service
-# and waits for it, and a service that is to start after the boot has
-# finished waits for this, which the boot waits for: so nothing is
-# started while the packages go in. What the desktop needs now is started
-# below; the rest starts with the next boot, as the boot now knows of it.
-apt_install() {
-    export DEBIAN_FRONTEND=noninteractive
-    local policy=/usr/sbin/policy-rc.d ours=0 status
-    [[ -e $policy ]] || { ours=1; install -m755 /dev/stdin "$policy" <<<$'#!/bin/sh\nexit 101'; }
-    # At a first boot apt's own timers may hold its lock, and the network
-    # may still be settling: wait for the one, try the other again.
-    local apt=(apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Retries=5) i
-    for i in 1 2 3; do
-        "${apt[@]}" -o APT::Update::Error-Mode=any update && break
-        ((i < 3)) && sleep 10
-    done
-    "${apt[@]}" install -y "$@"
-    status=$?
-    ((ours)) && rm -f "$policy"
-    systemctl daemon-reload
-    return $status
-}
+# apt on Debian and Ubuntu. Do not start package services while firstboot
+# is holding up the same boot targets those services are waiting for.
+apt_install() (
+    export DEBIAN_FRONTEND=noninteractive UNDERLAY_DESKTOP_INSTALL=1
+    local policy=/usr/sbin/policy-rc.d temporary=
+    local apt=(apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Retries=5 -o Dpkg::Options::=--force-confold)
+
+    # Keep manual retries from racing the firstboot service over policy-rc.d.
+    exec 9>/run/underlay-desktop.lock || exit 1
+    flock -n 9 || { echo "A desktop installation is already running." >&2; exit 1; }
+
+    # Even a power loss must not leave the next boot blocking every service
+    # start. Only subprocesses of this installer inherit the opt-in below.
+    local script='#!/bin/sh
+[ "${UNDERLAY_DESKTOP_INSTALL:-}" = 1 ] && exit 101
+exit 0'
+    cleanup_apt() {
+        # Leave administrator policies (including symlinks) alone. Also
+        # recognize our own policy after an interrupted earlier attempt.
+        if [[ -f $policy && ! -L $policy && $(cat "$policy") == "$script" ]]; then
+            rm -f "$policy"
+        fi
+        [[ -z $temporary ]] || rm -f "$temporary"
+        systemctl daemon-reload
+    }
+    trap cleanup_apt EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if [[ ! -e $policy && ! -L $policy ]]; then
+        temporary=$(mktemp /usr/sbin/.underlay-policy.XXXXXX) || exit 1
+        printf '%s\n' "$script" > "$temporary" && chmod 755 "$temporary" &&
+            ln "$temporary" "$policy" || exit 1
+        rm -f "$temporary"
+        temporary=
+    fi
+
+    # A power loss can leave dpkg's numbered update journal. A clean
+    # interruption between unpack and configure can leave only unpacked
+    # packages. Repair either before apt tries to resolve the desktop.
+    if compgen -G '/var/lib/dpkg/updates/[0-9]*' >/dev/null || [[ -n $(dpkg --audit) ]]; then
+        echo "Resuming interrupted package configuration."
+        dpkg --force-confold --configure -a ||
+            "${apt[@]}" --fix-broken --no-remove install -y || exit 1
+    fi
+
+    apt_refresh() {
+        local i
+        for i in 1 2 3; do
+            "${apt[@]}" -o APT::Update::Error-Mode=any update && return 0
+            ((i < 3)) && sleep 10
+        done
+        echo "Could not refresh the package lists. Check the network and retry." >&2
+        return 1
+    }
+    apt_refresh || exit 1
+    "${apt[@]}" install -y "$@" || exit 1
+
+    # Debian 13 needs newer Mesa for Plasma and Firefox. Keep the second
+    # transaction inside the same policy and use only a configured suite.
+    [[ $distro == debian && $(. /etc/os-release && echo "${VERSION_CODENAME:-}") == trixie ]] || exit 0
+    local suite=trixie-backports source=/etc/apt/sources.list.d/underlay-backports.list
+    if ! apt-cache policy | grep -Eq "(^|[ ,])n=$suite(,|$)"; then
+        if [[ ! -e $source && ! -L $source ]]; then
+            (set -C; echo "deb http://deb.debian.org/debian $suite main" > "$source") || exit 1
+        fi
+        apt_refresh || exit 1
+    fi
+    "${apt[@]}" install -y -t "$suite" mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 libgbm1 libglx-mesa0
+)
 
 session=""
 case $distro in
@@ -126,18 +173,7 @@ case $distro in
             plasma) packages+=(kde-plasma-desktop plasma-nm) ;;
             *) echo "setup-desktop: gnome or plasma on Debian" >&2; exit 2 ;;
         esac
-        # Debian 13's Mesa is a year behind the driver the guest draws
-        # with: Plasma's compositor draws nothing on it and Firefox under
-        # GNOME draws wrongly. The one in Debian's backports does both.
-        install_packages() {
-            apt_install "${packages[@]}" || return 1
-            local suite
-            suite=$(. /etc/os-release && echo "${VERSION_CODENAME:-}")-backports
-            grep -rqs -- "$suite" /etc/apt/sources.list /etc/apt/sources.list.d ||
-                echo "deb http://deb.debian.org/debian $suite main" > /etc/apt/sources.list.d/backports.list
-            apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Retries=5 update &&
-                apt-get -o DPkg::Lock::Timeout=300 -o Acquire::Retries=5 install -y -t "$suite" mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 libgbm1 libglx-mesa0
-        } ;;
+        install_packages() { apt_install "${packages[@]}"; } ;;
     *)
         echo "setup-desktop: no desktop set-up for $distro; install one with its own tools" >&2; exit 2 ;;
 esac
