@@ -46,7 +46,13 @@ enum FirstBoot: String {
             [ -n "$seat" ] || starting
             uid=$(loginctl show-session "$seat" -p User --value) || starting
             case "$uid" in ''|0|*[!0-9]*) starting ;; esac
-            [ "$2" != automatic ] || [ "$uid" -ge 1000 ] || starting
+            # Current Fedora and Ubuntu run GDM as a dynamic, high UID.
+            # Only a user's session can satisfy automatic sign-in.
+            class=$(loginctl show-session "$seat" -p Class --value) || starting
+            case "$class/$2" in
+                user/*|user-early/*|greeter/manual) ;;
+                *) starting ;;
+            esac
             listening=
             for socket in /run/user/"$uid"/wayland-*; do
                 [ -S "$socket" ] || continue
