@@ -79,10 +79,10 @@ struct AccessSetup: View {
 
     var body: some View {
         VStack(spacing: 18) {
-            Mark(size: 64)
+            Mark(size: 62)
             Text("Set up macOS access").accessibilityAddTraits(.isHeader)
                 .font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.text)
-            Text("Allow all three permissions before creating or importing a machine.")
+            Text("Allow all three permissions to create or import a machine.")
                 .font(.system(size: 14)).foregroundStyle(Theme.text2)
             Card {
                 ForEach(Permissions.Privacy.allCases, id: \.self) { item in
@@ -94,8 +94,11 @@ struct AccessSetup: View {
                     }
                 }
             }
+            if access.camera == .restricted || access.microphone == .restricted {
+                Note("Contact your Mac administrator to remove the restriction.")
+            }
             if model.asking {
-                Button("Cancel Setup") { model.asking = false; model.draft = LibraryModel.Draft() }
+                Button("Cancel Setup") { model.cancelNew() }
                     .ubutton(.secondary).keyboardShortcut(.cancelAction)
             }
         }

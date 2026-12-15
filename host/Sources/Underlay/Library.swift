@@ -73,8 +73,8 @@ final class LibraryModel: ObservableObject {
             if password.isEmpty { return "" }
             if password.utf8.count > 1024 { return "Use a shorter password (up to 1,024 bytes)." }
             if password.contains("\0") { return "The password contains an unsupported character." }
-            if password.contains(where: \.isNewline) { return "The password can't contain a line break." }
-            if password != again { return again.isEmpty ? "" : "The passwords don't match." }
+            if password.contains(where: \.isNewline) { return "Remove the line break from the password." }
+            if password != again { return again.isEmpty ? "" : "The passwords don’t match." }
             return nil
         }
     }
@@ -180,7 +180,9 @@ final class LibraryModel: ObservableObject {
     @Published var guest: String?
     @Published var run = Run.off
     @Published var draft = Draft()
-    @Published var asking = false
+    enum Provisioning { case distribution, configuration }
+    @Published private(set) var provisioning: Provisioning?
+    var asking: Bool { provisioning != nil }
     @Published var setup: Setup?
     @Published var previews: [String: NSImage] = [:]
     @Published var tip = false
@@ -242,7 +244,7 @@ final class LibraryModel: ObservableObject {
         self.setup = setup
         current = selected
         pane = .machine
-        asking = false
+        provisioning = nil
         settings = chosen.map { SettingsModel(target: $0) }
     }
 
@@ -381,19 +383,34 @@ final class LibraryModel: ObservableObject {
 
     // MARK: A new Linux
 
+    func cancelNew() {
+        provisioning = nil
+        draft = Draft()
+    }
+
     func new(_ distro: Distro? = nil, image: URL? = nil) {
         guard setup == nil, canCreate() else { return }
-        if let r = running {
-            guard Ask.text("Create another machine?", "Only one machine runs at a time. \(r.name) will be powered off first.", button: "Power Off") != nil else { return }
-            return onReopen(r, ["--new"])
+        // Browsing distributions must leave a running machine alone. Only
+        // hand off the chosen source, before collecting any credentials.
+        guard distro != nil || image != nil else {
+            provisioning = .distribution
+            return
         }
-        if guest != nil, let m = machines.first(where: { $0.id == guest }) { return onReopen(m, ["--new"]) }
+        if let guest, let active = machines.first(where: { $0.id == guest }) {
+            if running != nil {
+                guard Ask.text("Power off \(active.name)?", "Save your work before setting up another machine. Only one machine can run at a time.",
+                               button: "Power Off and Continue") != nil else { return }
+            }
+            if let image { onReopen(active, ["--new-image", image.path]) }
+            else if let distro { onReopen(active, ["--new-distro", distro.rawValue]) }
+            return
+        }
         var d = Draft()
         d.distro = distro ?? offered.first ?? .arch
         d.image = image
         d.desktop = d.distro.desktops[0]
         draft = d
-        asking = true
+        provisioning = .configuration
     }
 
     func chooseImage(in window: NSWindow?) {
@@ -410,7 +427,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func create(encryption: DiskCreation? = nil, resources: (cpus: Int, memoryMiB: Int)? = nil) {
-        guard setup == nil, guest == nil, draft.problem == nil, draft.acceptsDiskKey(encryption), canCreate() else { return }
+        guard provisioning != .distribution, setup == nil, guest == nil, draft.problem == nil, draft.acceptsDiskKey(encryption), canCreate() else { return }
         let d = draft
         diskCreation = d.image == nil ? encryption : nil
         let m = Machines.create(name: d.image == nil ? d.distro.short : "Linux")
@@ -431,7 +448,7 @@ final class LibraryModel: ObservableObject {
         account = d.image != nil ? nil : FirstAccount(name: d.name, password: d.password, autologin: d.autologin,
                                                       desktop: d.desktop, host: Machines.current.hostName, distro: d.distro)
         draft = Draft()
-        asking = false
+        provisioning = nil
         setup = Setup(machine: m.id, source: d.image == nil ? d.distro.source : "the disk image",
                       desktop: d.image == nil ? d.desktop : .none, imported: d.image != nil)
         reload()
@@ -703,6 +720,8 @@ private struct LibraryView: View {
                 Color(hex: 0x08090B).opacity(0.6).onTapGesture {}
                 if let missing = model.missingAccess {
                     AccessSetup(model: model, access: missing)
+                } else if model.provisioning == .distribution {
+                    Welcome(model: model, window: window).background(Theme.ink)
                 } else {
                     NewLinux(model: model)
                 }
@@ -722,20 +741,8 @@ private struct Sidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                heading("Machines")
-                Spacer()
-                Button { model.new() } label: {
-                    Image(systemName: "plus").font(.system(size: 13, weight: .medium))
-                        .frame(width: 26, height: 24).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).foregroundStyle(Theme.text2)
-                .help("New Machine").keyboardShortcut("n").disabled(model.setup != nil)
-            }
+            heading("Machines")
             if model.machines.isEmpty {
-                Button { model.showMachine() } label: {
-                    Label("New Machine", systemImage: "plus.square").frame(maxWidth: .infinity, alignment: .leading)
-                }.ubutton(.quiet)
                 Spacer()
             } else {
                 ScrollViewReader { scroller in
@@ -748,6 +755,11 @@ private struct Sidebar: View {
                     }
                 }
             }
+            Button { model.new() } label: {
+                Label("New Machine", systemImage: "plus")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .ubutton(.secondary).keyboardShortcut("n").disabled(model.setup != nil)
             Divider().padding(.horizontal, 8)
             heading("Settings").padding(.top, 6)
             VStack(spacing: 2) {
@@ -796,7 +808,7 @@ struct MachineRows: View {
 
     private func state(_ m: Machine) -> (String, Badge.Tone) {
         if let setup = model.setup, setup.machine == m.id {
-            return setup.needsAttention ? ("Check setup", .off) : ("Setting up", .busy)
+            return setup.needsAttention ? ("Needs attention", .off) : ("Setting up", .busy)
         }
         guard model.guest == m.id else { return ("Off", .off) }
         switch model.run {
@@ -902,13 +914,13 @@ struct PageHead<Actions: View>: View {
             DistroMark(distro: distro, size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 10) {
-                    Text(name).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(name).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1).help(name)
                     if let badge { Badge(text: badge.0, tone: badge.1) }
                 }
                 Text(line).font(.system(size: 13)).foregroundStyle(Theme.text2).lineLimit(1)
             }
             Spacer(minLength: 12)
-            HStack(spacing: 8) { actions }
+            HStack(spacing: 8) { actions }.fixedSize()
         }
     }
 }

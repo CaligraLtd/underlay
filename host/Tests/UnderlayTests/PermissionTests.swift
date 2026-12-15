@@ -52,3 +52,32 @@ private let allowed = RequiredAccess(keys: true, microphone: .authorized, camera
     model.showMachine(.resources)
     #expect(model.pane == .machine && model.editor?.target.id == machine.id)
 }
+
+@Test @MainActor func browsingDistributionsDoesNotStopTheActiveMachine() {
+    let model = LibraryModel()
+    let machine = Machine(id: "test-active", name: "Arch")
+    model.stage([machine], selected: machine.id, guest: machine.id, run: .running)
+    model.onReopen = { _, _ in Issue.record("Unexpected shutdown") }
+    model.new()
+    #expect(model.provisioning == .distribution)
+    model.cancelNew()
+    #expect(!model.asking && model.run == .running && model.selected == machine.id)
+}
+
+@Test @MainActor func newMachineKeepsTheChosenSourceAcrossRelaunch() {
+    let model = LibraryModel()
+    let machine = Machine(id: "test-stopped", name: "Arch")
+    model.stage([machine], selected: machine.id, guest: machine.id, run: .off)
+    var arguments: [String] = []
+    model.onReopen = { _, args in arguments = args }
+    model.new(.debian)
+    #expect(arguments == ["--new-distro", "debian"])
+    let image = URL(fileURLWithPath: "/tmp/example disk.img")
+    model.new(image: image)
+    #expect(arguments == ["--new-image", image.path])
+    model.stage([machine], selected: machine.id)
+    model.new(image: image)
+    #expect(model.provisioning == .configuration && model.draft.image == image)
+    model.cancelNew()
+    #expect(model.draft.image == nil)
+}

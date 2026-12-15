@@ -28,6 +28,8 @@ struct Options {
     /// new one.
     var start = false
     var newLinux = false
+    var newDistro: Distro?
+    var newImage: URL?
     /// Start behind the other apps, for a development run that should not
     /// take the screen.
     var background = false
@@ -52,6 +54,12 @@ struct Options {
             case "--background": o.background = true
             case "--start": o.start = true
             case "--new": o.newLinux = true
+            case "--new-distro":
+                o.newLinux = true
+                o.newDistro = it.next().flatMap(Distro.init(rawValue:))
+            case "--new-image":
+                o.newLinux = true
+                o.newImage = it.next().map { URL(fileURLWithPath: $0) }
             case "--ui-snapshots": o.snapshots = it.next()
             case "--pack-image":
                 guard let src = it.next(), let dst = it.next() else { break }
@@ -196,7 +204,7 @@ final class App: NSObject, NSApplicationDelegate {
             return startLinux()
         }
         showLibrary()
-        if options.newLinux { library?.model.new() }
+        if options.newLinux { library?.model.new(options.newDistro, image: options.newImage) }
     }
 
     /// The account a new Linux's first boot makes, given to every boot of

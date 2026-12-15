@@ -9,10 +9,10 @@ struct Welcome: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Mark(size: 88)
-            Text("Choose a distribution").accessibilityAddTraits(.isHeader).font(.system(size: 32, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 12)
-            Text("Next, choose a desktop and create a Linux account.")
-                .font(.system(size: 15)).foregroundStyle(Theme.text2).padding(.top, 8)
+            Mark(size: 62)
+            Text("Choose a distribution").accessibilityAddTraits(.isHeader).font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 12)
+            Text("Choose a Linux system to install or import an existing disk.")
+                .font(.system(size: 14)).foregroundStyle(Theme.text2).padding(.top, 8)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(356), spacing: 14), count: model.offered.count == 1 ? 1 : 2), spacing: 14) {
                 ForEach(model.offered) { d in
                     Button { model.new(d) } label: {
@@ -42,8 +42,12 @@ struct Welcome: View {
             }
             .padding(.top, 34)
             HStack(spacing: 24) {
-                Button("Use a Disk Image…") { model.chooseImage(in: window) }
-                Button("Settings") { model.showSettings() }
+                Button("Import Disk Image…") { model.chooseImage(in: window) }
+                if model.asking {
+                    Button("Cancel") { model.cancelNew() }.keyboardShortcut(.cancelAction)
+                } else {
+                    Button("Settings") { model.showSettings() }
+                }
             }
             .buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent).padding(.top, 22)
         }
@@ -83,14 +87,14 @@ struct NewLinux: View {
                     Text("Import a Linux disk").font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text)
                     Text((image.path as NSString).abbreviatingWithTildeInPath)
                         .font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
-                    Note("Underlay makes a copy with the existing accounts and desktop. The original stays unchanged.")
+                    Note("Underlay copies the disk and keeps its accounts and desktop. The original stays unchanged.")
                 } else {
                     HStack(spacing: 14) {
                         DistroMark(distro: d.distro.rawValue, size: 46)
-                        Text("Set up \(d.distro.title)").font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.text)
+                        Text("Set up \(d.distro.title) \(d.distro.release)").font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.text)
                         Spacer()
                         if model.offered.count > 1 {
-                            Menu("Change distribution") {
+                            Menu("Change Distribution") {
                                 ForEach(model.offered) { k in
                                     Button("\(k.title) · \(k.release)") {
                                         model.draft.distro = k
@@ -105,7 +109,7 @@ struct NewLinux: View {
                         HStack(spacing: 2) {
                             ForEach(d.distro.desktops, id: \.self) { k in
                                 Button { model.draft.desktop = k } label: {
-                                    Text(k == .none ? "No desktop" : k.title)
+                                    Text(k.title)
                                         .font(.system(size: 12.5, weight: k == d.desktop ? .semibold : .medium))
                                         .foregroundStyle(k == d.desktop ? Theme.text : Theme.text2)
                                         .frame(maxWidth: .infinity).frame(height: 28)
@@ -124,12 +128,12 @@ struct NewLinux: View {
                     Divider()
                     Text("Linux account").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
                     HStack(alignment: .top, spacing: 14) {
-                        Field(label: "User name") { TextField("", text: $model.draft.name).focused($focus, equals: 0) }
+                        Field(label: "Username") { TextField("", text: $model.draft.name).focused($focus, equals: 0) }
                         Field(label: "Password") { SecureField("", text: $model.draft.password).focused($focus, equals: 1) }
                         Field(label: "Confirm password") { SecureField("", text: $model.draft.again).focused($focus, equals: 2) }
                     }
                     Toggle("Log in automatically", isOn: $model.draft.autologin).toggleStyle(.switch).controlSize(.small)
-                        .help("You’ll still need your Linux password for sudo.")
+                        .help("Administrator requests still require your Linux password.")
                     Divider()
                     HStack(spacing: 16) {
                         Image(systemName: d.encrypt ? "lock.fill" : "lock.open")
@@ -138,8 +142,8 @@ struct NewLinux: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Disk encryption").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
                             Note(d.encrypt
-                                 ? "Next, set a disk passphrase and optionally enable Touch ID."
-                                 : "Your Linux password won’t encrypt this virtual disk.")
+                                 ? "Set a separate disk passphrase in the next step."
+                                 : "The Linux account password does not encrypt the disk.")
                         }
                         Spacer(minLength: 0)
                         Picker("Disk encryption", selection: $model.draft.encrypt) {
@@ -156,9 +160,9 @@ struct NewLinux: View {
             .padding(.horizontal, 26).padding(.top, 22).padding(.bottom, 20)
             Rectangle().fill(Theme.line).frame(height: 1)
             HStack(spacing: 10) {
-                Note(d.image != nil ? "The copy can take a few minutes." : "Allow a few minutes and up to 3 GB of downloads.")
+                Note(d.image != nil ? "Copying may take a few minutes." : "Downloads up to 3 GB.")
                 Spacer(minLength: 0)
-                Button("Cancel") { model.asking = false; model.draft = LibraryModel.Draft() }
+                Button("Cancel") { model.cancelNew() }
                     .ubutton(.secondary).keyboardShortcut(.cancelAction)
                 Button(d.image != nil ? "Import Disk" : d.encrypt ? "Set Passphrase…" : "Create Machine") {
                     if d.encrypt && d.image == nil { choosingPassphrase = true }
@@ -173,7 +177,7 @@ struct NewLinux: View {
         .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
-        .shadow(color: .black.opacity(0.6), radius: 40, y: 20)
+        .shadow(color: .black.opacity(0.22), radius: 26, y: 12)
         .sheet(isPresented: $choosingPassphrase) { EncryptionSheet(model: model) }
         .onAppear { if d.image == nil { focus = d.name.isEmpty ? 0 : 1 } }
         .onSubmit {
@@ -198,14 +202,14 @@ private struct EncryptionSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             Label("Encrypt the Linux disk", systemImage: "lock.shield")
                 .font(.title2.bold())
-            Text("Choose a disk passphrase of at least eight characters. Keep it somewhere safe. Underlay can’t recover it if you lose it.")
+            Text("Use at least eight characters. Store the passphrase safely. Underlay can’t recover it.")
                 .fixedSize(horizontal: false, vertical: true)
             SecureField("Disk passphrase", text: $passphrase).focused($focused)
             SecureField("Confirm disk passphrase", text: $confirmation)
             if DiskLock.touchAvailable {
-                Toggle("Save a key in this Mac’s keychain for Touch ID", isOn: $remember)
+                Toggle("Save a key in Keychain for Touch ID", isOn: $remember).toggleStyle(.switch).controlSize(.small)
             }
-            Text("The disk passphrase stays the same when you change your Linux password.")
+            Text("Changing your Linux password won’t change the disk passphrase.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let message = failure ?? problem, !message.isEmpty {
                 Text(message).foregroundStyle(.red)
@@ -283,8 +287,8 @@ struct SetupPage: View {
         let first = setup.phase == .firstBoot
         VStack(alignment: .leading, spacing: 20) {
             PageHead(distro: m?.distro, name: name,
-                     line: setup.imported ? "From a disk image" : setup.desktop == .none ? setup.source : "\(setup.source) with \(setup.desktop.title)",
-                     badge: setup.needsAttention ? ("Check setup", .off) : ("Setting up", .busy)) {
+                     line: setup.imported ? "From a disk image" : setup.desktop == .none ? setup.source : "\(setup.source) · \(setup.desktop.title)",
+                     badge: setup.needsAttention ? ("Needs attention", .off) : ("Setting up", .busy)) {
                 if first {
                     if setup.boot == .installing || setup.boot == .interrupted {
                         Button(model.run == .stopping ? "Stopping…" : "Finish Later") {
@@ -293,14 +297,13 @@ struct SetupPage: View {
                         }.ubutton(.secondary).disabled(model.run == .stopping)
                     }
                     if setup.boot == .interrupted {
-                        Button("Open Linux") { model.onGo() }.ubutton(.secondary)
                         Button("Restart and Retry") {
-                            guard Ask.text("Restart Linux?", "Save any open work first. Setup will continue on this disk.", button: "Restart") != nil else { return }
+                            guard Ask.text("Restart Linux?", "Save your work first. Setup will resume on this disk.", button: "Restart") != nil else { return }
                             model.setup?.boot = .booting
                             model.onRestart()
                         }.ubutton(.primary)
                     } else {
-                        Button { model.onGo() } label: { Label("Open Linux", systemImage: "arrow.right.to.line") }
+                        Button { model.onGo() } label: { Label("Open Linux", systemImage: "arrow.up.right") }
                             .ubutton(.primary).keyboardShortcut(.defaultAction)
                     }
                 } else {
@@ -346,6 +349,9 @@ struct SetupPage: View {
                             .frame(maxWidth: 700, maxHeight: 420)
                             .accessibilityLabel("Live Linux console")
                         }
+                        if setup.boot == .interrupted {
+                            Button("Open Linux") { model.onGo() }.ubutton(.secondary)
+                        }
                         HStack(spacing: 8) {
                             Text("To return to macOS, press")
                             Keys.home.accessibilityLabel("Control Option Command H")
@@ -357,7 +363,7 @@ struct SetupPage: View {
                 } else if case .failed(let why) = setup.phase {
                     VStack(spacing: 14) {
                         Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 30)).foregroundStyle(Theme.red)
-                        Text("Couldn't set up \(name)").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.text)
+                        Text("Couldn’t set up \(name)").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.text)
                         let reason = Text(verbatim: why).font(.system(size: 13.5)).foregroundStyle(Theme.text2)
                             .multilineTextAlignment(.center).textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 460)
@@ -377,7 +383,7 @@ struct SetupPage: View {
                     VStack(spacing: 0) {
                         DistroMark(distro: m?.distro, size: 76)
                         Text(said.what).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 22)
-                        Text(setup.imported ? "Linux will start from the copy." : "Next, Linux will start and set up your account.")
+                        Text(setup.imported ? "Linux will start from the copy." : "Linux will start automatically.")
                             .font(.system(size: 13.5)).foregroundStyle(Theme.text2).padding(.top, 6)
                         bar(setup.progress).frame(width: 440).padding(.top, 28)
                         HStack {
