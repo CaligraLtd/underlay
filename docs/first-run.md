@@ -10,7 +10,7 @@ preserves the machine.
 | Stage | Owner | Evidence and recovery |
 | --- | --- | --- |
 | macOS access | `AccessSetup`, `LibraryModel` | Require Accessibility, Microphone and Camera before provisioning. Review Permissions opens the recovery controls for existing machines. |
-| Choose Linux | `Onboarding.swift`, `LibraryModel.Draft` | Distribution determines available desktops. An import bypasses account creation. |
+| Choose Linux | `Onboarding.swift`, `LibraryModel.Draft` | First run and New Machine use one picker. The distribution determines available desktops. An import keeps its accounts. |
 | Prepare disk | `Bundled.prepareDisk`, `ImageBuild` | The builder reports progress. Disk errors offer the build log and a retry. Cancellation waits for the worker before discarding the new machine. |
 | Encrypt disk (optional) | `DiskCreation`, `ImageBuild.provision` | New installs only. Confirm a recovery passphrase and optionally save a key for Touch ID. Verify the encrypted copy before creating the account. |
 | Create account | `account.rs`, `firstboot` | The service either consumes the account or prompts on tty1. The Mac stores the pending login preference without saving the password. |
@@ -26,7 +26,7 @@ console prompts for it on the next boot. **Restart and Retry** continues
 an interrupted desktop install with the existing account.
 
 While the setup page is visible the library refreshes its console preview
-once per second. **Open Linux** opens the interactive guest. An imported
+once per second. Click the preview or **Open Linux** to use the interactive guest. An imported
 machine goes straight to its own console or session without waiting for
 Underlay's desktop installer.
 
@@ -74,20 +74,16 @@ successful install removes it. No account creation output is captured.
    validation step. Preserve existing user files. Record the failed step
    and a bounded diagnostic log without credentials. A retry currently
    reruns the installer and can encounter the same package-manager error.
-4. **Separate app settings from machine storage.** The library keeps the
-   running editor and the selected editor distinct. Global preferences
-   still live on the same Swift type as machine settings. Give them a
-   separate model so opening Settings without a machine needs no temporary
-   target. Preserve selection, draft contents and keyboard focus when
-   moving between the library and Settings. A short display currently
-   uses a scrollable layout inside the visible screen bounds.
 
 ## Verification
 
 Run `swift test --package-path host`, `bash guest/tests/firstboot.sh`
 and `cargo test --workspace --locked`. The app's `--ui-snapshots DIR`
 mode renders staged library states without starting a guest. Those images
-exercise layout only.
+exercise layout only. Set `UNDERLAY_PREVIEW_APPEARANCE=light` to check
+light mode or `UNDERLAY_PREVIEW_SCREENS="small small-new small-retry"`
+to check the minimum window. The [library model](architecture.md#machines)
+keeps app preferences independent of the selected disk.
 
 For a release, exercise fresh and cached images for Arch, Debian, Fedora
 and Ubuntu with GNOME, Plasma and console, plus Arch with Hyprland. Include

@@ -271,8 +271,9 @@ the end of `underlayd`'s log and offers to start the guest again.
 
 ## Shared folders
 
-Select a machine in the library and choose **Sharing** or **Manage Folders**.
-From Settings, the **Configure** menu also links to the selected machine.
+Select a machine in the library and choose **Sharing**. Click the folder
+icon to reveal its location in Finder. The guest toolbar and Mac status
+menu open **Sharing** for the running machine.
 Edits are saved to that machine even while another guest runs. For the
 running machine, the app tracks requested and effective access separately.
 
@@ -323,7 +324,7 @@ can take up to one second to appear in Linux.
 
 ## Host and guest integration
 
-The Integrations tab in Settings controls these features for all machines. [security.md](security.md) lists what the host accepts
+**Settings → Integrations** controls these features for all machines. [security.md](security.md) lists what the host accepts
 from the guest for each of them.
 
 ### Port forwarding
@@ -480,8 +481,16 @@ and `machine.json`, which stores the name, the distribution, the desktop,
 the kernel arguments of a machine that boots directly, processor count,
 memory, disk size and shared folders. The library, the app's window,
 lists the machines and creates, starts, renames, duplicates and deletes
-them. The machine selected there shows its sharing, its resources and its
-snapshots in tabs; the app's own settings are a page of the same window.
+them. Each machine has Overview, Sharing, Resources, Displays and Snapshots
+tabs. The Settings group in the sidebar applies across machines.
+
+`LibraryModel` owns one `AppPreferences` instance even with an empty library.
+It keeps the running `SettingsModel` wired to the guest when a different
+machine is selected. That machine has its own editor. Opening app settings
+preserves the selection, while a guest toolbar action targets the running
+machine. The restart banner compares saved settings with the booted
+configuration and identifies the affected machine and sections.
+
 A duplicate is an APFS clone and takes no additional space until the two
 diverge. A snapshot is an APFS clone of the disk as well, kept in the
 machine's `snapshots` directory, taken and restored while the machine is
@@ -489,9 +498,12 @@ off. One machine runs at a time: starting another powers the running one
 off and opens the app again on the new one.
 
 The app opens on the library and starts a machine when asked to. A new
-machine is set up there too: its disk is built, then the guest starts
-behind the window and installs its desktop, and the window reports
-progress until the requested session or login screen appears.
+machine uses the same distribution picker as first run. Browsing leaves
+a running machine alone. After confirmation, Underlay powers it off and
+reopens with just the selected distribution or image path. Account and
+disk credentials are collected after this handoff. The library shows disk
+preparation progress and then the live console until the requested
+session or login screen appears.
 See the [first-run review](first-run.md) for recovery and verification. Powering a
 machine off from the library returns to the library; powering it off from
 within Linux quits the app.

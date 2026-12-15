@@ -1,7 +1,9 @@
 # Camera sharing
 
-Start the machine and open **Sharing**. Turn on **Share built-in camera**
-and grant macOS camera access. Choose **Underlay Camera** in Linux.
+Start the machine and open **Sharing**. Turn on **Share the built-in camera**
+and choose **Underlay Camera** in Linux. If macOS access is missing, use
+the **Permissions** link above the switch to restore it. Microphone access
+applies to all machines. Camera sharing lasts for one session.
 Any process with access to that video device, including guest root, can
 request video until you turn sharing off. Closing settings leaves the call
 running. Sleep, switching macOS users, suspension and restarting the VM

@@ -22,7 +22,22 @@ before creating another machine.
 
 Choose a distribution and desktop, then create a Linux account. Underlay
 downloads the image, prepares the disk and shows the live Linux console
-during installation.
+during installation. Click the preview to open Linux. **New Machine** opens
+the same distribution picker even while another machine is running.
+Underlay asks before powering it off.
+
+## Library and settings
+
+Select a machine to see its current resources and sharing status in
+**Overview**. **Sharing** controls folders, the camera and USB devices.
+**Resources** covers processors, memory, disk, networking and nested
+virtualization. **Displays** sets a layout for this machine. **Snapshots**
+saves and restores its disk while the machine is off.
+
+**Settings** in the sidebar applies across machines. Choose **Permissions**
+for Mac access and Touch ID in Linux, **Integrations** for the clipboard,
+Mac apps and port forwarding, or **Display Defaults** for the shared layout.
+A restart prompt names the affected machine and the changes still pending.
 
 ## Features
 
@@ -42,7 +57,7 @@ during installation.
 | Networking | Forward Linux ports to `localhost` on the Mac or use an existing [socket_vmnet bridge](docs/architecture.md#port-forwarding). |
 | Command line | `underlay CMD` runs a command in Linux from the Mac's terminal. `mac-open` in Linux opens a URL, a shared file or a Mac application. |
 | Desktop integration | Mac applications in the Linux launcher, Linux notifications on the Mac, the Mac's media player exposed over MPRIS, and Touch ID for `sudo`, polkit and the lock screen. |
-| Machines | Several independent Linux installations, of different distributions if you like, one running at a time, kept in one window that starts them, shows each as it was left and holds its settings and snapshots. A new one offers GNOME, KDE Plasma or a plain console, and Hyprland on Arch Linux. |
+| Machines | Keep multiple installations and run one at a time. Choose GNOME, KDE Plasma or a console on any distribution. Arch Linux also offers Hyprland. |
 
 ### Known limitations
 
@@ -79,17 +94,18 @@ Control-Option-Command:
 
 | Shortcut | Action |
 |---|---|
-| ⌃⌥⌘H | Switch to macOS. Open Underlay again to return to Linux. |
+| ⌃⌥⌘H | Switch between Linux and macOS |
 | ⌃⌥⌘, | Open Underlay's settings |
 | ⌃⌥⌘S | Suspend Linux and switch to macOS |
 | ⌃⌥⌘R | Restart Linux |
 | ⌃⌥⌘Q | Shut Linux down and quit |
-| ⌃⌥⌘F | Show or hide the frame rate overlay |
+| ⌃⌥⌘D | Switch the display under the pointer between systems in full screen with multiple displays |
+| ⌃⌥⌘F | Show or hide frame statistics |
 
 Holding Control-Option-Command shows this list on screen.
 
-From the Mac's terminal, once the command-line tool is installed from
-Underlay's settings:
+Install the Linux shell command in **Settings → General → Terminal**.
+Run it from Terminal on the Mac.
 
 ```sh
 underlay                  # a login shell in Linux
@@ -97,7 +113,7 @@ underlay make -j8         # run one command; the exit status is the command's
 tar c . | underlay tar x  # pipes work in both directions
 ```
 
-To protect a new machine, turn on **Encrypt disk** during setup. Keep
+To protect a new machine, choose **Encrypt** under **Disk encryption** during setup. Keep
 the disk passphrase safe. Changing your Linux password does not change it.
 Encryption is available for all four distributions during creation.
 Imported and existing disks are left as they are. [What encryption covers](docs/security.md#disk-encryption).
