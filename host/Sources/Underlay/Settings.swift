@@ -411,7 +411,7 @@ struct DefaultDisplaysTab: View {
                     Text("Linux").tag(Owner.linux)
                     Text("macOS").tag(Owner.mac)
                 }
-                if model.defaultDisplays.count > 1 { LabeledContent("Switch the current display") { Keys(keys: ["⌃", "⌥", "⌘", "D"]) } }
+                if model.defaultDisplays.count > 1 { LabeledContent(GuestShortcut.display.title) { GuestShortcut.display.keys } }
             }
         }
     }

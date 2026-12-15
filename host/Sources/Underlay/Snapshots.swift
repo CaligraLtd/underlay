@@ -6,6 +6,7 @@
 // Renders the app's own views offscreen using staged machines. No guest
 // runs. A test can supply a Linux frame for the running overview.
 import AppKit
+import SwiftUI
 
 enum Snapshots {
     private static var keep: [AnyObject] = []
@@ -164,6 +165,14 @@ enum Snapshots {
             setup.installLog = "The package download timed out."
             model.stage([fedora], selected: "fedora", guest: "fedora", run: .running, setup: setup)
         })
+        steps.append(("toolbar", {
+            let view = NSHostingView(rootView: EdgeBarView(machine: fedora, action: { _ in }, mac: {}).padding(.top, 16))
+            backdrop.appearance = library.window.appearance
+            backdrop.contentView = view
+            backdrop.setContentSize(view.fittingSize)
+            backdrop.orderBack(nil)
+            return backdrop.windowNumber
+        }))
         steps.append(("keys", {
             library.window.orderOut(nil)
             backdrop.orderFront(nil)

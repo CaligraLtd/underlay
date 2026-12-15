@@ -51,10 +51,11 @@ extension App: NSMenuDelegate {
         if let m = all.first(where: { $0.id == guest }), run != .off {
             let word = run == .running ? "running for " + Self.since(bootedAt) : run == .suspended ? "suspended"
                 : run == .stopping ? "powering off" : "starting"
-            menu.addItem(withTitle: "\(m.name), \(word)", action: nil, keyEquivalent: "")
-            _ = add("Go to Linux", #selector(menuGoToLinux), "h", "arrow.right.to.line", menu)
+            menu.addItem(withTitle: "\(m.name) · \(word)", action: nil, keyEquivalent: "")
+            _ = add("Open Linux", #selector(menuGoToLinux), "h", "arrow.up.right", menu)
             if options.bundled, run == .running {
-                _ = add("Sharing…", #selector(menuSharing), "", "externaldrive.connected.to.line.below", menu)
+                _ = add(GuestAction.sharing.label, #selector(menuSharing), "", GuestAction.sharing.symbol, menu)
+                _ = add(GuestAction.resources.label, #selector(menuResources), "", GuestAction.resources.symbol, menu)
             }
             _ = add(sleep.manual ? "Resume" : "Suspend", #selector(menuSuspend), "s", "pause", menu)
             _ = add("Restart", #selector(menuRestart), "r", "arrow.clockwise", menu)
@@ -66,7 +67,7 @@ extension App: NSMenuDelegate {
         }
         if options.bundled {
             if !all.isEmpty { menu.addItem(.separator()) }
-            _ = add("Open Underlay", #selector(menuLibrary), "", "macwindow", menu)
+            _ = add(GuestAction.library.label, #selector(menuLibrary), "", GuestAction.library.symbol, menu)
             if !all.isEmpty, !RequiredAccess.current().granted {
                 _ = add("Review Permissions…", #selector(menuPermissions), "", "exclamationmark.triangle", menu)
             }
@@ -91,8 +92,9 @@ extension App: NSMenuDelegate {
     @objc func menuSuspend() { sleep.manual ? goToLinux() : suspendGuest() }
     @objc func menuRestart() { restartGuest() }
     @objc func menuStop() { stop() }
-    @objc func menuLibrary() { showLibrary() }
-    @objc func menuSharing() { showLibrary(tab: .sharing) }
+    @objc func menuLibrary() { performGuestAction(.library) }
+    @objc func menuSharing() { performGuestAction(.sharing) }
+    @objc func menuResources() { performGuestAction(.resources) }
     @objc func menuSettings() { showLibrary(settings: true) }
     @objc func menuPermissions() {
         showLibrary(settings: true)
@@ -111,8 +113,8 @@ extension App: NSMenuDelegate {
         if vm?.isRunning == true {
             let alert = NSAlert()
             alert.messageText = "Start \(m.name)?"
-            alert.informativeText = "\(Machines.current.name) powers off first."
-            alert.addButton(withTitle: "Start")
+            alert.informativeText = "Save your work in \(Machines.current.name) first. Only one machine can run at a time."
+            alert.addButton(withTitle: "Power Off and Start")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
@@ -317,6 +319,18 @@ extension App: NSMenuDelegate {
     /// The guest in front, from wherever the app is.
     func goToLinux() {
         guard launched, !options.background else { return }
+        // Activating an already active app leaves the library above the
+        // guest. Restore the actual input view, including after suspension.
+        if options.windowed, let guest = windows.values.first(where: { $0.screen == NSScreen.main }) ?? windows.values.first {
+            guard NSApp.modalWindow == nil, library?.window.attachedSheet == nil else { return }
+            if library?.isVisible == true { library?.window.close() }
+            if guest.isMiniaturized { guest.deminiaturize(nil) }
+            NSApp.activate(ignoringOtherApps: true)
+            guest.makeKeyAndOrderFront(nil)
+            guest.makeFirstResponder(guest.view)
+            if sleep.manual { cameBack() }
+            return
+        }
         // The last Linux display may have gone away while the library
         // was up. Resolve ownership before closing it and restoring windows.
         if !options.windowed {
@@ -437,31 +451,25 @@ final class EscapeOverlay {
 private struct EscapeView: View {
     let stopping: Bool
 
-    private func item(_ symbol: String, _ title: String, _ key: String) -> some View {
-        VStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 20, weight: .regular)).frame(height: 24)
-            Text(title).font(.system(size: 12))
-            Keycap(key).foregroundStyle(.secondary)
-        }
-        .frame(width: 100)
-    }
-
     var body: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 4) {
-                item("macwindow", "Switch to Mac", "H")
-                item("gearshape", "Settings", ",")
-                item("pause", "Suspend", "S")
-                item("arrow.clockwise", "Restart", "R")
-                item("power", stopping ? "Force Power Off" : "Power Off", "Q")
+        VStack(spacing: 12) {
+            ForEach(GuestShortcut.navigation + GuestShortcut.machine, id: \.self) { shortcut in
+                if shortcut == .suspend { Divider() }
+                HStack {
+                    Text(stopping && shortcut == .power ? "Force Power Off" : shortcut.title)
+                        .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
+                    Spacer()
+                    shortcut.keys
+                }
             }
             if stopping {
-                Text("Linux is powering off. Press Q again to force it off.")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("Forcing power off can lose unsaved work.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.red)
             }
         }
-        .padding(.horizontal, 18).padding(.vertical, 20)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .padding(24)
+        .padding(20).frame(width: 406)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.edge))
+        .padding(12)
     }
 }

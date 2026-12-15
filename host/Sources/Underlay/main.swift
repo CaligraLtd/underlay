@@ -872,12 +872,7 @@ final class App: NSObject, NSApplicationDelegate {
         let win = ScreenWindow(screen: screen, input: input, capture: capture, covering: !options.windowed)
         if options.windowed {
             win.installBar(on: screen, machine: options.bundled ? Machines.current : nil) { [weak self] action in
-                switch action {
-                case .library: self?.showLibrary(tab: .overview)
-                case .sharing: self?.showLibrary(tab: .sharing)
-                case .resources: self?.showLibrary(tab: .resources)
-                case .performance: self?.toggleHUD()
-                }
+                self?.performGuestAction(action)
             }
         }
         win.view.onCapturedMotion = { [weak self] dx, dy in self?.pointerMoved(dx: dx, dy: dy) }

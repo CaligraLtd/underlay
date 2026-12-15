@@ -28,7 +28,7 @@ enum Theme {
     static let text2 = Color(nsColor: adaptive(0xB4BAC5, 0x545C6B))
     static let text3 = Color(nsColor: adaptive(0x949CAA, 0x656E7B))
     static let accent = Color(nsColor: adaptive(0x78BAFF, 0x0966CF))
-    static let primary = Color(nsColor: adaptive(0x2682EB, 0x086AD9))
+    static let primary = Color(nsColor: adaptive(0x116ED8, 0x086AD9))
     static let accentSoft = Color(nsColor: adaptive(0x213B5B, 0xD6E6FA))
     static let accentLine = Color(nsColor: adaptive(0x335477, 0xBCD7F6))
     static let green = Color(nsColor: adaptive(0x51D7A5, 0x087956))
@@ -146,7 +146,7 @@ struct DistroMark: View {
 struct Keys: View {
     let keys: [String]
 
-    static let home = Keys(keys: ["⌃", "⌥", "⌘", "H"])
+    static let home = GuestShortcut.switchSystem.keys
 
     var body: some View {
         HStack(spacing: 3) {

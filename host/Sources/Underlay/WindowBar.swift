@@ -2,29 +2,36 @@
 // window controls in AppKit's title bar, outside the input surface.
 import AppKit
 
-final class WindowBar: NSObject, NSToolbarDelegate {
-    enum Action: String {
-        case library, sharing, resources, performance
+/// The same destinations in the title bar, full screen and status menu.
+enum GuestAction: String {
+    case library, sharing, resources, performance
 
-        var label: String {
-            switch self {
-            case .library: "Machine Library"
-            case .sharing: "Sharing"
-            case .resources: "Resources"
-            case .performance: "Toggle Frame Statistics"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .library: "square.grid.2x2"
-            case .sharing: "folder"
-            case .resources: "slider.horizontal.3"
-            case .performance: "gauge.with.dots.needle.67percent"
-            }
+    var tab: LibraryModel.Tab? {
+        switch self {
+        case .library: .overview
+        case .sharing: .sharing
+        case .resources: .resources
+        case .performance: nil
         }
     }
 
+    var label: String {
+        if self == .library { return "Library" }
+        return tab?.title ?? "Toggle Frame Statistics"
+    }
+
+    var symbol: String { tab?.symbol ?? "gauge.with.dots.needle.67percent" }
+}
+
+extension App {
+    func performGuestAction(_ action: GuestAction) {
+        if let tab = action.tab { showLibrary(tab: tab) }
+        else { toggleHUD() }
+    }
+}
+
+final class WindowBar: NSObject, NSToolbarDelegate {
+    typealias Action = GuestAction
     private typealias ID = NSToolbarItem.Identifier
     private let identity = ID("machine")
     let managed: Bool

@@ -176,20 +176,47 @@ struct GeneralTab: View {
     }
 }
 
+/// Keep the in-guest overlay and the library's shortcut reference in sync.
+enum GuestShortcut: String {
+    case switchSystem = "H", settings = ",", display = "D", statistics = "F"
+    case suspend = "S", restart = "R", power = "Q"
+
+    static let navigation: [Self] = [.switchSystem, .settings, .display, .statistics]
+    static let machine: [Self] = [.suspend, .restart, .power]
+
+    var title: String {
+        switch self {
+        case .switchSystem: "Switch between Linux and macOS"
+        case .settings: "Open Settings"
+        case .display: "Switch the display under the pointer"
+        case .statistics: "Toggle Frame Statistics"
+        case .suspend: "Suspend"
+        case .restart: "Restart"
+        case .power: "Power Off"
+        }
+    }
+
+    var keys: Keys { Keys(keys: ["⌃", "⌥", "⌘", rawValue]) }
+}
+
 struct KeysTab: View {
+    private func group(_ title: String, _ shortcuts: [GuestShortcut]) -> some View {
+        SettingsGroup(title) {
+            ForEach(shortcuts, id: \.self) { shortcut in
+                LabeledContent {
+                    shortcut.keys
+                } label: {
+                    Text(shortcut.title)
+                    if shortcut == .display { Text("Requires multiple displays in full screen.") }
+                }
+            }
+        }
+    }
+
     var body: some View {
         SettingsPage {
-            SettingsGroup("Navigation") {
-                LabeledContent("Switch between Linux and macOS") { Keys.home }
-                LabeledContent("Open Settings") { Keys(keys: ["⌃", "⌥", "⌘", ","]) }
-                LabeledContent("Switch the current display") { Keys(keys: ["⌃", "⌥", "⌘", "D"]) }
-                LabeledContent("Show frame statistics") { Keys(keys: ["⌃", "⌥", "⌘", "F"]) }
-            }
-            SettingsGroup("Machine") {
-                LabeledContent("Suspend") { Keys(keys: ["⌃", "⌥", "⌘", "S"]) }
-                LabeledContent("Restart") { Keys(keys: ["⌃", "⌥", "⌘", "R"]) }
-                LabeledContent("Power Off") { Keys(keys: ["⌃", "⌥", "⌘", "Q"]) }
-            }
+            group("Navigation", GuestShortcut.navigation)
+            group("Machine", GuestShortcut.machine)
         }
     }
 }
