@@ -18,20 +18,29 @@ preserves the machine.
 | Hand over | `LibraryModel.setupDone`, `desk.rs` | Clear the pending preference, request fresh Mesa information and show the shortcut back to macOS. |
 
 The Mac sends a `setup-v1` bridge request every three seconds with a
-fresh request ID, desktop and login mode. The agent checks systemd and
-matches Wayland sockets to processes owned by the same user. The Mac
-requires a frame on a connected output from this boot. A still console
-is enough. It can replay the last frame when its window is recreated.
+fresh request ID, desktop and login mode. Each reply belongs to one
+agent connection. Reconnecting invalidates both pending bridge replies
+and outstanding CLI results.
 
-Two missed replies enable the older CLI probe, with one process at a
-time. A minute of silence or 90 seconds waiting for the login screen
-offers recovery without interrupting an installation.
+When the agent reports a graphical session, the Mac uses the bundled
+CLI to verify that the foreground user has a listening Wayland socket
+and a live compositor. Plasma also requires a live desktop shell.
+The guest reports the compositor’s age. The latest frame on an attached
+output must be at least as recent as the start of that compositor.
+This also works for a static desktop after an agent reconnect and for
+software rendering. The timing check cannot establish what an individual
+frame depicts. A console login needs a frame from the current boot.
+
+Two missed replies trigger the same CLI probe for older agents, with
+one process at a time. A minute of silence or 90 seconds waiting for the
+login screen offers recovery without interrupting an installation.
 
 ## Recommended rewrites in order
 
-1. **Track the first desktop frame.** A frame from this boot can still be
-   the boot console. Correlate a new compositor session with the next
-   presented frame before treating this as a guarantee of visible content.
+1. **Report the first desktop frame from the guest.** Correlating a
+   compositor’s start time with frame delivery still allows a final
+   console frame during startup. A guest-provided session identifier on
+   the first graphical frame would remove that ambiguity.
 2. **Give each setup attempt a single Swift owner.** Disk preparation,
    cancellation, process lifetime and selection currently span
    `LibraryModel`, `App`, `ImageBuild` and the global `Machines.current`.

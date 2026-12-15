@@ -11,6 +11,8 @@ enum Bridge {
     /// Set by the app to the control socket's send.
     static var send: (Data) -> Void = { _ in }
 
+    // A replacement agent can answer on the same VM control socket.
+    private(set) static var agentConnection: UInt64 = 0
     static var setupReply: (([String]) -> Void)?
 
     static func post(_ topic: String, _ fields: [String]) {
@@ -38,6 +40,7 @@ enum Bridge {
             case "shares-v1": ShareMounts.current?.receive(fields)
             case "setup-v1": setupReply?(fields)
             case "ready":
+                agentConnection &+= 1
                 Focus.shared.resend()
                 Media.shared.resend()
                 Touch.shared.resend()

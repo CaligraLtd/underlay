@@ -38,33 +38,78 @@ enum FirstBoot: String {
         elif [ "$1" = none ] || { [ "$2" = manual ] && [ "$1" != gnome ]; }; then
             if systemctl is-active --quiet getty@tty1.service; then echo ready; else echo starting; fi
         else
-            for socket in /run/user/*/wayland-*; do
+            # A stale Wayland socket can survive a compositor crash. Require a
+            # listening socket and live processes in the foreground session.
+            starting() { echo starting; exit 0; }
+            read -r uptime idle < /proc/uptime || exit 1
+            seat=$(loginctl show-seat seat0 -p ActiveSession --value) || starting
+            [ -n "$seat" ] || starting
+            uid=$(loginctl show-session "$seat" -p User --value) || starting
+            case "$uid" in ''|0|*[!0-9]*) starting ;; esac
+            [ "$2" != automatic ] || [ "$uid" -ge 1000 ] || starting
+            listening=
+            for socket in /run/user/"$uid"/wayland-*; do
                 [ -S "$socket" ] || continue
-                uid=${socket#/run/user/}
-                uid=${uid%%/*}
-                if [ "$2" = automatic ] && [ "$uid" -lt 1000 ]; then continue; fi
-                for file in /proc/[0-9]*/comm; do
-                    read -r process 2>/dev/null < "$file" || continue
-                    case "$1/$process" in
-                        gnome/gnome-shell|plasma/plasmashell|hyprland/Hyprland)
-                            [ "$(stat -c %u "$file" 2>/dev/null)" = "$uid" ] || continue
-                            echo ready
-                            exit 0 ;;
-                    esac
-                done
+                [ "$(stat -c %u "$socket")" = "$uid" ] || continue
+                awk -v path="$socket" '$4 == "00010000" && $5 == "0001" && $6 == "01" && $8 == path { found=1 }
+                    END { exit !found }' /proc/net/unix && { listening=yes; break; }
             done
-            echo starting
+            [ -n "$listening" ] || starting
+            # KDE's shell and compositor are separate. A KWin splash alone
+            # isn't a ready desktop; wait for plasmashell as well.
+            compositor= shell=
+            for file in /proc/[0-9]*/comm; do
+                read -r process 2>/dev/null < "$file" || continue
+                case "$1/$process" in
+                    gnome/gnome-shell|plasma/plasmashell|plasma/kwin_wayland|hyprland/Hyprland) ;;
+                    *) continue ;;
+                esac
+                [ "$(stat -c %u "$file" 2>/dev/null)" = "$uid" ] || continue
+                start=$(awk '$3 ~ /^[RSD]$/ { print $22 }' "${file%/*}/stat" 2>/dev/null)
+                [ -n "$start" ] || continue
+                case "$process" in
+                    plasmashell) shell=yes ;;
+                    *) compositor=$start ;;
+                esac
+            done
+            [ -n "$compositor" ] || starting
+            [ "$1" != plasma ] || [ -n "$shell" ] || starting
+            ticks=$(getconf CLK_TCK) || exit 1
+            awk -v up="$uptime" -v born="$compositor" -v hz="$ticks" 'BEGIN {
+                if (hz <= 0 || born <= 0) exit 1
+                printf "graphical %.0f\n", (up - born / hz) * 1000
+            }'
         fi
         """#
         return ["-u", "root", "--", "sh", "-c", script, "underlay-setup", "\(desktop)", automatic ? "automatic" : "manual"]
     }
 
+    static func needsSession(_ desktop: Desktop, automatic: Bool) -> Bool {
+        desktop == .gnome || (automatic && desktop != .none)
+    }
+
+    // Linux and the Mac have different clock origins. Compare the age
+    // of the current compositor with the age of the latest attached frame
+    // at probe launch. A static desktop need not redraw after a reconnect.
+    static func verified(_ answer: String?, graphical: Bool, sent: UInt64, picture: UInt64?) -> String? {
+        guard let answer, graphical else { return answer }
+        if answer == "ready" { return "starting" }
+        guard answer.hasPrefix("graphical ") else { return answer }
+        guard let ms = UInt64(answer.dropFirst("graphical ".count)),
+              let picture, ms >= (sent - min(sent, picture)) / 1_000_000 else { return "starting" }
+        return "ready"
+    }
+
     struct Request {
         let id = UUID().uuidString
-        var reply: String?
+        let connection: UInt64
+        private(set) var reply: String?
 
-        mutating func receive(_ fields: [String]) {
-            guard fields.count == 2, fields[0] == id, FirstBoot(rawValue: fields[1]) != nil else { return }
+        init(connection: UInt64 = 0) { self.connection = connection }
+
+        mutating func receive(_ fields: [String], on current: UInt64 = 0) {
+            guard current == connection, reply == nil, fields.count == 2,
+                  fields[0] == id, FirstBoot(rawValue: fields[1]) != nil else { return }
             reply = fields[1]
         }
     }
@@ -98,21 +143,25 @@ extension App {
         firstBootWatch?.invalidate()
         guard let setup = library?.model.setup, setup.phase == .firstBoot else { return }
         let args = FirstBoot.probe(desktop: setup.desktop, automatic: setup.automatic)
+        let graphical = FirstBoot.needsSession(setup.desktop, automatic: setup.automatic)
         var monitor = FirstBoot.Monitor(now: Date())
         var request: Process?
         var probe: FirstBoot.Request?
         var missed = 0
-        Bridge.setupReply = { probe?.receive($0) }
+        Bridge.setupReply = nil
         firstBootWatch = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] timer in
-            guard let self, let model = library?.model, model.setup?.phase == .firstBoot else {
+            guard let self, let model = library?.model, model.setup?.phase == .firstBoot,
+                  model.setup?.machine == setup.machine else {
                 timer.invalidate()
                 Bridge.setupReply = nil
                 return
             }
             guard request == nil, !restarting, !stopping else { return }
-            func observe(_ reply: String?) {
-                guard timer.isValid, let state = monitor.observe(reply, at: Date(), hasPicture: self.display.hasPicture) else { return }
+            func observe(_ reply: String?, picture: UInt64? = nil) {
+                guard timer.isValid, !self.restarting, !self.stopping,
+                      let state = monitor.observe(reply, at: Date(), hasPicture: picture != nil) else { return }
                 if state == .ready {
+                    guard self.vm?.isRunning == true, model.setup?.machine == setup.machine else { return }
                     timer.invalidate()
                     Bridge.setupReply = nil
                     self.firstBootWatch = nil
@@ -125,44 +174,67 @@ extension App {
                     self.firstAccount = nil
                 }
             }
+
+            func verify() {
+                guard let sock = self.execSocket else { return observe(nil) }
+                let connection = Bridge.agentConnection
+                let sent = uptimeNs()
+                let p = Process()
+                p.executableURL = Bundled.command
+                p.arguments = args
+                p.environment = ProcessInfo.processInfo.environment.merging(["UNDERLAY_EXEC": sock.path]) { $1 }
+                let out = Pipe()
+                p.standardOutput = out
+                p.standardError = FileHandle.nullDevice
+                p.standardInput = FileHandle.nullDevice
+                p.terminationHandler = { proc in
+                    let data = out.fileHandleForReading.readDataToEndOfFile()
+                    let result = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    DispatchQueue.main.async {
+                        request = nil
+                        guard timer.isValid, connection == Bridge.agentConnection else { return }
+                        let picture = self.display.latestPicture
+                        observe(FirstBoot.verified(proc.terminationStatus == 0 ? result : nil,
+                                                   graphical: graphical, sent: sent, picture: picture), picture: picture)
+                    }
+                }
+                do {
+                    try p.run()
+                    request = p
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
+                        if p.isRunning { p.terminate() }
+                    }
+                } catch { observe(nil) }
+            }
+
             guard agentUp, vm?.isRunning == true else { return observe(nil) }
-            // A fresh nonce for every poll rejects replies from a previous
-            // request, including a previous boot of this same machine.
-            let previous = probe
-            let next = FirstBoot.Request()
+            // An unanswered request expires at the next tick. Older agents
+            // don't speak setup-v1, so periodically retry the CLI instead.
+            if let previous = probe {
+                missed = previous.connection == Bridge.agentConnection ? missed + 1 : 0
+                probe = nil
+                Bridge.setupReply = nil
+                observe(nil)
+                if missed >= 2 {
+                    missed = 0
+                    return verify()
+                }
+            }
+            let next = FirstBoot.Request(connection: Bridge.agentConnection)
             probe = next
-            Bridge.post("setup-v1", [next.id, String(describing: setup.desktop), setup.automatic ? "automatic" : "manual"])
-            if let reply = previous?.reply {
+            Bridge.setupReply = { fields in
+                guard timer.isValid, !self.restarting, !self.stopping else { return }
+                probe?.receive(fields, on: Bridge.agentConnection)
+                guard let reply = probe?.reply else { return }
+                probe = nil
                 missed = 0
-                return observe(reply)
+                Bridge.setupReply = nil
+                // The native probe only checks for the existence of the
+                // socket file. Check liveness and frame age before handoff.
+                if reply == "ready" && graphical { return verify() }
+                observe(reply, picture: reply == "ready" ? self.display.latestPicture : nil)
             }
-            if previous != nil { missed += 1 }
-            // Older agents ignore this topic. Keep their compatibility
-            // probe until a native response arrives.
-            guard missed >= 2, let sock = execSocket else { return observe(nil) }
-            let p = Process()
-            p.executableURL = Bundled.command
-            p.arguments = args
-            p.environment = ProcessInfo.processInfo.environment.merging(["UNDERLAY_EXEC": sock.path]) { $1 }
-            let out = Pipe()
-            p.standardOutput = out
-            p.standardError = FileHandle.nullDevice
-            p.standardInput = FileHandle.nullDevice
-            p.terminationHandler = { proc in
-                let data = out.fileHandleForReading.readDataToEndOfFile()
-                let result = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                DispatchQueue.main.async {
-                    request = nil
-                    if !self.restarting, !self.stopping { observe(probe?.reply ?? (proc.terminationStatus == 0 ? result : nil)) }
-                }
-            }
-            do {
-                try p.run()
-                request = p
-                DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
-                    if p.isRunning { p.terminate() }
-                }
-            } catch { observe(nil) }
+            Bridge.post("setup-v1", [next.id, String(describing: setup.desktop), setup.automatic ? "automatic" : "manual"])
         }
     }
 }

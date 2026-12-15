@@ -16,7 +16,8 @@ final class DisplayChannel {
     private let queue = DispatchQueue(label: "underlay.display", qos: .userInteractive)
     private var source: DispatchSourceMachReceive?
     private var scanouts: [UInt32: (generation: UInt32, surfaces: [IOSurface])] = [:]
-    private var shown: [UInt32: IOSurface] = [:]
+    private var shown: [UInt32: (surface: IOSurface, flush: UInt64)] = [:]
+    private var bootStart: UInt64 = 0
     private var sizes: [UInt32: (width: Int, height: Int)] = [:]
     private var cursors: [UInt32: CGImage] = [:]
     /// Where each scanout is shown, set from the main thread before frames come.
@@ -41,10 +42,14 @@ final class DisplayChannel {
 
     // A login prompt can be static. Keep the latest complete frame
     // even if its window is being recreated during a display change.
-    var hasPicture: Bool { queue.sync { shown.keys.contains { layer($0) != nil } } }
+    var latestPicture: UInt64? {
+        queue.sync { shown.compactMap { layer($0.key) == nil ? nil : $0.value.flush }.max() }
+    }
 
     func newBoot() {
+        let start = uptimeNs()
         queue.async { [self] in
+            bootStart = start
             for id in scanouts.keys {
                 layer(id)?.tiles.clear()
                 layer(id)?.pacer?.newSurfaces()
@@ -66,7 +71,7 @@ final class DisplayChannel {
             if let tiles, let size = sizes[scanout] {
                 tiles.configure(width: size.width, height: size.height)
                 overlay?.set(scanoutSize: CGSize(width: size.width, height: size.height))
-                if let ring = scanouts[scanout], let frame = shown[scanout],
+                if let ring = scanouts[scanout], let frame = shown[scanout]?.surface,
                    let index = ring.surfaces.firstIndex(where: { $0 === frame }) {
                     tiles.show(ring.surfaces, index: index,
                                damage: CGRect(x: 0, y: 0, width: size.width, height: size.height))
@@ -100,8 +105,8 @@ final class DisplayChannel {
     func snapshot(to dir: URL) {
         queue.async { [self] in
             let ctx = CIContext()
-            for (scanout, surface) in shown {
-                let image = CIImage(ioSurface: surface)
+            for (scanout, frame) in shown {
+                let image = CIImage(ioSurface: frame.surface)
                 guard let cg = ctx.createCGImage(image, from: image.extent) else { continue }
                 write(cg, to: dir.appendingPathComponent("scanout-\(scanout).png"))
             }
@@ -122,7 +127,7 @@ final class DisplayChannel {
             var image: CGImage?
             if let scanout = shown.keys.sorted().first {
                 image = layer(scanout)?.tiles.composite()
-                if image == nil, let surface = shown[scanout] {
+                if image == nil, let surface = shown[scanout]?.surface {
                     let ci = CIImage(ioSurface: surface)
                     image = CIContext().createCGImage(ci, from: ci.extent)
                 }
@@ -174,11 +179,14 @@ final class DisplayChannel {
             let scanout = u32(buf, tail), generation = u32(buf, tail + 4)
             overlay(scanout)?.set(scanoutSize: CGSize(width: Int(u32(buf, tail + 8)), height: Int(u32(buf, tail + 12))))
             NSLog("display channel: scanout %u is %ux%u (generation %u)", scanout, u32(buf, tail + 8), u32(buf, tail + 12), generation)
+            shown[scanout] = nil
             guard surfaces.count == Proto.ring else {
+                scanouts[scanout] = nil
+                sizes[scanout] = nil
+                layer(scanout)?.tiles.clear()
                 NSLog("display channel: scanout %u: could not look up its surfaces", scanout)
                 return
             }
-            shown[scanout] = nil
             scanouts[scanout] = (generation, surfaces)
             let size = (width: Int(u32(buf, tail + 8)), height: Int(u32(buf, tail + 12)))
             sizes[scanout] = size
@@ -193,7 +201,10 @@ final class DisplayChannel {
             let flush = buf.loadUnaligned(fromByteOffset: 48, as: UInt64.self)
             let damage = CGRect(x: Int(u32(buf, 56)), y: Int(u32(buf, 60)), width: Int(u32(buf, 64)), height: Int(u32(buf, 68)))
             guard let s = scanouts[scanout], s.generation == generation, Int(index) < s.surfaces.count else { return }
-            shown[scanout] = s.surfaces[Int(index)]
+            // The Mach port survives reboot, as do queued messages. Ring
+            // generation and sequence numbers both restart in the new VM.
+            guard flush >= bootStart, flush > (shown[scanout]?.flush ?? 0) else { return }
+            shown[scanout] = (s.surfaces[Int(index)], flush)
             guard let (tiles, pacer) = layer(scanout) else { return }
             tiles.show(s.surfaces, index: Int(index), damage: damage)
             let applied = uptimeNs()
