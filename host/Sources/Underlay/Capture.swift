@@ -41,7 +41,12 @@ final class TrackpadInput {
     private var count = 0
     private var single: (x: Int32, y: Int32)?
     private var pressed = false
-    private var lifted = Date.distantPast
+    private let now: () -> TimeInterval
+    private var lifted = -TimeInterval.infinity
+    // Raw frames arrive continuously while touching. Seeing AppKit
+    // motion without any fresh frames is evidence of a stalled reader.
+    private static let staleAfter: TimeInterval = 0.2
+    private var lastContact = -TimeInterval.infinity
     /// Raw contacts come on MultitouchSupport's thread and go to the guest
     /// from it, not through the main thread, whose work (a frame's
     /// transaction, a display link) would hold them up unevenly; the lock
@@ -50,7 +55,9 @@ final class TrackpadInput {
     /// The guest has the trackpad; raw contacts are dropped otherwise.
     private var enabled = false
 
-    init(size: (width: Int, height: Int), send: @escaping ([Proto.Event]) -> Void) {
+    init(size: (width: Int, height: Int), now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         send: @escaping ([Proto.Event]) -> Void) {
+        self.now = now
         self.size = (Int32(size.width), Int32(size.height))
         self.send = send
     }
@@ -63,23 +70,42 @@ final class TrackpadInput {
     func enable(_ on: Bool) {
         lock.lock(); defer { lock.unlock() }
         enabled = on
-        if !on { releaseAll() }
+        if !on { resetAfterWake() }
     }
 
     /// The last finger left within `seconds`: mouse events macOS makes of
     /// the trackpad (taps, momentum scrolling) can still be coming.
     func lifted(within seconds: TimeInterval) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        return Date().timeIntervalSince(lifted) < seconds
+        return now() - lifted < seconds
     }
 
     /// A finger's size when the source gives none (AppKit's touches): what
     /// libinput takes for a finger, never a palm.
     static let fingerSize = 9.0
 
-    /// Contacts come from MultitouchSupport, with their sizes; AppKit's
-    /// touches, which have none, are then ignored.
-    private(set) var raw = false
+    /// A raw feed can resume for one frame after wake and then disappear.
+    /// Keep its preference only as long as it is delivering real contacts.
+    private var usingRaw = false
+    var raw: Bool { lock.lock(); defer { lock.unlock() }; return usingRaw }
+
+    private func expireStaleContacts() {
+        guard !synthetic, usingRaw || count > 0, now() - lastContact > Self.staleAfter else { return }
+        if count > 0 || pressed {
+            releaseAll()
+            lifted = -.infinity
+        }
+        usingRaw = false
+    }
+
+    /// The OS can still deliver trackpad mouse deltas when both the raw
+    /// and AppKit touch feeds are silent. Route those through the relative
+    /// mouse instead of waiting indefinitely for another touch frame.
+    func representsMotion() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        expireStaleContacts()
+        return count > 0 || usingRaw || now() - lifted < 0.3
+    }
 
     /// A sleep can end a contact without a lift, or silence the raw
     /// callback altogether. Release the old slots and accept AppKit again
@@ -87,34 +113,49 @@ final class TrackpadInput {
     func resetAfterWake() {
         lock.lock(); defer { lock.unlock() }
         releaseAll()
-        raw = false
+        usingRaw = false
         synthetic = false
-        lifted = .distantPast
-        lastReal = .distantPast
+        lifted = -.infinity
+        lastContact = -.infinity
     }
 
-    /// Takes AppKit's touches on the trackpad now, unless raw contacts come.
     func update(_ touches: Set<NSTouch>) {
-        lock.lock(); defer { lock.unlock() }
-        guard enabled, !raw else { return }
-        update(touches.map {
+        updateAppKit(touches.map {
             Contact(id: AnyHashable($0.identity as! NSObject), x: $0.normalizedPosition.x, y: $0.normalizedPosition.y,
                     major: Self.fingerSize, minor: Self.fingerSize)
         })
     }
 
+    func updateAppKit(_ contacts: @autoclosure () -> [Contact]) {
+        lock.lock(); defer { lock.unlock() }
+        guard enabled else { return }
+        if usingRaw { expireStaleContacts() }
+        guard !usingRaw else { return }
+        accept(contacts())
+    }
+
     /// Takes MultitouchSupport's contacts on the trackpad now; any thread.
     func updateRaw(_ contacts: [Contact]) {
         lock.lock(); defer { lock.unlock() }
-        guard enabled, raw || !contacts.isEmpty else { return }
-        if !raw { NSLog("Underlay: trackpad contacts from MultitouchSupport") }
-        raw = true
-        if !contacts.isEmpty { lastReal = Date(); Touch.shared.presence() }
+        guard enabled, usingRaw || !contacts.isEmpty else { return }
+        // The private framework's record layout is not guaranteed. A
+        // malformed sample cannot drive integer coordinates or refresh
+        // the reader's health while AppKit has valid positions.
+        guard contacts.allSatisfy({ abs($0.x) < 2 && abs($0.y) < 2 &&
+            (0...100).contains($0.major) && (0...100).contains($0.minor) }) else { return }
+        // Do not change contact identities in the middle of a healthy
+        // AppKit gesture. A raw sample can take over at the next touch.
+        if !usingRaw, !synthetic, count > 0, now() - lastContact <= Self.staleAfter { return }
+        usingRaw = true
+        accept(contacts)
+    }
+
+    private func accept(_ contacts: [Contact]) {
+        if !contacts.isEmpty { lastContact = now(); Touch.shared.presence() }
         if synthetic { synthetic = false; update([]) }
         update(contacts)
     }
 
-    private var lastReal = Date.distantPast
     private var synthetic = false
 
     /// Synthetic contacts (Synthetic.swift): as raw ones, whoever has the
@@ -122,7 +163,7 @@ final class TrackpadInput {
     func updateSynthetic(_ contacts: [Contact]) {
         lock.lock(); defer { lock.unlock() }
         // Real fingers win: none of these while, or just after, they touch.
-        guard Date().timeIntervalSince(lastReal) > 3 else { return }
+        guard now() - lastContact > 3 else { return }
         synthetic = !contacts.isEmpty
         update(contacts)
     }
@@ -213,7 +254,7 @@ final class TrackpadInput {
                 if let old { events.append(.init(type: Evdev.key, code: old, value: 0)) }
                 if let new { events.append(.init(type: Evdev.key, code: new, value: 1)) }
             }
-            if now == 0 { lifted = Date() }
+            if now == 0 { lifted = self.now(); single = nil }
             count = now
         }
         // The single-touch axes follow the first finger in the slots.
@@ -229,7 +270,7 @@ final class TrackpadInput {
     func pressure(stage: Int) {
         lock.lock(); defer { lock.unlock() }
         let down = stage >= 1
-        guard down != pressed else { return }
+        guard enabled || !down, down != pressed else { return }
         pressed = down
         send([.init(type: Evdev.key, code: Evdev.btnLeft, value: down ? 1 : 0), Evdev.report])
     }
@@ -277,6 +318,8 @@ final class MouseInput {
     }
 
     func releaseAll() {
+        remainder = (0, 0)
+        wheel = WheelSteps()
         guard !pressed.isEmpty else { return }
         send(pressed.sorted().map { .init(type: Evdev.key, code: $0, value: 0) } + [Evdev.report])
         pressed.removeAll()
@@ -366,10 +409,12 @@ final class PointerCapture {
     /// stops following the mouse; events still come, with their motion.
     func begin(park: CGPoint) {
         guard !on else { return }
+        // If the app lost focus during activation, stay on the absolute
+        // pointer path and leave the Mac cursor visible.
+        guard CGAssociateMouseAndMouseCursorPosition(0) == .success else { return }
         on = true
         trackpad?.enable(true)
         CGWarpMouseCursorPosition(park)
-        CGAssociateMouseAndMouseCursorPosition(0)
         if !hidden { NSCursor.hide(); hidden = true }
         if log { NSLog("Underlay: the guest has the pointer") }
     }
@@ -386,20 +431,23 @@ final class PointerCapture {
         if log { NSLog("Underlay: macOS has the pointer") }
     }
 
-    /// Mouse events macOS made of the trackpad: the touches already told
-    /// the guest. Taps and clicks can come just after the last finger lifts.
-    private func fromTrackpad(_ e: NSEvent) -> Bool {
-        guard let trackpad else { return false }
-        return e.subtype == .touch || trackpad.active || trackpad.lifted(within: 0.3)
+    func moved(_ e: NSEvent) {
+        moved(dx: e.deltaX, dy: e.deltaY)
     }
 
-    func moved(_ e: NSEvent) {
-        if fromTrackpad(e) { return }
-        mouse.move(dx: e.deltaX, dy: e.deltaY)
+    func moved(dx: Double, dy: Double) {
+        guard trackpad?.representsMotion() != true else { return }
+        mouse.move(dx: dx, dy: dy)
     }
 
     func button(_ e: NSEvent, down: Bool) {
-        let trackpad = fromTrackpad(e)
+        let trackpad = self.trackpad?.representsMotion() == true
+        if !trackpad, e.subtype == .touch, e.buttonNumber == 0, let pad = self.trackpad {
+            // With no touch feed a tap is a mouse click. Deduplicate it
+            // against the pressure stage of a physical click.
+            pad.pressure(stage: down ? 1 : 0)
+            return
+        }
         if log { NSLog("Underlay: button %d %@ from %@ (stage %d)", e.buttonNumber, down ? "down" : "up", trackpad ? "trackpad" : "mouse", e.stage) }
         // A finger can land between a mouse down and up. Always release
         // a held mouse button even if the trackpad is now active.
@@ -414,7 +462,7 @@ final class PointerCapture {
     }
 
     func scroll(_ e: NSEvent) {
-        if let trackpad, trackpad.active || trackpad.lifted(within: 0.3)
+        if let trackpad, trackpad.representsMotion()
             || (!e.momentumPhase.isEmpty && trackpad.lifted(within: 3)) { return }
         mouse.scroll(e)
     }

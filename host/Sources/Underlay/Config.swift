@@ -120,27 +120,10 @@ enum Config {
 enum Permissions {
     static var keys: Bool { AXIsProcessTrusted() }
 
-    /// Adds the app to the Accessibility list and has macOS ask; the
-    /// switch is the user's to turn.
-    ///
-    /// macOS keeps the permission by the app's signature. A build signed
-    /// ad hoc is a different app to it each time, yet the list goes on
-    /// showing the earlier build's entry under the same name, switched on
-    /// and of no use. So an entry the app is not trusted by is dropped
-    /// first, and the one asked for is this build's.
+    /// Only the explicit Allow action may ask for Accessibility. Never
+    /// reset a user's existing grants when a build signature changes.
     static func askKeys() {
-        UserDefaults.standard.set(true, forKey: "askedAccessibility")
-        if !AXIsProcessTrusted(), let id = Bundle.main.bundleIdentifier {
-            let reset = Process()
-            reset.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-            reset.arguments = ["reset", "Accessibility", id]
-            reset.standardOutput = FileHandle.nullDevice
-            reset.standardError = FileHandle.nullDevice
-            try? reset.run()
-            reset.waitUntilExit()
-        }
-        // macOS's own question, which offers to open System Settings at the
-        // list; nothing else is opened beside it.
+        guard !keys else { return }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
     }

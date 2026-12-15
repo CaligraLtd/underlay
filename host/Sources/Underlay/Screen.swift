@@ -191,6 +191,16 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
         bar?.resize(to: frame.width)
     }
 
+    // Switching to a sheet or another scanout can take the key window
+    // away without the app itself resigning active.
+    func windowDidResignKey(_ notification: Notification) {
+        view.input.releaseAll()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        view.input.releaseAll()
+    }
+
     func windowDidBecomeKey(_ notification: Notification) {
         guard let bar, bar.managed else { return }
         let name = Machines.current.name

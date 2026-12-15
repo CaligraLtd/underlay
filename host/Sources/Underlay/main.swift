@@ -286,14 +286,27 @@ final class App: NSObject, NSApplicationDelegate {
                                                object: nil, queue: .main) { [weak self] _ in
             self?.cameBack()
         }
+        // A sheet or alert keeps the app active but needs the Mac
+        // pointer. Let a switch between two scanouts settle first.
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification,
+                                               object: nil, queue: .main) { [weak self] note in
+            guard note.object is ScreenWindow else { return }
+            DispatchQueue.main.async {
+                if !(NSApp.keyWindow is ScreenWindow) { self?.releasePointer() }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification,
+                                               object: nil, queue: .main) { [weak self] note in
+            if note.object is ScreenWindow { self?.takePointer() }
+        }
         // The guest's counter stopped while the Mac slept; its agent sets
         // the clock again.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
             self?.sleep.manual = false
             self?.control.send(Proto.wake())
-            self?.capture.trackpad?.resetAfterWake()
-            self?.capture.mouse.releaseAll()
+            self?.releasePointer()
+            self?.keyTap?.refresh()
             if let self {
                 self.syncScreens()
                 self.windows.keys.forEach(self.reattachLinks)
@@ -301,11 +314,19 @@ final class App: NSObject, NSApplicationDelegate {
             self?.windows.values.forEach { $0.view.input.releaseAll() }
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification,
-                                                          object: nil, queue: .main) { _ in
+                                                          object: nil, queue: .main) { [weak self] _ in
             CameraSharing.shared.disable()
+            self?.windows.values.forEach { $0.view.input.releaseAll() }
+            self?.releasePointer()
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification,
+                                                          object: nil, queue: .main) { [weak self] _ in
+            self?.takePointer()
         }
         sleep.onWillSleep = { [weak self] in
             CameraSharing.shared.disable()
+            self?.windows.values.forEach { $0.view.input.releaseAll() }
+            self?.releasePointer()
             self?.control.send(Proto.sleep())
         }
         sleep.onNoSleep = { [weak self] in self?.control.send(Proto.wake()) }
@@ -316,17 +337,7 @@ final class App: NSObject, NSApplicationDelegate {
         Focus.shared.has = { [weak self] in NSApp.isActive && self?.away == false }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Focus.shared.check() }
         awake.start()
-        if !options.background, KeyTap.allowed() {
-            startKeyTap()
-        } else if !options.background {
-            NSLog("Underlay: no Accessibility permission; system shortcuts stay with macOS")
-            // Granted while running: start the tap then, without a relaunch.
-            accessWatch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in
-                guard AXIsProcessTrusted() else { return }
-                t.invalidate()
-                self?.startKeyTap()
-            }
-        }
+        if !options.background { startKeyTap() }
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         term.setEventHandler { [weak self] in self?.stop() }
@@ -689,9 +700,11 @@ final class App: NSObject, NSApplicationDelegate {
     func takePointer() {
         // Not while the settings show: the pointer is macOS's then, whatever
         // else (a change of screens, the menu bar coming back) asks.
-        guard !options.windowed, !away, !capture.on,
-              let w = (NSApp.keyWindow as? ScreenWindow) ?? windows.values.first, let screen = w.screen else { return }
+        guard !options.windowed, !options.background, !away, !capture.on,
+              NSApp.isActive, !NSApp.isHidden, NSApp.modalWindow == nil,
+              let w = NSApp.keyWindow as? ScreenWindow, let screen = w.screen else { return }
         capture.begin(park: globalPoint(parkingPlace(on: screen)))
+        guard capture.on else { return }
         windows.values.forEach { $0.view.overlay.show(true); $0.view.refreshCursor() }
         // A cursor set as the app comes to the front can be lost: set it
         // again once activation has settled.
@@ -969,11 +982,10 @@ final class App: NSObject, NSApplicationDelegate {
     func startKeyTap() {
         let tap = KeyTap(target: { NSApp.keyWindow.flatMap { ($0 as? ScreenWindow)?.view } },
                          chord: { [weak self] in self?.chord($0) == true })
-        if tap.start() {
-            keyTap = tap
-            NSLog("Underlay: system shortcuts go to the guest")
-        } else {
-            NSLog("Underlay: could not tap keys; system shortcuts stay with macOS")
+        keyTap = tap
+        tap.refresh()
+        accessWatch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak tap] _ in
+            tap?.refresh()
         }
     }
 

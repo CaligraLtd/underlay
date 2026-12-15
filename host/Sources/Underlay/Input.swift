@@ -112,6 +112,7 @@ final class InputTranslator {
     let send: (UInt8, [Proto.Event]) -> Void
     private var wheel = WheelSteps()
     /// Keys the guest has seen go down and not up.
+    private var pointerButtons = Set<UInt16>()
     private var pressed = Set<UInt16>()
 
     init(scanout: Int, send: @escaping (UInt8, [Proto.Event]) -> Void) {
@@ -129,8 +130,14 @@ final class InputTranslator {
     /// Lets go of every key the guest thinks is down: the app is no longer
     /// in front, and their releases will go elsewhere.
     func releaseAll() {
-        guard !pressed.isEmpty else { return }
-        keyboard(pressed.sorted().map { .init(type: Evdev.key, code: $0, value: 0) })
+        wheel = WheelSteps()
+        if !pressed.isEmpty {
+            keyboard(pressed.sorted().map { .init(type: Evdev.key, code: $0, value: 0) })
+        }
+        if !pointerButtons.isEmpty {
+            pointer(pointerButtons.sorted().map { .init(type: Evdev.key, code: $0, value: 0) })
+            pointerButtons.removeAll()
+        }
     }
     private func pointer(_ events: [Proto.Event]) { send(Proto.pointer(scanout), events + [Evdev.report]) }
 
@@ -187,6 +194,7 @@ final class InputTranslator {
     /// make the guest take it for a joystick).
     func button(_ e: NSEvent, down: Bool) {
         guard e.buttonNumber <= 2, let code = Evdev.button(e.buttonNumber) else { return }
+        if down { pointerButtons.insert(code) } else if pointerButtons.remove(code) == nil { return }
         pointer([.init(type: Evdev.key, code: code, value: down ? 1 : 0)])
     }
 
