@@ -4,6 +4,9 @@ ConditionPathExists=|!/var/lib/underlay/user-created
 ConditionPathExists=|/var/lib/underlay/pending-desktop
 After=systemd-vconsole-setup.service systemd-user-sessions.service
 Before=getty@tty1.service
+# Ubuntu's refresh timer can fire while apt has unpacked GIO's proxy
+# module but has yet to compile the GSettings schemas it needs.
+Before=fwupd-refresh.service
 Conflicts=plymouth-quit.service
 
 [Service]
