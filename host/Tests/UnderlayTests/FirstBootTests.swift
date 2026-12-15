@@ -174,3 +174,19 @@ import Testing
     #expect(log?.split(separator: "\n").first == "9")
     #expect(log?.hasSuffix("20") == true)
 }
+
+@Test func consoleRecoveryOnlyReceivesKnownChoicesDuringSetup() {
+    var m = Machine(id: "test", name: "test")
+    m.distro = "debian"
+    m.desktop = "gnome"
+    #expect(FirstBoot.choices(m).isEmpty)
+    m.pendingAutologin = false
+    #expect(FirstBoot.choices(m) == " underlay.setup=gnome-0")
+    m.desktop = "gnome init=/bin/sh"
+    #expect(FirstBoot.choices(m).isEmpty)
+    m.desktop = "hyprland"
+    #expect(FirstBoot.choices(m).isEmpty)
+    m.distro = "arch"
+    m.pendingAutologin = true
+    #expect(FirstBoot.choices(m) == " underlay.setup=hyprland-1")
+}

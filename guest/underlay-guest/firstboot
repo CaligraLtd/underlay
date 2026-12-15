@@ -83,6 +83,18 @@ finish_account() {
 
 desktop=
 autologin=0
+# Quitting before the agent hands us an account loses the password by
+# design. Keep the requested desktop and sign-in mode for console recovery.
+if [[ -r /proc/cmdline ]]; then
+    read -ra args < /proc/cmdline
+    for arg in "${args[@]}"; do
+        if [[ $arg =~ ^underlay[.]setup=(gnome|plasma|hyprland|none)-([01])$ ]]; then
+            desktop=${BASH_REMATCH[1]}
+            autologin=${BASH_REMATCH[2]}
+            if [[ $desktop == none ]]; then desktop=; fi
+        fi
+    done
+fi
 # The app's account: wait for the agent (20 s at most), and once it has
 # spoken to the host, three seconds more for what it brings.
 account=/run/underlay/account
@@ -124,7 +136,7 @@ cat <<TEXT
 TEXT
 
 while :; do
-    read -rp "  User name: " name
+    read -rp "  User name: " name || exit 1
     if [[ ! $name =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
         echo "  Lower-case letters, digits, - and _, starting with a letter."
     elif getent passwd "$name" >/dev/null; then
@@ -135,8 +147,10 @@ while :; do
 done
 
 while :; do
-    IFS= read -rsp "  Password: " pw; echo
-    IFS= read -rsp "  Again: " pw2; echo
+    IFS= read -rsp "  Password: " pw || exit 1
+    echo
+    IFS= read -rsp "  Again: " pw2 || exit 1
+    echo
     if [[ -z $pw ]]; then
         echo "  The password cannot be empty."
     elif [[ $pw != "$pw2" ]]; then

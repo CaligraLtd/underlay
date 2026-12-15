@@ -239,7 +239,7 @@ enum Bundled {
         let machine = Machines.current
         if machine.startNested { args.append("--nested") }
         args += ["--kernel", kernel.path,
-                 "--cmdline", "console=hvc0 \(machine.kernelArguments ?? "") rw quiet TERM=dumb fbcon=font:TER16x32 systemd.firstboot=off plymouth.enable=0",
+                 "--cmdline", "console=hvc0 \(machine.kernelArguments ?? "") rw quiet TERM=dumb fbcon=font:TER16x32 systemd.firstboot=off plymouth.enable=0\(FirstBoot.choices(machine))",
                  "--share-ro", "underlay-kit=\(kit.path)"]
         if let volume = machine.encryptedVolume {
             args += ["--initrd", ImageBuild.unlock.path, "--unlock-volume", volume]

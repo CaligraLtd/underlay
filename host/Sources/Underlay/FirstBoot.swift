@@ -12,6 +12,16 @@ enum FirstBoot: String {
         }
     }
 
+    /// If a quit precedes delivery of the account, the guest asks again
+    /// on the console. Only non-secret, enumerated choices cross the kernel
+    /// command line. Existing installations and imported disks get none.
+    static func choices(_ machine: Machine) -> String {
+        guard let automatic = machine.pendingAutologin,
+              let desktop = machine.desktop.flatMap(Desktop.init(name:)),
+              machine.kind?.desktops.contains(desktop) == true else { return "" }
+        return " underlay.setup=\(desktop)-\(automatic ? 1 : 0)"
+    }
+
     // Use fixed arguments, never interpolate account data into shell code.
     // Older images have no setup-stage. Check their actual session too.
     static func probe(desktop: Desktop, automatic: Bool) -> [String] {

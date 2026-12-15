@@ -7,7 +7,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 sed -e 's|/run/underlay|./run|g' -e 's|/var/lib/underlay|./state|g' \
     -e 's|/usr/lib/underlay/setup-desktop|mock_desktop|g' \
-    -e 's|/etc/|./etc/|g' underlay-guest/firstboot > "$tmp/firstboot"
+    -e 's|/proc/cmdline|./cmdline|g' -e 's|/etc/|./etc/|g' underlay-guest/firstboot > "$tmp/firstboot"
 cd "$tmp"
 mkdir run etc
 touch etc/passwd
@@ -35,4 +35,15 @@ rm state/user-created
 printf 'console\n0\n\nsecret\n\n' > run/account
 boot 0
 [[ -e state/user-created && $(wc -l < attempts) -eq 3 ]]
+# A fresh process cannot replay the password. Re-entering the account
+# must still install the chosen desktop, ignoring invalid options.
+echo "underlay.setup=gnome-0 underlay.setup=bad-1" >cmdline
+echo 'sleep() { :; }' >>mocks
+rm state/user-created
+BASH_ENV="$PWD/mocks" RESULT=0 bash firstboot <<'INPUT'
+again
+pw
+pw
+INPUT
+[[ $(tail -1 attempts) == "gnome again" && -e state/user-created && ! -e run/account ]]
 echo "firstboot tests passed"
