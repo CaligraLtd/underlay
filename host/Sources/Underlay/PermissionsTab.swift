@@ -13,7 +13,7 @@ struct MediaPermission: View {
         LabeledContent {
             switch status {
             case .authorized:
-                Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Text("Allowed").foregroundStyle(.secondary)
                 Button("Manage…") { Permissions.openPrivacySettings(camera ? .camera : .microphone) }
             case .notDetermined:
                 Button("Allow…") {
@@ -45,7 +45,7 @@ struct PermissionsTab: View {
                 MediaPermission(model: model, type: .audio)
                 LabeledContent {
                     if model.keysAllowed {
-                        Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                        Text("Allowed").foregroundStyle(.secondary)
                         Button("Manage…") { Permissions.openPrivacySettings(.accessibility) }
                     } else {
                         Button("Allow…") { Permissions.askKeys() }

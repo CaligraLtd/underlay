@@ -93,7 +93,6 @@ final class LibraryModel: ObservableObject {
         var automatic = true
         var boot = FirstBoot.booting
         var installLog: String?
-        var showConsole = false
 
         // Retrying keeps the machine id. Bind the callbacks to this one
         // write, too, until the worker returns (including after cancel).
@@ -147,7 +146,6 @@ final class LibraryModel: ObservableObject {
     @Published var setup: Setup?
     @Published var previews: [String: NSImage] = [:]
     @Published var tip = false
-    @Published var keysAllowed = Permissions.keys
     @Published var snapshots: [DiskSnapshot] = []
     /// Settings wired to this process and its guest.
     @Published private(set) var settings: SettingsModel?
@@ -306,18 +304,22 @@ final class LibraryModel: ObservableObject {
         // A drag let go of outside the list says nothing: it is over once
         // no button is held.
         if dragging != nil, NSEvent.pressedMouseButtons == 0 { dropped() }
-        let keys = Permissions.keys
-        if keys != keysAllowed { keysAllowed = keys }
         let now = state()
         if now.guest != guest { guest = now.guest }
         if now.run != run { run = now.run }
         reload()
         settings?.refresh()
         otherSettings?.refresh()
-        // Avoid copying full-resolution frames while the console is collapsed.
-        if let setup, !setup.showConsole, !setup.needsAttention, setup.boot != .starting { return }
-        // The running one is shown live.
-        if run == .running || run == .starting, guest != nil, selected == guest, pane == .machine { onPicture() }
+        refreshPreview()
+    }
+
+    func refreshPreview() {
+        guard run == .running || run == .starting, let guest, selected == guest,
+              pane == .machine, !asking else { return }
+        if let setup {
+            guard setup.machine == guest, setup.phase == .firstBoot else { return }
+        } else if tab != .overview { return }
+        onPicture()
     }
 
     // MARK: Starting and stopping
@@ -397,7 +399,6 @@ final class LibraryModel: ObservableObject {
         makeSettings()
         account = d.image != nil ? nil : FirstAccount(name: d.name, password: d.password, autologin: d.autologin,
                                                       desktop: d.desktop, host: Machines.current.hostName, distro: d.distro)
-        UserDefaults.standard.set(true, forKey: "askedAccessibility")
         draft = Draft()
         asking = false
         setup = Setup(machine: m.id, source: d.image == nil ? d.distro.source : "the disk image",
@@ -980,7 +981,6 @@ private struct Overview: View {
             if model.tip, mine {
                 Card {
                     HStack(spacing: 14) {
-                        Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.accent)
                         Text("\(Text(machine.name).fontWeight(.semibold).foregroundStyle(Theme.text)) is ready. To switch back to the Mac, press")
                             .font(.system(size: 13)).foregroundStyle(Theme.text2)
                         Keys.home

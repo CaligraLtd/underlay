@@ -238,13 +238,13 @@ extension LibraryModel.Setup {
 
     var message: (title: String, detail: String) {
         switch boot {
-        case .booting: return ("Starting Linux", "Underlay is preparing your account.")
+        case .booting: return ("Starting Linux", "Preparing your account.")
         case .account: return ("Create your account in Linux", "Open Linux and follow the prompts on the console.")
-        case .installing: return ("Installing \(desktop.title)", "Linux is downloading and configuring packages. You can keep using your Mac.")
+        case .installing: return ("Installing \(desktop.title)", "Downloading and configuring packages.")
         case .starting: return ("Starting \(desktop == .none ? "the console" : desktop.title)", "Waiting for \(automatic ? "your session" : "the login screen").")
         case .interrupted: return ("\(desktop.title) didn’t finish installing", "Check your connection, then restart Linux to continue with the same account and disk.")
         case .failed: return ("Linux couldn’t finish setup", "Open Linux to check the console. Your disk has been kept.")
-        case .unreachable: return ("Waiting for a response from Linux", "Underlay will keep checking. Open Linux to see what’s happening.")
+        case .unreachable: return ("Waiting for a response from Linux", "Open Linux to check the console.")
         case .delayed: return ("Startup is taking longer than usual", "Open Linux to check for a prompt or error. Underlay will keep checking.")
         case .ready: return ("Ready", "")
         }
@@ -259,30 +259,6 @@ struct SetupPage: View {
     private var said: (what: String, detail: String) {
         let parts = setup.status.components(separatedBy: ", ")
         return (parts[0], parts.dropFirst().joined(separator: ", "))
-    }
-
-    private var steps: some View {
-        let desktop = setup.desktop != .none
-        let titles = desktop ? ["Prepare disk", "Create account", "Install desktop", "Start session"]
-                             : ["Prepare disk", "Create account", "Start console"]
-        let current = setup.phase != .firstBoot ? 0 :
-            setup.boot == .starting ? titles.count - 1 :
-            (setup.boot == .installing || setup.boot == .interrupted) && desktop ? 2 : 1
-        return HStack(spacing: 10) {
-            ForEach(titles.indices, id: \.self) { i in
-                if i > 0 { Rectangle().fill(Theme.edge).frame(maxWidth: 42, maxHeight: 1) }
-                HStack(spacing: 6) {
-                    Image(systemName: i < current ? "checkmark.circle.fill" : i == current ? "circle.inset.filled" : "circle")
-                        .foregroundStyle(i < current ? Theme.green : i == current ? Theme.accent : Theme.text3)
-                    Text(titles[i]).foregroundStyle(i == current ? Theme.text : Theme.text2)
-                }
-                .font(.system(size: 12.5, weight: i == current ? .semibold : .regular))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(titles[i])
-                .accessibilityValue(i < current ? "Complete" : i == current ? "Current" : "Upcoming")
-            }
-        }
-        .frame(maxWidth: .infinity)
     }
 
     private func bar(_ fraction: Double) -> some View {
@@ -305,7 +281,6 @@ struct SetupPage: View {
         let m = model.machines.first { $0.id == setup.machine }
         let name = m?.name ?? "Linux"
         let first = setup.phase == .firstBoot
-        let showConsole = setup.showConsole
         VStack(alignment: .leading, spacing: 20) {
             PageHead(distro: m?.distro, name: name,
                      line: setup.imported ? "From a disk image" : setup.desktop == .none ? setup.source : "\(setup.source) with \(setup.desktop.title)",
@@ -334,7 +309,6 @@ struct SetupPage: View {
             }
             .disabled(model.run == .stopping)
             Rectangle().fill(Theme.line).frame(height: 1)
-            if !setup.imported && !setup.needsAttention && setup.phase != .cancelling { steps }
             Group {
                 if first {
                     VStack(spacing: 12) {
@@ -360,15 +334,10 @@ struct SetupPage: View {
                             }
                             .padding(14).background(Theme.side, in: RoundedRectangle(cornerRadius: 10))
                             .frame(maxWidth: 608)
-                        } else if showConsole || setup.needsAttention || setup.boot == .starting {
-                            ScreenPreview(image: model.previews[setup.machine], distro: m?.distro, fit: true)
-                                .frame(maxWidth: 608, maxHeight: 320)
                         } else {
-                            DistroMark(distro: m?.distro, size: 76).padding(.vertical, 28)
-                        }
-                        if !setup.needsAttention && setup.boot != .starting {
-                            Button(showConsole ? "Hide Live Console" : "Show Live Console") { model.setup?.showConsole.toggle() }
-                                .ubutton(.secondary, .small)
+                            ScreenPreview(image: model.previews[setup.machine], distro: m?.distro, fit: true)
+                                .frame(maxWidth: 700, maxHeight: 420)
+                                .accessibilityLabel("Live Linux console")
                         }
                         HStack(spacing: 8) {
                             Text("To return to macOS, press")
@@ -416,18 +385,6 @@ struct SetupPage: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if !model.keysAllowed && !setup.needsAttention {
-                Card {
-                    HStack(spacing: 12) {
-                        Image(systemName: "keyboard").font(.system(size: 14)).foregroundStyle(Theme.accent)
-                        Text("Optional · Allow Linux to use Mac shortcuts like ⌘Tab and ⌘Space.")
-                            .foregroundStyle(Theme.text2).font(.system(size: 13))
-                        Spacer(minLength: 0)
-                        Button("Allow…") { Permissions.askKeys() }.ubutton(.secondary, .small)
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                }
-            }
         }
         .padding(.horizontal, 32).padding(.top, 26).padding(.bottom, 24)
     }

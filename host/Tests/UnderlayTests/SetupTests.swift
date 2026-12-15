@@ -31,3 +31,25 @@ final class SetupTests: XCTestCase {
         XCTAssertEqual(model.setup?.automatic, false)
     }
 }
+
+extension SetupTests {
+    func testInstallerAlwaysRefreshesTheConsoleWhenVisible() {
+        let model = LibraryModel()
+        let m = Machine(id: "test-linux", name: "Linux")
+        let setup = LibraryModel.Setup(machine: m.id, source: "Arch", desktop: .plasma, imported: false, phase: .firstBoot)
+        model.stage([m], selected: m.id, guest: m.id, run: .starting, setup: setup)
+        var pictures = 0
+        model.onPicture = { pictures += 1 }
+        model.refreshPreview()
+        model.run = .running
+        model.setup?.boot = .installing
+        model.refreshPreview()
+        XCTAssertEqual(pictures, 2)
+        model.showSettings()
+        model.refreshPreview()
+        model.showMachine()
+        model.selected = "another"
+        model.refreshPreview()
+        XCTAssertEqual(pictures, 2)
+    }
+}
