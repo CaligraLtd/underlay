@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
-use std::process::Command;
+use std::process::{Command, ExitStatus};
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
 use underlay_proto::Error;
@@ -171,19 +171,40 @@ fn serve_messages(
 /// this asks systemd itself for the job `systemctl poweroff` would queue.
 fn power_off() {
     eprintln!("powering off, as the host asked");
-    match Command::new("systemctl")
-        .args([
-            "start",
-            "poweroff.target",
-            "--job-mode=replace-irreversibly",
-            "--no-block",
-        ])
-        .status()
-    {
+    let mut command = Command::new("systemctl");
+    command.args([
+        "start",
+        "poweroff.target",
+        "--job-mode=replace-irreversibly",
+        "--no-block",
+    ]);
+    match request_poweroff(|| command.status(), std::thread::sleep) {
         Ok(s) if s.success() => {}
         Ok(s) => eprintln!("systemctl poweroff: {s}"),
         Err(e) => eprintln!("systemctl poweroff: {e}"),
     }
+}
+
+// On resume, systemd can reject the transaction until conflicting start
+// jobs finish. Exit codes vary by version. Stop as soon as the job is queued.
+fn request_poweroff(
+    mut submit: impl FnMut() -> std::io::Result<ExitStatus>,
+    mut wait: impl FnMut(Duration),
+) -> std::io::Result<ExitStatus> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
+    let mut status = submit()?;
+    for ms in [100, 200, 400, 800, 1000, 1000] {
+        let delay = Duration::from_millis(ms);
+        if status.success() || std::time::Instant::now() + delay >= deadline {
+            break;
+        }
+        wait(delay);
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        status = submit()?;
+    }
+    Ok(status)
 }
 
 fn set_time(unix_ns: u64) {
@@ -224,5 +245,35 @@ fn read_msg(conn: &mut File, buf: &mut Vec<u8>) -> Result<Option<Msg>> {
             return Ok(None);
         }
         buf.extend_from_slice(&chunk[..n]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn poweroff_stops_at_first_success() {
+        for codes in [vec![0], vec![4, 1, 0]] {
+            let mut replies = codes.iter();
+            let mut waits = 0;
+            let status = request_poweroff(
+                || Ok(ExitStatus::from_raw(replies.next().unwrap() << 8)),
+                |_| waits += 1,
+            )
+            .unwrap();
+            assert!(status.success());
+            assert_eq!(waits, codes.len() - 1);
+        }
+    }
+
+    #[test]
+    fn poweroff_retries_are_bounded_and_spawn_errors_are_immediate() {
+        let mut waited = Duration::ZERO;
+        let status = request_poweroff(|| Ok(ExitStatus::from_raw(4 << 8)), |delay| waited += delay).unwrap();
+        assert_eq!(status.code(), Some(4));
+        assert_eq!(waited, Duration::from_millis(3500));
+        assert!(request_poweroff(|| Err(std::io::ErrorKind::NotFound.into()), |_| panic!()).is_err());
     }
 }
