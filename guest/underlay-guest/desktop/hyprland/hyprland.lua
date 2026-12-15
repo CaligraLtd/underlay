@@ -20,7 +20,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("mako")
     hl.exec_cmd("/usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1")
     -- The keys, once: an empty screen says nothing of them.
-    hl.exec_cmd([[sh -c 'f=$HOME/.local/state/underlay-hello; [ -e $f ] || { mkdir -p ${f%/*}; touch $f; sleep 2; notify-send -t 20000 "Hyprland" "SUPER is the Command key.\nSUPER Return: terminal\nSUPER Space: launcher\nSUPER Q: close a window\nMore in ~/.config/hypr/hyprland.lua"; }']])
+    hl.exec_cmd([[sh -c 'f=$HOME/.local/state/underlay-hello; [ -e $f ] || { mkdir -p ${f%/*}; sleep 2; notify-send -t 20000 "Hyprland" "SUPER is the Command key.\nSUPER Return: terminal\nSUPER Space: launcher\nSUPER Q: close a window\nReturn to macOS: Control + Option + Command + H" && touch "$f"; }']])
 end)
 
 hl.env("XCURSOR_SIZE", "24")

@@ -24,7 +24,13 @@ struct Machine: Codable, Equatable, Identifiable {
     /// 0: the app's default for this Mac.
     var cpus = 0
     var memoryMiB = 0
+    var nested: Bool?
+    var startNested: Bool { nested == true }
+    var bridgeInterface: String?
     var diskGiB = 0
+    var effectiveCPUs: Int { cpus > 0 ? cpus : max(2, ProcessInfo.processInfo.activeProcessorCount - 2) }
+    var effectiveMemoryMiB: Int { memoryMiB > 0 ? memoryMiB : Int(ProcessInfo.processInfo.physicalMemory / 2 / (1 << 20)) }
+    var effectiveDiskGB: Int { diskGiB > 0 ? diskGiB : 128 }
     var shares: [SharedFolder] = []
     var created = Date()
     /// Which distribution, as Distro names them or as the system on an
@@ -35,10 +41,13 @@ struct Machine: Codable, Equatable, Identifiable {
     var system: String?
     /// The desktop the first run set up.
     var desktop: String?
-    /// What the app's kernel is told to start this system (its root and
-    /// the like). With it the app boots its own kernel; without it the
-    /// disk's own boot loader runs, through the firmware.
+    /// Non-nil until the first session or login screen has been observed.
+    /// No account credentials are persisted on the Mac.
+    var pendingAutologin: Bool?
+    /// Root device, filesystem and security module reported by the image builder.
     var kernelArguments: String?
+    /// A LUKS UUID only. Neither disk credential belongs in machine.json.
+    var encryptedVolume: String?
     /// A disk image to make the machine's disk from at its first start,
     /// in place of a distribution.
     var importing: String?
@@ -66,7 +75,6 @@ struct Machine: Codable, Equatable, Identifiable {
     }
 
     var kind: Distro? { Distro(rawValue: distro ?? "arch") }
-    var direct: Bool { !(kernelArguments ?? "").isEmpty }
 
     /// What the machine runs, in a line: "Fedora Linux 45, GNOME".
     var summary: String {
@@ -186,6 +194,26 @@ enum Machines {
         save(m)
     }
 
+    /// Edit only the selected machine, preserving unrelated changes made
+    /// since its editor opened. Never recreate a deleted machine.
+    static func edit(_ id: String, _ change: (inout Machine) -> Void) throws -> Machine {
+        guard kept else {
+            if current.id == id { update(change) }
+            return current
+        }
+        let m = try editFile(file(id), id: id, change)
+        if cached?.id == id { cached = m }
+        return m
+    }
+
+    static func editFile(_ url: URL, id: String, _ change: (inout Machine) -> Void) throws -> Machine {
+        var m = try decoder.decode(Machine.self, from: Data(contentsOf: url))
+        m.id = id
+        change(&m)
+        try encoder.encode(m).write(to: url, options: .atomic)
+        return m
+    }
+
     /// The machine the app opens next.
     static func select(_ id: String) {
         if kept { UserDefaults.standard.set(id, forKey: "machine") }
@@ -270,24 +298,52 @@ enum Machines {
         m.id = freeID(m.name)
         m.created = Date()
         try fm.createDirectory(at: m.folder, withIntermediateDirectories: true)
-        if src.installed {
-            // copyItem clones on APFS.
-            do { try fm.copyItem(at: src.disk, to: m.disk) } catch {
-                try? fm.removeItem(at: m.folder)
-                throw error
-            }
+        do {
+            // The clone needs its boot arguments and volume UUID, too.
+            if src.installed { try fm.copyItem(at: src.disk, to: m.disk) }
+            try encoder.encode(m).write(to: file(m.id), options: .atomic)
+        } catch {
+            try? fm.removeItem(at: m.folder)
+            throw error
         }
-        save(m)
         return m
     }
 
-    /// Removes a machine and its disk for good. Not the running one.
+    /// The library has checked that this machine is off. Its settings
+    /// may still be cached if it was the last machine selected.
     static func delete(_ id: String) throws {
-        guard id != cached?.id else { return }
-        try fm.removeItem(at: root.appendingPathComponent(id))
+        guard kept else { return }
+        try remove(id, in: root) { volume in
+            do { try DiskLock.forget(volume) } catch {
+                Ask.failed("Disk deleted, but its saved key remains in Keychain", error)
+            }
+        }
+        if cached?.id == id { cached = nil }
         if UserDefaults.standard.string(forKey: "machine") == id {
             UserDefaults.standard.removeObject(forKey: "machine")
         }
+    }
+
+    /// APFS copies share their LUKS UUID and both key slots. If a
+    /// sibling's metadata is unreadable, keep the key to avoid lockout.
+    static func remove(_ id: String, in directory: URL, forget: (String) -> Void) throws {
+        func metadata(_ folder: URL) -> Machine? {
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent("machine.json")) else { return nil }
+            return try? decoder.decode(Machine.self, from: data)
+        }
+        let folder = directory.appendingPathComponent(id)
+        let volume = metadata(folder)?.encryptedVolume
+        try fm.removeItem(at: folder)
+        guard let volume, let uuid = UUID(uuidString: volume),
+              let siblings = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+        for sibling in siblings {
+            if let copy = metadata(sibling) {
+                if copy.encryptedVolume.flatMap(UUID.init(uuidString:)) == uuid { return }
+            } else if fm.fileExists(atPath: sibling.appendingPathComponent("disk.img").path) {
+                return
+            }
+        }
+        forget(volume)
     }
 
     /// An install from before machines: its disk and its settings become

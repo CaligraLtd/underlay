@@ -1,0 +1,14 @@
+#!/bin/sh
+# Let Plasma's virtual keyboard disconnect while KWin can still answer
+# Wayland requests. Stopping both at once can leave KWin waiting 15s in
+# InputMethod::stopInputMethod, past the host's deadline for a clean stop.
+# Only target KWin's own keyboard in this systemd user unit.
+[ -x /usr/bin/plasma-keyboard ] || exit 0
+group=$(sed -n 's/^0:://p' /proc/self/cgroup)
+case "$group" in
+    */plasma-kwin_wayland.service) ;;
+    *) exit 0 ;;
+esac
+if pkill --cgroup "$group" -x plasma-keyboard; then
+    timeout 1 pidwait --cgroup "$group" -x plasma-keyboard || :
+fi

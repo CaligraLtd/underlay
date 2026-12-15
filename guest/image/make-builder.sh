@@ -1,6 +1,6 @@
 #!/bin/bash
 # Makes the image builder's initramfs. Runs on Arch Linux ARM with
-# linux-underlay, dosfstools, gnupg and qemu-img installed; writes builder.img.
+# linux-underlay, underlay-agent, cryptsetup, gnupg and qemu-img installed; writes builder.img.
 #   make-builder.sh [OUT]
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)

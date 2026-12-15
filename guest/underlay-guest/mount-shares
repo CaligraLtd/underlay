@@ -1,16 +1,44 @@
 #!/bin/sh
-# Mounts the Mac's folders the app shares: every virtio-fs tag named
-# mac-NAME at /mnt/mac/NAME. The app decides which folders and whether a
-# guest may write to them (its settings, Sharing); files there belong to
-# the first account (uid 1000). The set is fixed for a boot.
+# Live changes record the new mapping under /run. A retry only
+# mounts devices still missing from /mnt/mac and leaves open files alone.
 set -u
+export LC_ALL=C
+failed=0
 for tag in /sys/fs/virtiofs/*/tag; do
     [ -r "$tag" ] || continue
-    read -r name < "$tag"
-    case $name in mac-?*) ;; *) continue ;; esac
-    dir=/mnt/mac/${name#mac-}
-    mountpoint -q "$dir" && continue
-    mkdir -p "$dir"
-    mount -t virtiofs "$name" "$dir" || rmdir "$dir" 2>/dev/null
+    name=
+    IFS= read -r name < "$tag" || [ -n "$name" ] || continue
+    case $name in mac-?*|underlay-slot-[0-3]) ;; *) continue ;; esac
+    case $name in *[!A-Za-z0-9_-]*) echo "Invalid shared folder tag" >&2; failed=1; continue ;; esac
+    mode=rw
+    target=${name#mac-}
+    marker=/run/underlay-shares/$name
+    if [ -f "$marker" ]; then
+        read -r target mode < "$marker" || continue
+        if [ "$target" = off ] && [ -z "$mode" ]; then continue; fi
+        case $mode in ro|rw) ;; *) failed=1; continue ;; esac
+        case $target in ''|*[!A-Za-z0-9_-]*) failed=1; continue ;; esac
+    elif [ "$target" = "$name" ]; then
+        continue
+    fi
+    dir=/mnt/mac/$target
+    if [ -L /mnt/mac ] || [ -L "$dir" ]; then
+        echo "Refusing to mount over a symbolic link at $dir" >&2
+        failed=1
+        continue
+    fi
+    if mountpoint -q "$dir"; then
+        if [ "$(findmnt -rn -M "$dir" -t virtiofs -o SOURCE)" != "$name" ]; then
+            echo "Another mount occupies $dir" >&2
+            failed=1
+        fi
+        continue
+    fi
+    options=nodev,nosuid
+    [ "$mode" != ro ] || options=$options,ro
+    if ! mkdir -p "$dir" || ! mount -t virtiofs -o "$options" "$name" "$dir"; then
+        echo "Could not mount $name at $dir" >&2
+        failed=1
+    fi
 done
-exit 0
+exit "$failed"

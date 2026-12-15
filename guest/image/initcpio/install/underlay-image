@@ -7,8 +7,14 @@
 build() {
     local src=${UNDERLAY_IMAGE_SRC:?set UNDERLAY_IMAGE_SRC to guest/image}
     map add_module virtio_net virtiofs vfat ext4 nls_cp437 nls_iso8859-1
-    map add_binary sfdisk mkfs.fat mkfs.ext4 blkid bsdtar curl gpgv chroot ip fstrim \
+    map add_module loop dm-crypt vmw_vsock_virtio_transport
+    map add_binary sfdisk cryptsetup mkfs.ext4 blkid bsdtar curl gpgv chroot ip fstrim \
         qemu-img blockdev base64 sha256sum sha512sum
+    # The base hook's BusyBox applets lack --partscan and xattr copying.
+    add_binary /usr/bin/losetup /usr/bin/underlay-loop
+    add_binary /usr/bin/cp /usr/bin/underlay-copy
+    add_binary /usr/lib/underlay/underlay-agent
+    add_file "$src/encrypt.sh" /usr/bin/underlay-encrypt 755
     add_file "$src/build-image.sh" /usr/bin/underlay-image 755
     add_file "$src/udhcpc.script" /usr/share/udhcpc/default.script 755
     gpg --dearmor < "$src/archlinuxarm.asc" > "$BUILDROOT/archlinuxarm.gpg.tmp"

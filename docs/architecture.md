@@ -75,7 +75,7 @@ top-level directory.
 | `guest/underlay-agent` | The package for the agent, its systemd service and its initcpio hook |
 | `guest/underlay-guest` | The package that holds the guest's configuration |
 | `guest/image` | The image builder, which installs Arch Linux ARM, or another distribution's own image, onto a disk from inside a VM |
-| `guest/kit` | The guest kit: what a guest that is not Arch has of Underlay, and how it gets it |
+| `guest/kit` | The guest kit: shared tools, kernel modules and early boot updates |
 | `patches/` | The patch series for libkrun, virglrenderer and Mesa, described in [patches.md](patches.md) |
 | `vendor/build.sh` | Fetches those projects at pinned commits, applies the patches and builds them into `target/vendor/` |
 | `dist/` | Entitlements, code signing, and the scripts that build the image, the app bundle, the disk image and a release |
@@ -83,59 +83,29 @@ top-level directory.
 
 ## The guest
 
-A machine is Arch Linux, Fedora, Ubuntu or Debian, or a system from a
-disk image the user imported. An Arch machine's disk holds a stock Arch
-Linux ARM installation. Three packages are added to it:
-
-| Package | Contents |
-|---|---|
-| `linux-underlay` | The kernel, replacing the stock one |
-| `underlay-agent` | The agent, its service and the initcpio hook that unlocks an encrypted disk |
-| `underlay-guest` | Configuration: OpenGL through Zink, host-paced page flips, disk growth, share mounts, the first-boot service and boot-time tuning |
-
-A machine of another distribution holds that distribution's official
-cloud image, unchanged in layout. The same three packages reach it as the
-guest kit (`guest/kit`): their contents without what only Arch uses, the
-kernel's modules, and an installer script. The app shares the kit
-read-only under the tag `underlay-kit`. `underlay-kit.service` runs before
-udev and module loading, mounts the share, and runs the kit's `install`,
-which does nothing when `/etc/underlay/kit-version` matches. On a system
-with SELinux it also labels its files and loads the few policy rules in
-`guest/kit/underlay.cil`.
+Underlay builds Arch Linux ARM from its signed tarball and Fedora,
+Ubuntu and Debian from their cloud images. A user can also import a copy
+of an arm64 Linux disk. Each distribution manages its user packages.
 
 ### Boot
 
-An Arch guest boots through libkrun's embedded EDK2 firmware and systemd-boot
-from its own EFI system partition, as a physical machine would. The
-kernel belongs to the guest and is updated by pacman.
+The app unpacks the same kernel for every VM and launches `underlayd`
+with `--kernel Image --cmdline ...`. The builder records the root device,
+file system, subvolume and security module in `machine.conf`. The app
+persists these arguments in `machine.json`. A disk without boot metadata
+is left untouched. The old Arch EFI format has no automatic migration.
 
-The kernel boots without an initramfs. virtio-blk and ext4 are built in,
-so the kernel mounts the root filesystem itself. A second boot entry that
-uses the initramfs is kept for recovery and can be selected once with
-`bootctl set-oneshot arch-initramfs.conf`.
-
-Two units are adjusted to keep systemd from delaying the first second of
-boot. The ESP is mounted at `/boot` by `underlay-esp.service` instead of
-a mount unit, and `var-lib-machines.mount` is masked. The comments in
-`guest/underlay-guest` explain both.
-
-A machine of another distribution boots the app's kernel directly:
-`underlayd --kernel Image --cmdline ...`, with no firmware and no
-initramfs. The kernel is the one the image builder uses, unpacked from
-the bundle. `machine.json` holds what the kernel is told: the root
-partition, its file system and subvolume, and the security module to
-start (`lsm=landlock,yama,selinux` or `apparmor`). The same option serves
-kernel development on Arch.
+The read-only `underlay-kit` share carries the matching modules, guest
+agent, settings and optional camera driver. Before udev loads modules,
+`underlay-kit.service` checks the kit version and installs any changes.
+The installer also labels files and loads the rules in `guest/kit/underlay.cil`
+on SELinux systems.
 
 ### Disk
 
-The disk is a sparse file with a GPT partition table: an EFI system
-partition and a root partition of the discoverable arm64 type. It takes
-only the space in use. When the file is enlarged on the Mac,
-`systemd-repart` extends the root partition and `systemd-growfs` extends
-the filesystem at the next boot. On another distribution the disk keeps
-the image's layout, and the kit's service grows the root partition and
-its file system (ext4, btrfs or XFS) when the root is the last partition.
+New Arch machines use ext4 on the entire sparse disk. Other images keep
+their existing partition layout. When the Mac enlarges the disk, the kit
+grows the last partition if necessary and extends the root filesystem.
 
 ## Display
 
@@ -301,10 +271,36 @@ the end of `underlayd`'s log and offers to start the guest again.
 
 ## Shared folders
 
-Folders selected in the settings or during the first run are exposed as
-virtio-fs devices tagged `mac-NAME`. `underlay-shares.service` mounts
-each of them at `/mnt/mac/NAME` during boot. The set of shares is fixed
-for the lifetime of a boot. A share can be read-only.
+Select a machine in the library and choose **Sharing**. Click the folder
+icon to reveal its location in Finder. The guest toolbar and Mac status
+menu open **Sharing** for the running machine.
+Edits are saved to that machine even while another guest runs. For the
+running machine, the app tracks requested and effective access separately.
+
+At boot, `underlay-shares.service` mounts virtio-fs devices tagged
+`mac-NAME` at `/mnt/mac/NAME`. With `--live-shares`, the daemon also
+reserves four empty devices for additions. Each takes at most one new
+directory per boot. A retired name or a fifth new directory waits
+until restart, when the saved list becomes the boot configuration.
+
+The app serializes changes over `share-live-v1`. Mac paths stay on the
+host. The daemon asks agent version 11 or later over `share-agent-v1`
+to check a new mount point or unmount the exact existing device. The
+agent runs a short-lived systemd service in the system mount namespace.
+An open file or working directory can block the unmount. The daemon
+also checks the host filesystem worker has finished its requests and
+received FUSE_DESTROY before replacing the backend. A second mount can
+keep the old backend busy even after the first unmount succeeds.
+
+After a change the daemon updates the CLI and Finder mappings. Linux
+can retry a failed mount using the per-boot mapping under
+`/run/underlay-shares`. A missing mount does not imply host access has
+ended. The app can query the daemon directly after a lost reply. Older
+guests and older libkrun builds use the saved list at the next boot.
+
+Run `python3 tests/live_shares.py BASE.img Image KIT` to exercise a
+disposable copy, including busy mounts, manual remounts, failure recovery,
+slot exhaustion and a second boot.
 
 Shares use libkrun's simplified permission model. Files keep the modes
 they have on the Mac, and every file is owned by UID and GID 1000 in the
@@ -328,7 +324,7 @@ can take up to one second to appear in Linux.
 
 ## Host and guest integration
 
-Each feature in this section has a switch in the machine's Sharing tab. [security.md](security.md) lists what the host accepts
+**Settings → Integrations** controls these features for all machines. [security.md](security.md) lists what the host accepts
 from the guest for each of them.
 
 ### Port forwarding
@@ -342,6 +338,20 @@ listener goes away.
 A program that listens only on the guest's loopback address is reached
 through a relay port that the agent opens. A port that is already in use
 on the Mac is left alone.
+
+Agent protocol 10 waits for the VMM to request `forward-v1` before it
+opens relays. When gvproxy restarts, the VMM replays its last snapshot
+on a separate worker. The agent sends a datagram to the private gateway
+to register an otherwise idle guest.
+
+When an administrator has configured a [socket_vmnet bridge](https://github.com/lima-vm/socket_vmnet)
+named `socket_vmnet.bridged.en0` or similar in `/var/run`, the Homebrew
+run directory or `/usr/local/var/run`, Resources offers that interface.
+Bridging bypasses gvproxy. Linux gets its own LAN address, services
+listening on that interface are reachable from the LAN and localhost
+forwarding is off. The VMM waits for agent protocol 10 before connecting
+the guest to the LAN. Update older guests on the shared network first.
+Restart the VM after restarting the external bridge.
 
 ### The `underlay` command
 
@@ -393,7 +403,11 @@ agent runs a helper as the user of each graphical session.
 - **Media.** While Spotify or Music is playing on the Mac, the helper
   registers `org.mpris.MediaPlayer2.underlay` with the current track.
   Playback commands from media keys, panels or `playerctl` are passed
-  back to the Mac's player.
+  back to the Mac's player. This integration defaults to on. The host
+  listens for playback notifications. On guest startup it queries a
+  running player only if macOS already allows Automation for that app.
+  Otherwise the next playback notification supplies the track. A playback
+  command may trigger the first Automation prompt for that player.
 
 ### Clipboard
 
@@ -413,7 +427,9 @@ pieces with ICCCM's `INCR`.
 
 ### Touch ID
 
-When Touch ID is enabled, the agent adds one line ahead of the password
+Linux follows Touch ID enrollment on the Mac until the user changes
+the setting. The app checks enrollment again when it becomes active.
+When enabled, the agent adds one line ahead of the password
 line in `/etc/pam.d/sudo`, `/etc/pam.d/polkit-1` and the services screen
 lockers use (`gdm-password` for GNOME, `kde` for Plasma, `hyprlock`):
 
@@ -440,29 +456,27 @@ session bus in KWin and GNOME.
 
 ## Disk encryption
 
-An encrypted machine uses LUKS2 on its root partition, opened in the
-initramfs with mkinitcpio's `encrypt` hook as on any Arch installation.
-Underlay adds a hook, `underlay-unlock`, that runs first and requests the
-key from the host over vsock.
+A fresh installation can use a whole-disk LUKS2 volume. The app supplies
+a clean base to a second, offline builder VM over a read-only share.
+`guest/image/encrypt.sh` rejects a nonblank target, formats the new disk,
+verifies both key slots and copies the files into an ext4 filesystem.
+The copy preserves capabilities and labels. Fedora's subvolumes become
+directories. Underlay retains the security module arguments and replaces
+partition-specific arguments with the encrypted mapping. The first
+account and desktop are created after unlock. Imported disks skip this
+step. Existing machines are never converted.
 
-The volume has two key slots:
+The installer receives a fresh 64-byte random key and a separate recovery
+passphrase over a pipe. The daemon supplies them to the installer through
+the disk-key port. The app checks completion, LUKS version and UUID before
+publishing the disk. Failed builds discard the partial output.
 
-| Slot | Stored | Used when |
-|---|---|---|
-| A random key | In the Mac's login keychain | Released to the guest after a Touch ID check |
-| A passphrase | Nowhere | Requested by the app when the keychain or Touch ID is unavailable, and by the console when no host responds |
-
-Either slot opens the disk with plain `cryptsetup` on any Linux system.
-
-Encryption is applied in place. The Encrypt button in the settings takes
-a passphrase and has the agent prepare the boot configuration. On the
-next start, the hook shrinks the filesystem by 32 MiB to make room for
-the header and runs `cryptsetup reencrypt --encrypt`, which resumes if it
-is interrupted. If the process cannot begin, the guest boots unencrypted
-as before.
-
-Because every block is written once, the disk file on the Mac grows to
-its full size until the guest's next `fstrim`.
+Subsequent boots pass the app's `unlock.img` to the same kernel. The
+initramfs checks the LUKS UUID, requests a credential over vsock and
+opens `/dev/mapper/root`. A cancelled prompt, unavailable key service or
+five rejected credentials powers the VM off. The unlock listener closes
+on success. The initramfs trusts the app for the expected UUID. See the
+[security notes](security.md#disk-encryption) for key handling and scope.
 
 ## Machines and the first run
 
@@ -473,8 +487,16 @@ and `machine.json`, which stores the name, the distribution, the desktop,
 the kernel arguments of a machine that boots directly, processor count,
 memory, disk size and shared folders. The library, the app's window,
 lists the machines and creates, starts, renames, duplicates and deletes
-them. The machine selected there shows its sharing, its resources and its
-snapshots in tabs; the app's own settings are a page of the same window.
+them. Each machine has Overview, Sharing, Resources, Displays and Snapshots
+tabs. A Settings menu at the foot of the sidebar opens app preferences.
+
+`LibraryModel` owns one `AppPreferences` instance even with an empty library.
+It keeps the running `SettingsModel` wired to the guest when a different
+machine is selected. That machine has its own editor. Opening app settings
+preserves the selection, while a guest toolbar action targets the running
+machine. The restart banner compares saved settings with the booted
+configuration and identifies the affected machine and sections.
+
 A duplicate is an APFS clone and takes no additional space until the two
 diverge. A snapshot is an APFS clone of the disk as well, kept in the
 machine's `snapshots` directory, taken and restored while the machine is
@@ -482,9 +504,13 @@ off. One machine runs at a time: starting another powers the running one
 off and opens the app again on the new one.
 
 The app opens on the library and starts a machine when asked to. A new
-machine is set up there too: its disk is built, then the guest starts
-behind the window and installs its desktop, and the window reports
-progress until the guest's first-boot service has ended. Powering a
+machine uses the same distribution picker as first run. Browsing leaves
+a running machine alone. After confirmation, Underlay powers it off and
+reopens with just the selected distribution or image path. Account and
+disk credentials are collected after this handoff. The library shows disk
+preparation progress and then the live console until the requested
+session or login screen appears.
+See the [first-run review](first-run.md) for recovery and verification. Powering a
 machine off from the library returns to the library; powering it off from
 within Linux quits the app.
 
@@ -493,9 +519,19 @@ within Linux quits the app.
 | `cpus` | All of the Mac's cores but two |
 | `memoryMiB` | Half of the Mac's memory |
 | `diskGiB` | 128. The disk can be enlarged but not shrunk. |
+| `encryptedVolume` | LUKS UUID, present only for encrypted disks. |
+| `nested` | Off. Exposes KVM on supported Macs. |
 
 These values are read when the guest starts. The Resources tab
 indicates when a change requires a restart.
+
+The balloon reports free 2 MiB blocks. The VMM asks libkrun to replace
+their backing pages, returning memory to macOS. For diagnostic comparisons
+`underlayd --no-reclaim-memory` uses libkrun's original page reporting.
+
+Nested virtualization starts Linux at EL2 for KVM. The app checks support
+through Hypervisor.framework. A machine moved to an unsupported Mac can
+have nesting disabled in Resources.
 
 ### Building the disk
 
@@ -503,12 +539,11 @@ The app bundle contains an image builder: a kernel and an initramfs that
 run `guest/image/build-image.sh` in a temporary VM. On the first run, the
 builder:
 
-1. partitions an empty disk
+1. formats the empty disk as ext4
 2. downloads the current Arch Linux ARM tarball and verifies its
    signature against the key in `guest/image/archlinuxarm.asc`
-3. replaces the stock kernel with `linux-underlay` and installs the
-   bundled packages
-4. installs systemd-boot
+3. removes the distribution kernel and installs the guest kit
+4. writes `machine.conf` with the whole-disk root arguments
 
 For another distribution the builder runs `guest/image/import-image.sh`
 instead, which:
@@ -525,26 +560,30 @@ instead, which:
 
 A disk image of the user's goes through steps 3 to 6.
 
-The result is kept as `base.img` (`base-fedora.img` and so on), so
-further machines are clones of it and need no network. A base image older than a month is rebuilt when the
-next machine is created.
-
-A bundle can instead carry a finished image, compressed with LZFSE, in
-which case the first run needs no network.
+The builder keeps a base image per distribution and clones it for each
+new machine. After a month it tries to refresh the image. A cached
+base saves the image download. Installing desktop packages still needs a network.
 
 ### First-run window
 
-When no machine exists, the app shows a window that collects:
+The library checks macOS Accessibility, microphone and camera access
+before creating, importing or duplicating a machine. Each grant requires
+a user action. Revocation leaves existing disks accessible and blocks
+new provisioning. The app checks again before writing the disk.
+Camera sharing requires a separate action on the running machine.
 
-- which Linux: a distribution, or a disk image to import
-- the Linux account name and password
-- the desktop to install
-- the Accessibility and microphone permissions
-- the folders and clipboard directions to share
+The user selects a distribution, desktop or console, account, login mode
+and disk protection. Once Linux starts, the library shows its console
+until the session is ready. Imports keep their existing accounts and skip
+desktop provisioning.
 
-The account details are sent to the agent, and the `firstboot` service
-creates the account before the first login prompt. A guest that receives
-no account asks for one on the console.
+The app sends account details to the agent in memory. The guest reads
+them from a root-only file on tmpfs and removes the file. If no account
+arrives, the guest asks for one on its console. For a desktop install,
+`firstboot` records the desktop and username in
+`/var/lib/underlay/pending-desktop` before marking the account created.
+The pending file permits another attempt on reboot. It is removed when
+`setup-desktop` succeeds.
 
 ### Desktop setup
 
@@ -574,19 +613,8 @@ spent in macOS would otherwise count as idle time in the guest.
 
 ## Guest package updates
 
-The app bundle carries `linux-underlay`, `underlay-agent` and
-`underlay-guest` as a pacman repository. The app shares it read-only with
-the guest. At boot, `underlay-repo.service` copies it to
-`/var/lib/underlay/repo` if it has changed, and the `[underlay]` section
-of `pacman.conf` points there.
-
-A guest of another distribution has no repository. It takes the same
-packages as the guest kit at its next start, as described under
-[The guest](#the-guest).
-
-Installing a newer version of the app therefore updates an Arch guest's
-packages at the next `pacman -Syu`. The local copy keeps pacman working
-when the share is unavailable.
+All distributions take the app's kit at boot. An interrupted update
+leaves the previous version marker in place so the next boot retries.
 
 ## Files on the Mac
 
@@ -594,7 +622,7 @@ when the share is unavailable.
 |---|---|
 | `~/Library/Application Support/Underlay/machines/ID/disk.img` | A machine's disk |
 | `~/Library/Application Support/Underlay/machines/ID/machine.json` | A machine's settings |
-| `~/Library/Application Support/Underlay/base.img` | The base image that new machines are cloned from |
+| `~/Library/Application Support/Underlay/base-DISTRO.img` | The base image that new machines are cloned from |
 | `~/Library/Logs/Underlay/underlayd.log` | The VMM's log |
 | `~/Library/Logs/Underlay/console.log` | The guest's serial console |
 | `~/Library/Logs/Underlay/image-build.log` | The image builder's console |

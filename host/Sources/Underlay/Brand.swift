@@ -102,33 +102,3 @@ struct Mark: View {
         .frame(width: size, height: size)
     }
 }
-
-/// A key, as on the keyboard.
-struct Keycap: View {
-    let label: String
-
-    init(_ label: String) { self.label = label }
-
-    var body: some View {
-        Text(label)
-            .font(.system(size: 11, weight: .medium))
-            .frame(minWidth: 12)
-            .padding(.horizontal, 5).padding(.vertical, 2.5)
-            .background(RoundedRectangle(cornerRadius: 4.5, style: .continuous).fill(Color.primary.opacity(0.08)))
-    }
-}
-
-/// Ctrl-Option-Command and one more key.
-struct Chord: View {
-    let key: String
-
-    var body: some View {
-        HStack(spacing: 2) {
-            Keycap("⌃")
-            Keycap("⌥")
-            Keycap("⌘")
-            Keycap(key)
-        }
-        .foregroundStyle(.secondary)
-    }
-}

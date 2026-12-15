@@ -10,6 +10,8 @@ pub const VIRGLRENDERER_NO_VIRGL: u32 = 1 << 7;
 pub const VIRGLRENDERER_USE_ASYNC_FENCE_CB: u32 = 1 << 8;
 pub const VIRGLRENDERER_RENDER_SERVER: u32 = 1 << 9;
 
+pub const KRUN_FREE_PAGE_REPORTING_MODE_REPLACE: u32 = 1;
+
 pub const KERNEL_FORMAT_RAW: u32 = 0;
 
 pub const NET_FLAG_VFKIT: u32 = 1 << 0;
@@ -65,7 +67,7 @@ pub struct krun_display_cursor {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct krun_display_blob {
     pub resource_id: u32,
     pub format: u32,
@@ -179,7 +181,10 @@ pub struct krun_input_event_provider {
 unsafe extern "C" {
     pub fn krun_set_log_level(level: u32) -> i32;
     pub fn krun_create_ctx() -> i32;
+    pub fn krun_check_nested_virt() -> i32;
+    pub fn krun_set_nested_virt(ctx: u32, enabled: bool) -> i32;
     pub fn krun_set_vm_config(ctx: u32, vcpus: u8, ram_mib: u32) -> i32;
+    pub fn krun_set_balloon_free_page_reporting_mode(ctx: u32, mode: u32) -> i32;
     pub fn krun_set_gpu_options2(ctx: u32, virgl_flags: u32, shm_size: u64) -> i32;
     pub fn krun_add_display(ctx: u32, width: u32, height: u32) -> i32;
     pub fn krun_display_set_refresh_rate(ctx: u32, display: u32, hz: u32) -> i32;

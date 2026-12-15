@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs Underlay's side of a guest that is not Arch Linux (which has
-# packages for it): the agent, the settings and the services of
+# Install the app's guest tools on all supported distributions.
+# The agent, desktop settings and services come from
 # root.tar.gz, beside this file. Run as root in the system itself or
 # chrooted into it, by the image builder when a machine is made and by
 # kit-sync when the app has a newer one.
@@ -11,18 +11,42 @@ kit=${1:-$(cd "$(dirname "$0")" && pwd)}
 # In /etc: /var may be a file system of its own, not mounted this early.
 state=/etc/underlay
 release=$(cat "$kit/release")
+case "$release" in
+    *[!a-zA-Z0-9._+-]*) echo "underlay-kit: invalid release" >&2; exit 1 ;;
+    *-underlay*) ;;
+    *) echo "underlay-kit: unexpected kernel $release" >&2; exit 1 ;;
+esac
+modules=/usr/lib/modules/$release
+module_id=$(grep -E '^[0-9a-f]{64}  modules[.]tar[.]gz$' "$kit/SHA256SUMS")
+modules_current=false
+if [ -f "$modules/modules.dep" ] && [ "$module_id" = "$(cat "$state/modules-version" 2>/dev/null || true)" ]; then
+    modules_current=true
+    if cmp -s "$kit/version" "$state/kit-version"; then
+        exit 0
+    fi
+fi
+# Compare the complete manifest before touching the disk. Checking only
+# listed files would also accept a truncated list missing an archive.
+(cd "$kit" && sha256sum release install version root.tar.gz modules.tar.gz) | cmp - "$kit/SHA256SUMS"
+mkdir -p "$state"
+rm -f "$state/kit-version"
 
 # The modules of the app's kernel, and none of a kernel it no longer has.
-if [ ! -e "/usr/lib/modules/$release/modules.dep" ]; then
+if [ "$modules_current" = false ]; then
+    rm -f "$state/modules-version"
     echo "underlay-kit: unpacking the modules of $release"
+    # A rollback can drop the optional module without changing uname -r.
+    rm -f "$modules/updates/underlay/v4l2loopback.ko"
     tar -xzf "$kit/modules.tar.gz" -C / --no-same-owner --no-overwrite-dir
     depmod "$release"
+    test -f "$modules/modules.dep"
+    echo "$module_id" > "$state/modules-version.tmp"
+    mv -f "$state/modules-version.tmp" "$state/modules-version"
     for d in /usr/lib/modules/*-underlay*; do
         [ "$d" = "/usr/lib/modules/$release" ] || rm -rf "$d"
     done
 fi
 
-cmp -s "$kit/version" "$state/kit-version" && exit 0
 echo "underlay-kit: installing $(head -1 "$kit/version")"
 tar -xzf "$kit/root.tar.gz" -C / --no-same-owner --no-overwrite-dir
 
@@ -44,8 +68,29 @@ if [ -d /etc/selinux/targeted/contexts/files ]; then
     cil=/usr/share/underlay/underlay.cil
     if command -v semodule >/dev/null 2>&1 && ! cmp -s "$cil" "$state/underlay.cil"; then
         mkdir -p "$state"
-        if [ -e /sys/fs/selinux/enforce ]; then semodule -i "$cil"; else semodule -n -i "$cil"; fi &&
-            cp "$cil" "$state/underlay.cil"
+        # A failed load must leave the kit unmarked so the next boot retries.
+        install_policy() (
+            if [ ! -e /sys/fs/selinux/enforce ]; then
+                semodule -n -i "$cil"
+                exit
+            fi
+            # Fedora Cloud mounts its var subvolume after udev. The kit
+            # has to run before udev, so give semodule the real policy
+            # store without mounting over /var or waiting for var.mount.
+            if [ "$(findmnt -no FSTYPE /)" = btrfs ] && ! mountpoint -q /var &&
+               findmnt -n -o OPTIONS --fstab --target /var | grep -Eq '(^|,)subvol=/?var(,|$)'; then
+                store=$(mktemp -d /run/underlay-var.XXXXXX)
+                trap 'rmdir "$store"' EXIT
+                mount -t btrfs -o subvol=var "$(findmnt -no SOURCE --nofsroot /)" "$store"
+                trap 'umount "$store" && rmdir "$store"' EXIT
+                test -d "$store/lib/selinux/targeted/active/modules"
+                semodule -S "$store/lib/selinux" -i "$cil"
+            else
+                semodule -i "$cil"
+            fi
+        )
+        install_policy
+        cp "$cil" "$state/underlay.cil"
     fi
 fi
 
@@ -63,9 +108,21 @@ fi
 # As links only, without a word to systemd: this also runs early in a
 # boot, where it would wait for an answer. A unit changed here is read
 # at the next start.
-for unit in underlay-kit.service underlay-agent.service underlay-firstboot.service underlay-shares.service fstrim.timer; do
+# Leave the marker invalid if the core boot services cannot be enabled.
+# The optional camera and periodic trim can be absent on older guests.
+for unit in underlay-kit.service underlay-agent.service underlay-firstboot.service underlay-shares.service; do
+    systemctl --root=/ --quiet enable "$unit"
+done
+for unit in underlay-webcam.socket fstrim.timer; do
     systemctl --root=/ enable "$unit" >/dev/null 2>&1 || true
 done
 
-mkdir -p "$state"
-cp "$kit/version" "$state/kit-version"
+# systemd already queued sockets.target before an older cached image
+# received this socket. Queue it explicitly on a live update. A blocking
+# start here would wait for sysinit.target and deadlock this very unit.
+if [ -d /run/systemd/system ] && [ -f /usr/lib/systemd/system/underlay-webcam.socket ]; then
+    systemctl start --no-block underlay-webcam.socket
+fi
+
+cp "$kit/version" "$state/kit-version.tmp"
+mv -f "$state/kit-version.tmp" "$state/kit-version"

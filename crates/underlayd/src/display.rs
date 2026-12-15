@@ -8,39 +8,74 @@
 //! display channel.
 
 use crate::krun::{self, krun_display_blob, krun_display_mode, krun_rect};
-use crate::mach::Sink;
+use crate::mach::{Frame, Sink};
 use crate::pacing::{self, Presents, now_ns};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
+use objc2_foundation::NSString;
 use objc2_io_surface::{
     IOSurfaceLockOptions, IOSurfaceRef, kIOSurfaceBytesPerElement, kIOSurfaceBytesPerRow, kIOSurfaceHeight,
     kIOSurfacePixelFormat, kIOSurfaceWidth,
 };
-use objc2_foundation::NSString;
 use objc2_metal::{
-    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLComputeCommandEncoder,
-    MTLComputePipelineState, MTLCreateSystemDefaultDevice, MTLDevice, MTLLibrary, MTLOrigin, MTLPixelFormat,
-    MTLResourceOptions, MTLSize, MTLStorageMode, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
+    MTLBlitCommandEncoder, MTLBuffer, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue,
+    MTLComputeCommandEncoder, MTLComputePipelineState, MTLCreateSystemDefaultDevice, MTLDevice, MTLLibrary, MTLOrigin,
+    MTLPixelFormat, MTLResourceOptions, MTLSize, MTLStorageMode, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_int, c_void};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::ptr::NonNull;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use underlay_proto::DisplayState;
 use underlay_proto::display::RING;
 
 const REPLUG_GAP: Duration = Duration::from_millis(300);
 
+/// Keep the latest request per port. Reconnect overlapping resizes in
+/// one snapshot so Linux cannot acknowledge one hotplug while missing
+/// another in the same burst of virtio configuration interrupts.
+struct Port {
+    mode: DisplayState,
+    pending: Option<(Instant, DisplayState)>,
+}
+
+impl Port {
+    fn new(mode: DisplayState) -> Self {
+        Self { mode, pending: None }
+    }
+
+    fn change(&mut self, next: DisplayState, now: Instant) {
+        let resized = (self.mode.width, self.mode.height) != (next.width, next.height);
+        if next.enabled && (self.pending.is_some() || (self.mode.enabled && resized)) {
+            let when = self.pending.map_or(now + REPLUG_GAP, |(when, _)| when);
+            self.pending = Some((when, next));
+            self.mode.enabled = false;
+        } else {
+            self.pending = None;
+            self.mode = next;
+        }
+    }
+
+    fn deadline(ports: &[Self]) -> Option<Instant> {
+        ports.iter().filter_map(|p| p.pending.map(|(when, _)| when)).max()
+    }
+
+    fn reconnect(ports: &mut [Self]) {
+        for port in ports {
+            if let Some((_, next)) = port.pending.take() {
+                port.mode = next;
+            }
+        }
+    }
+}
+
 /// Which scanouts have a display, shared between the control socket, which
 /// the app updates it from, and libkrun, which asks when woken.
 pub struct Displays {
-    states: Mutex<Vec<DisplayState>>,
-    /// Counts updates, so a pending replug yields to a newer one.
-    serial: AtomicU64,
+    states: Mutex<Vec<Port>>,
     wake_rx: OwnedFd,
     wake_tx: OwnedFd,
 }
@@ -49,8 +84,7 @@ impl Displays {
     pub fn new(states: Vec<DisplayState>) -> anyhow::Result<Displays> {
         let (wake_rx, wake_tx) = pacing::wake_pipe()?;
         Ok(Displays {
-            states: Mutex::new(states),
-            serial: AtomicU64::new(0),
+            states: Mutex::new(states.into_iter().map(Port::new).collect()),
             wake_rx,
             wake_tx,
         })
@@ -64,10 +98,11 @@ impl Displays {
     /// and keep the old one, which may no longer exist, when only the mode
     /// list changes.
     pub fn update(&'static self, changes: &[DisplayState]) {
-        let serial = self.serial.fetch_add(1, Ordering::AcqRel) + 1;
-        let mut replug = Vec::new();
+        let schedule;
         {
             let mut states = self.states.lock().unwrap();
+            let waiting = Port::deadline(&states).is_some();
+            let now = Instant::now();
             for c in changes {
                 let Some(s) = states.get_mut(c.scanout as usize) else {
                     log::warn!("display {} does not exist; the guest has {}", c.scanout, states.len());
@@ -82,28 +117,27 @@ impl Displays {
                         "off".into()
                     }
                 );
-                if s.enabled && c.enabled && (s.width, s.height) != (c.width, c.height) {
-                    s.enabled = false;
-                    replug.push(*c);
-                } else {
-                    *s = *c;
-                }
+                s.change(*c, now);
             }
+            schedule = !waiting && Port::deadline(&states).is_some();
         }
         self.wake();
-        if !replug.is_empty() {
+        if schedule {
             std::thread::spawn(move || {
-                // Long enough for the guest to see the display go.
                 std::thread::sleep(REPLUG_GAP);
-                if self.serial.load(Ordering::Acquire) != serial {
-                    return;
+                loop {
+                    let mut states = self.states.lock().unwrap();
+                    let Some(deadline) = Port::deadline(&states) else { return };
+                    let wait = deadline.saturating_duration_since(Instant::now());
+                    if wait.is_zero() {
+                        Port::reconnect(&mut states);
+                        drop(states);
+                        self.wake();
+                        return;
+                    }
+                    drop(states);
+                    std::thread::sleep(wait);
                 }
-                let mut states = self.states.lock().unwrap();
-                for c in replug {
-                    states[c.scanout as usize] = c;
-                }
-                drop(states);
-                self.wake();
             });
         }
     }
@@ -114,7 +148,7 @@ impl Displays {
 
     fn mode(&self, id: u32) -> Option<krun_display_mode> {
         let states = self.states.lock().unwrap();
-        let s = states.get(id as usize)?;
+        let s = states.get(id as usize)?.mode;
         Some(krun_display_mode {
             enabled: s.enabled as u32,
             width: s.width,
@@ -144,7 +178,10 @@ kernel void convert(texture2d<float, access::read> src [[texture(0)]],
     dst.write(float4(src.read(p).rgb, 1.0), p);
 }";
 /// How long to wait for the app to let go of a surface before dropping a frame.
-const FREE_SURFACE_WAIT: Duration = Duration::from_millis(12);
+const CONSOLE_SURFACE_WAIT: Duration = Duration::from_millis(12);
+/// One GPU worker services all outputs. Blob scanouts can carry missed
+/// damage into the next frame, so give each busy ring just one retry.
+const BLOB_SURFACE_WAIT: Duration = Duration::from_micros(500);
 const ROW_ALIGN: usize = 64;
 
 struct Slot {
@@ -152,8 +189,6 @@ struct Slot {
     texture: Texture,
     /// The frame the surface holds; 0 before its first.
     seq: u64,
-    /// A tightly packed stand-in for `surface`, used when its rows are padded: libkrun writes rows back to back.
-    scratch: Option<Box<[u8]>>,
 }
 
 /// A region of a scanout, as `[x0, x1) x [y0, y1)`.
@@ -221,6 +256,9 @@ struct Scanout {
     last: Option<usize>,
     /// Surface handed to libkrun by `alloc_frame`, locked until `present_frame`.
     writing: Option<usize>,
+    /// libkrun writes one console frame at a time, with tightly packed rows.
+    /// No staging buffer is needed for Metal or an unpadded console.
+    scratch: Option<Box<[u8]>>,
     seq: u64,
     dropped: u64,
     /// What changed in each recent frame, by sequence number.
@@ -261,7 +299,7 @@ pub struct Display {
     sink: Option<Sink>,
     scanouts: Vec<Option<Scanout>>,
     /// Textures over guest memory, by virtio-gpu resource id.
-    blobs: HashMap<u32, Texture>,
+    blobs: HashMap<u32, (krun_display_blob, Texture)>,
     generation: u32,
     /// Built when a scanout first comes in RGBA order.
     convert: Option<Retained<ProtocolObject<dyn MTLComputePipelineState>>>,
@@ -377,7 +415,10 @@ impl Display {
             && s.width == width
             && s.height == height
         {
-            s.rgba = rgba;
+            if s.rgba != rgba {
+                s.dropped_damage = Some(Region::full(width, height));
+                s.rgba = rgba;
+            }
             return Ok(());
         }
         let mut ring = Vec::with_capacity(RING);
@@ -389,12 +430,17 @@ impl Display {
                 .device
                 .newTextureWithDescriptor_iosurface_plane(&d, &surface, 0)
                 .ok_or(krun::DISPLAY_ERR_INTERNAL)?;
-            let scratch = (surface.bytes_per_row() != width as usize * 4)
-                .then(|| vec![0u8; width as usize * 4 * height as usize].into_boxed_slice());
-            ring.push(Slot { surface, texture, seq: 0, scratch });
+            ring.push(Slot {
+                surface,
+                texture,
+                seq: 0,
+            });
         }
         self.generation += 1;
         let generation = self.generation;
+        if let Some(p) = self.presents {
+            p.reset(id, Some(generation));
+        }
         if let Some(sink) = &self.sink {
             let ports = std::array::from_fn(|i| ring[i].surface.create_mach_port());
             if let Err(e) = sink.surfaces(id, generation, width, height, ports) {
@@ -412,6 +458,7 @@ impl Display {
             ring,
             last: None,
             writing: None,
+            scratch: None,
             seq: 0,
             dropped: 0,
             damage: VecDeque::new(),
@@ -435,23 +482,24 @@ impl Display {
             }
             log::info!("scanout {id}: disabled");
             if let Some(p) = self.presents {
-                p.release_now(id);
+                p.reset(id, None);
             }
         }
         Ok(())
     }
 
     /// Picks a surface the app is not showing and has not been sent yet.
-    fn free_slot(s: &Scanout) -> Option<usize> {
-        let deadline = Instant::now() + FREE_SURFACE_WAIT;
+    fn free_slot(s: &Scanout, wait: Duration) -> Option<usize> {
+        let deadline = Instant::now() + wait;
         loop {
             let free = (0..s.ring.len())
                 .map(|k| (s.last.map_or(0, |l| l + 1) + k) % s.ring.len())
                 .find(|&i| Some(i) != s.last && !s.ring[i].surface.is_in_use());
-            if free.is_some() || Instant::now() >= deadline {
+            if free.is_some() {
                 return free;
             }
-            std::thread::sleep(Duration::from_micros(500));
+            let left = deadline.checked_duration_since(Instant::now())?;
+            std::thread::sleep(left.min(Duration::from_micros(500)));
         }
     }
 
@@ -469,7 +517,17 @@ impl Display {
         let rect = [damage.x0, damage.y0, damage.x1 - damage.x0, damage.y1 - damage.y0];
         let released = self.presents.map_or((0, 0), |p| p.released(id));
         if let Some(sink) = &self.sink {
-            match sink.frame(id, generation, index as u32, dropped, seq, flush_ns, rect, released) {
+            let frame = Frame {
+                scanout: id,
+                generation,
+                index: index as u32,
+                dropped,
+                seq,
+                flush_ns,
+                damage: rect,
+                released,
+            };
+            match sink.frame(frame) {
                 Ok(true) => {
                     if let Ok(s) = self.scanout(id) {
                         s.unsent = None;
@@ -489,14 +547,18 @@ impl Display {
 
     fn alloc_frame(&mut self, id: u32) -> Result<(*mut u8, usize), i32> {
         let s = self.scanout(id)?;
-        let Some(index) = Self::free_slot(s) else {
+        let Some(index) = Self::free_slot(s, CONSOLE_SURFACE_WAIT) else {
             s.dropped += 1;
             return Err(krun::DISPLAY_ERR_OUT_OF_BUFFERS);
         };
         let height = s.height;
         s.writing = Some(index);
         let slot = &mut s.ring[index];
-        if let Some(scratch) = &mut slot.scratch {
+        let row = s.width as usize * 4;
+        if slot.surface.bytes_per_row() != row {
+            let scratch = s
+                .scratch
+                .get_or_insert_with(|| vec![0; row * height as usize].into_boxed_slice());
             let len = scratch.len();
             return Ok((scratch.as_mut_ptr(), len));
         }
@@ -521,7 +583,11 @@ impl Display {
             }
         };
         let surface = &s.ring[index].surface;
-        if let Some(scratch) = &s.ring[index].scratch {
+        if let Some(scratch) = s
+            .scratch
+            .as_ref()
+            .filter(|_| surface.bytes_per_row() != s.width as usize * 4)
+        {
             // SAFETY: locking a surface we own, not locked in `alloc_frame`.
             unsafe { surface.lock(IOSurfaceLockOptions::empty(), std::ptr::null_mut()) };
             let row = s.width as usize * 4;
@@ -614,18 +680,18 @@ impl Display {
 
     fn blob_texture(&mut self, b: &krun_display_blob) -> Result<Texture, i32> {
         let format = guest_format(b.format).ok_or(krun::DISPLAY_ERR_INVALID_PARAM)?;
-        if let Some(t) = self.blobs.get(&b.resource_id)
-            && t.width() == b.width as usize
-            && t.height() == b.height as usize
-            && t.pixelFormat() == format
-        {
-            return Ok(t.clone());
-        }
         let end = b.offset as u64 + b.stride as u64 * b.height as u64;
         if b.width == 0 || b.height == 0 || (b.stride as u64) < b.width as u64 * 4 || end > b.size {
             return Err(krun::DISPLAY_ERR_INVALID_PARAM);
         }
         let ptr = NonNull::new(b.host_ptr).ok_or(krun::DISPLAY_ERR_INVALID_PARAM)?;
+        // A resource can be presented with a different offset or pitch.
+        // Match the entire validated descriptor, including the mapping.
+        if let Some((layout, texture)) = self.blobs.get(&b.resource_id)
+            && layout == b
+        {
+            return Ok(texture.clone());
+        }
         // SAFETY: libkrun keeps the mapping (page aligned, `size` bytes)
         // until `release_blob`, where this buffer is dropped.
         let buffer = unsafe {
@@ -641,12 +707,22 @@ impl Display {
         let texture = buffer
             .newTextureWithDescriptor_offset_bytesPerRow(&d, b.offset as usize, b.stride as usize)
             .ok_or(krun::DISPLAY_ERR_INTERNAL)?;
-        self.blobs.insert(b.resource_id, texture.clone());
+        self.blobs.insert(b.resource_id, (*b, texture.clone()));
         Ok(texture)
     }
 
     /// True when the frame's flush should wait for the app to show it.
     fn present_blob(&mut self, id: u32, b: &krun_display_blob, damage: Option<&krun_rect>) -> Result<bool, i32> {
+        self.present_blob_with_wait(id, b, damage, BLOB_SURFACE_WAIT)
+    }
+
+    fn present_blob_with_wait(
+        &mut self,
+        id: u32,
+        b: &krun_display_blob,
+        damage: Option<&krun_rect>,
+        wait: Duration,
+    ) -> Result<bool, i32> {
         let flush_ns = now_ns();
         let source = self.blob_texture(b)?;
         // A blit copies bytes; channels in another order need a shader.
@@ -662,7 +738,7 @@ impl Display {
         if let Some(d) = s.dropped_damage.take() {
             changed = changed.union(d);
         }
-        let Some(index) = Self::free_slot(s) else {
+        let Some(index) = Self::free_slot(s, wait) else {
             s.dropped_damage = Some(changed);
             s.dropped += 1;
             if s.dropped.is_power_of_two() {
@@ -673,7 +749,10 @@ impl Display {
         // Only what changed since the surface's frame is copied: a blinking
         // cursor costs a few pixels, not the whole screen.
         let copy = s.stale(index, changed);
-        s.wrote(index, changed);
+        // Keep a full repaint pending across any encoder or GPU error.
+        // A partially written slot cannot be the basis for future damage.
+        s.dropped_damage = Some(Region::full(s.width, s.height));
+        s.ring[index].seq = 0;
         let target = s.ring[index].texture.clone();
         if !copy.is_empty() {
             let cb = self.queue.commandBuffer().ok_or(krun::DISPLAY_ERR_INTERNAL)?;
@@ -708,12 +787,16 @@ impl Display {
             cb.commit();
             // The guest may draw into its buffer again as soon as we return.
             cb.waitUntilCompleted();
-        }
-        match (self.publish(id, index, flush_ns, changed), self.presents) {
-            (Some(seq), Some(p)) => {
-                p.pending(id, seq);
-                Ok(true)
+            if cb.status() != MTLCommandBufferStatus::Completed {
+                log::error!("scanout {id}: Metal copy failed: {:?}", cb.error());
+                return Err(krun::DISPLAY_ERR_INTERNAL);
             }
+        }
+        let s = self.scanout(id)?;
+        s.wrote(index, changed);
+        s.dropped_damage = None;
+        match (self.publish(id, index, flush_ns, changed), self.presents) {
+            (Some(seq), Some(p)) => Ok(p.pending(id, seq)),
             _ => Ok(false),
         }
     }
@@ -866,8 +949,114 @@ unsafe extern "C" fn move_cursor(instance: *mut c_void, id: u32, x: u32, y: u32)
 }
 
 #[cfg(test)]
+fn pixel(display: &mut Display, id: u32, y: usize) -> u32 {
+    let s = display.scanout(id).unwrap();
+    let surface = &s.ring[s.last.unwrap()].surface;
+    assert!(y < s.height as usize);
+    // SAFETY: presentation has completed. Read one pixel of a valid row while locked.
+    unsafe {
+        surface.lock(IOSurfaceLockOptions::empty(), std::ptr::null_mut());
+        let base = surface.base_address().as_ptr().cast::<u8>();
+        let value = base.add(y * surface.bytes_per_row()).cast::<u32>().read_unaligned();
+        surface.unlock(IOSurfaceLockOptions::empty(), std::ptr::null_mut());
+        value
+    }
+}
+
+#[cfg(test)]
+mod bench;
+
+#[cfg(test)]
 mod damage_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires a Metal device"]
+    fn metal_scanout_pixels() {
+        #[repr(align(16384))]
+        struct Page([u8; 16384]);
+
+        let mut page = Box::new(Page([0; 16384]));
+        page.0[256..260].copy_from_slice(&0xff112233u32.to_le_bytes());
+        page.0[1024..1028].copy_from_slice(&0xff445566u32.to_le_bytes());
+        objc2::rc::autoreleasepool(|_| {
+            let displays = Box::leak(Box::new(Displays::new(vec![]).unwrap()));
+            let mut display = Display::new(displays, None, None).unwrap();
+            let format = krun::DISPLAY_FORMAT_B8G8R8X8_UNORM;
+            display.configure(0, 3420, 8, format).unwrap();
+            let (ptr, len) = display.alloc_frame(0).unwrap();
+            assert_eq!(len, 3420 * 8 * 4);
+            // SAFETY: alloc_frame handed us this buffer until present_frame.
+            unsafe { ptr.write_bytes(0x12, len) };
+            display.present_frame(0).unwrap();
+            assert_eq!(pixel(&mut display, 0, 7), 0xff121212);
+
+            let mut blob = krun_display_blob {
+                resource_id: 1, format, width: 64, height: 8, stride: 256, offset: 0,
+                host_ptr: page.0.as_mut_ptr().cast(), size: 16384,
+            };
+            display.configure(0, 64, 8, format).unwrap();
+            display.present_blob(0, &blob, None).unwrap();
+            assert_eq!(pixel(&mut display, 0, 1), 0xff112233);
+
+            // Hold one entire ring as if its consumer had stalled. The
+            // second output must still advance, and the first must repair
+            // both regions on its next successful update.
+            display.configure(1, 64, 8, format).unwrap();
+            for slot in &display.scanout(0).unwrap().ring {
+                slot.surface.increment_use_count();
+            }
+            let left = krun_rect { x: 0, y: 1, width: 1, height: 1 };
+            let right = krun_rect { x: 3, y: 4, width: 1, height: 1 };
+            let start = Instant::now();
+            for _ in 0..16 {
+                display.present_blob(0, &blob, Some(&left)).unwrap();
+            }
+            eprintln!("mean busy blob wait {:?}", start.elapsed() / 16);
+            assert_eq!(display.scanout(0).unwrap().dropped, 16);
+            assert_eq!(display.scanout(0).unwrap().seq, 1);
+            display.present_blob(1, &blob, None).unwrap();
+            assert_eq!(display.scanout(1).unwrap().seq, 1);
+            for slot in &display.scanout(0).unwrap().ring {
+                slot.surface.decrement_use_count();
+            }
+            display.present_blob(0, &blob, Some(&right)).unwrap();
+            let s = display.scanout(0).unwrap();
+            assert_eq!(s.damage.back(), Some(&(2, Region { x0: 0, y0: 1, x1: 4, y1: 5 })));
+            assert!(s.dropped_damage.is_none());
+
+            blob.stride = 512;
+            blob.offset = 512;
+            display.present_blob(0, &blob, None).unwrap();
+            assert_eq!(pixel(&mut display, 0, 1), 0xff445566);
+            blob.format = krun::DISPLAY_FORMAT_R8G8B8X8_UNORM;
+            display.configure(0, 64, 8, blob.format).unwrap();
+            display.present_blob(0, &blob, None).unwrap();
+            assert_eq!(pixel(&mut display, 0, 1), 0xff665544);
+            blob.stride = 4;
+            assert_eq!(display.present_blob(0, &blob, None), Err(krun::DISPLAY_ERR_INVALID_PARAM));
+        });
+    }
+
+    #[test]
+    fn concurrent_replugs_are_independent_and_a_disconnect_wins() {
+        let start = DisplayState { enabled: true, width: 1920, height: 1080, ..Default::default() };
+        let mut ports = [Port::new(start), Port::new(DisplayState { scanout: 1, ..start })];
+        let large = DisplayState { width: 3840, height: 2160, ..start };
+        let other = DisplayState { scanout: 1, ..large };
+        let now = Instant::now();
+        let later = now + Duration::from_millis(50);
+        ports[0].change(large, now);
+        ports[1].change(other, later);
+        assert_eq!(Port::deadline(&ports), Some(later + REPLUG_GAP));
+        assert!(ports.iter().all(|p| !p.mode.enabled));
+        ports[1].change(DisplayState { enabled: false, ..other }, later);
+        ports[0].change(start, later);
+        assert_eq!(Port::deadline(&ports), Some(now + REPLUG_GAP));
+        Port::reconnect(&mut ports);
+        assert_eq!(ports[0].mode, start);
+        assert!(!ports[1].mode.enabled);
+    }
 
     fn r(x0: u32, y0: u32, x1: u32, y1: u32) -> Region {
         Region { x0, y0, x1, y1 }

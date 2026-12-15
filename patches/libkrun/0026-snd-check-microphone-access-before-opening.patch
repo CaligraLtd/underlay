@@ -1,0 +1,157 @@
+From: Underlay <underlay@localhost>
+Subject: [PATCH] snd: check microphone permission on START and route recovery
+
+Keep prompting in Underlay's user-initiated Allow action. Check the
+authorization status on the control worker and release the input queue
+when access is withdrawn. Do not query or reopen the route while denied.
+
+A transient device lookup failure must not trigger a restart, but bind
+to the known route once the first successful lookup arrives.
+
+---
+diff --git a/src/devices/src/virtio/snd/audio_backends/coreaudio.rs b/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
+index 2c596d3..01006be 100644
+--- a/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
++++ b/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
+@@ -171,6 +171,38 @@ extern "C" {
+     ) -> OSStatus;
+ }
+ 
++// Only Underlay's Allow button may prompt for microphone permission. A
++// guest PCM START (including an automatic reopen) can only check it.
++#[link(name = "AVFoundation", kind = "framework")]
++extern "C" {
++    static AVMediaTypeAudio: *const c_void;
++}
++
++#[link(name = "objc")]
++extern "C" {
++    fn objc_getClass(name: *const std::ffi::c_char) -> *const c_void;
++    fn sel_registerName(name: *const std::ffi::c_char) -> *const c_void;
++    #[link_name = "objc_msgSend"]
++    fn authorization_status(
++        class: *const c_void,
++        sel: *const c_void,
++        media: *const c_void,
++    ) -> isize;
++}
++
++fn microphone_authorized() -> bool {
++    // SAFETY: +[AVCaptureDevice authorizationStatusForMediaType:] takes
++    // an NSString and returns AVAuthorizationStatus (NSInteger). Messaging
++    // nil returns zero, so a missing class also fails closed.
++    unsafe {
++        authorization_status(
++            objc_getClass(c"AVCaptureDevice".as_ptr()),
++            sel_registerName(c"authorizationStatusForMediaType:".as_ptr()),
++            AVMediaTypeAudio,
++        ) == 3 // AVAuthorizationStatusAuthorized
++    }
++}
++
+ // Core Audio's default device can change while a stream is active, or
+ // between PREPARE and START. Query it on the worker, never on a callback.
+ fn default_device(direction: Direction) -> Option<u32> {
+@@ -211,7 +243,9 @@ impl Health {
+     }
+ 
+     fn changed(&self, device: Option<u32>) -> bool {
+-        matches!((self.device, device), (Some(old), Some(new)) if old != new)
++        // Ignore a failed query, but rebind when a previously unknown
++        // route becomes available (including when resuming from sleep).
++        device.is_some() && self.device != device
+     }
+ 
+     fn stalled(&self, device: Option<u32>) -> bool {
+@@ -280,6 +314,7 @@ impl Drop for Unit {
+ pub struct CoreAudioBackend {
+     streams: Arc<RwLock<Vec<Stream>>>,
+     units: Mutex<HashMap<u32, Unit>>,
++    microphone_allowed: fn() -> bool,
+ }
+ 
+ impl CoreAudioBackend {
+@@ -287,6 +322,7 @@ impl CoreAudioBackend {
+         Self {
+             streams,
+             units: Mutex::new(HashMap::new()),
++            microphone_allowed: microphone_authorized,
+         }
+     }
+ 
+@@ -315,7 +351,14 @@ impl CoreAudioBackend {
+     fn activate(&self, id: u32, direction: Direction) -> Result<()> {
+         let mut units = self.units.lock().unwrap();
+         let unit = match direction {
+-            Direction::Input => self.open_input(id)?,
++            Direction::Input => {
++                if !(self.microphone_allowed)() {
++                    return Err(Error::UnexpectedAudioBackendError(
++                        "microphone permission required".into(),
++                    ));
++                }
++                self.open_input(id)?
++            }
+             Direction::Output => {
+                 // A failed start must not leave a stale unit for the next
+                 // attempt. Recreate it if the device changed while paused.
+@@ -739,6 +782,13 @@ impl AudioBackend for CoreAudioBackend {
+                 }
+                 streams[index].direction
+             };
++            // The input queue can remain active even without callbacks.
++            // Release it on revocation and suppress retries while denied.
++            // Leave the guest able to STOP and RELEASE normally.
++            if direction == Direction::Input && !(self.microphone_allowed)() {
++                self.units.lock().unwrap().remove(&id);
++                continue;
++            }
+             let device = default_device(direction);
+             {
+                 let mut units = self.units.lock().unwrap();
+@@ -752,7 +802,7 @@ impl AudioBackend for CoreAudioBackend {
+                 // Keep guest buffers and offsets intact through the switch.
+                 units.remove(&id);
+             }
+-            if device != Some(0) {
++            if device.is_some_and(|id| id != 0) {
+                 if let Err(err) = self.activate(id, direction) {
+                     error!("stream {id}: reopening device failed: {err}");
+                 }
+@@ -807,6 +857,36 @@ mod tests {
+         b.release(0).unwrap();
+     }
+ 
++    #[test]
++    fn microphone_denial_does_not_open_or_reopen_capture() {
++        let mut b = backend();
++        b.microphone_allowed = || false;
++        b.streams.write().unwrap()[0].direction = Direction::Input;
++        b.prepare(0).unwrap();
++        assert!(matches!(
++            b.start(0),
++            Err(Error::UnexpectedAudioBackendError(_))
++        ));
++        assert_eq!(b.streams.read().unwrap()[0].state, PCMState::Prepare);
++        // Model a previously running stream whose route has disappeared.
++        b.transition(0, PCMState::start, || Ok(())).unwrap();
++        b.check_devices();
++        assert!(b.units.lock().unwrap().is_empty());
++        b.stop(0).unwrap();
++        b.release(0).unwrap();
++    }
++
++    #[test]
++    fn unknown_route_recovers_once_a_device_is_known() {
++        let h = Health {
++            device: None,
++            active: AtomicBool::new(true),
++        };
++        assert!(!h.changed(None));
++        assert!(h.changed(Some(5)));
++        assert!(h.changed(Some(0)));
++    }
++
+     #[test]
+     fn detect_stalled_callback_and_device_switch() {
+         let h = Health {

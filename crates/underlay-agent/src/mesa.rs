@@ -2,8 +2,8 @@
 //! than the guest's graphics need. Read from the Venus driver itself (the
 //! virtio Vulkan ICD), where Mesa writes its version as the driver's
 //! "driverInfo", so it is the same on any distribution, a disk brought
-//! from elsewhere too, without asking its package manager. Sent once per
-//! connection, as `mesa` (the version, or "none" without a Venus driver).
+//! from elsewhere too, without asking its package manager. Sent on
+//! connection and after desktop setup, as `mesa` (the version, or "none" without a Venus driver).
 
 use std::path::{Path, PathBuf};
 

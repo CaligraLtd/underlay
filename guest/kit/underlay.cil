@@ -6,3 +6,8 @@
 ; may otherwise pass on a pipe of an unconfined service's.
 (allow system_dbusd_t unconfined_service_t (fifo_file (read write getattr)))
 (allow init_t unconfined_service_t (fifo_file (read write getattr ioctl)))
+
+; systemd creates the webcam listener with the receiver's label. With
+; Accept=yes it also inspects each accepted socket to name the instance.
+; Only the receiver handles the stream and checks the peer CID.
+(allow init_t unconfined_service_t (vsock_socket (create setopt bind listen accept getattr getopt)))

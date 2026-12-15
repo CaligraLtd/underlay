@@ -12,15 +12,25 @@ final class TrackpadTests: XCTestCase {
         XCTAssertTrue(trackpad.active)
         events.removeAll()
 
-        trackpad.resetForReconnect()
+        var replacement: (([Contact]) -> Void)?
+        trackpad.connect { receive in
+            replacement = receive
+            return nil
+        }
         XCTAssertFalse(trackpad.active)
         XCTAssertFalse(trackpad.raw)
         XCTAssertTrue(events.contains { $0.code == Evdev.absMtTrackingID && $0.value == -1 })
         XCTAssertTrue(events.contains { $0.code == Evdev.btnLeft && $0.value == 0 })
         XCTAssertTrue(events.contains { $0.code == Evdev.btnTouch && $0.value == 0 })
 
+        XCTAssertFalse(trackpad.representsMotion())
+        trackpad.updateAppKit([finger])
+        XCTAssertTrue(trackpad.active)
+        XCTAssertFalse(trackpad.raw)
+        trackpad.updateAppKit([])
+
         events.removeAll()
-        trackpad.updateRaw([finger])
+        replacement?([finger])
         XCTAssertTrue(trackpad.active)
         XCTAssertTrue(trackpad.raw)
         XCTAssertTrue(events.contains { $0.code == Evdev.absMtTrackingID && $0.value >= 0 })

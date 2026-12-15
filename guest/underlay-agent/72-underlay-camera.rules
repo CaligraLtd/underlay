@@ -1,0 +1,7 @@
+# Adapted from Robert Borg, seg6/underlay PR #5 (76d2ad8), GPL-3.0-only.
+# PipeWire keeps the capabilities from its first probe. Delay user access
+# until the receiver has attached a producer and v4l_id reports capture.
+ACTION=="add|change", SUBSYSTEM=="video4linux", ATTR{name}=="Underlay Camera", ENV{ID_V4L_CAPABILITIES}!="*:capture:*", MODE:="0600", TAG-="uaccess"
+# The loopback node survives reconnects. Restore the ACL mask even when
+# uaccess finds an existing entry for the active desktop user.
+ACTION=="add|change", SUBSYSTEM=="video4linux", ATTR{name}=="Underlay Camera", ENV{ID_V4L_CAPABILITIES}=="*:capture:*", MODE="0660"

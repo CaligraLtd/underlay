@@ -28,10 +28,8 @@ On the Mac:
   vulkan-headers glslang spirv-tools spirv-headers spirv-llvm-translator
   libclc lua zstd`
 
-For the guest kernel and packages:
-
-- A machine running Arch Linux ARM with `base-devel`. An existing
-  Underlay guest works.
+For the guest kernel and packages, use an arm64 Linux machine with
+Docker and GnuPG. The build runs inside an Arch Linux ARM container.
 
 ## Host components
 
@@ -57,7 +55,8 @@ macOS requires before a process may create a virtual machine.
 
 ```sh
 host/.build/release/Underlay --underlayd target/release/underlayd [--windowed] -- \
-    --disk disk.img --net gvproxy.sock
+    --kernel Image --disk disk.img --cmdline "console=hvc0 $ARGUMENTS rw" \
+    --share-ro underlay-kit=KIT --net gvproxy.sock
 ```
 
 Arguments after `--` are passed to `underlayd`. The app adds a
@@ -66,18 +65,18 @@ service.
 
 | App option | Effect |
 |---|---|
-| `--windowed` | Runs in a window. The pointer stays with macOS and is sent to the guest as an absolute pointer. |
+| `--windowed` | Runs in a window with a compact native toolbar. In a bundled run it opens the machine library, shared folders and resources. A standalone developer run has a performance monitor button. The pointer stays with macOS and is sent to the guest as an absolute pointer. |
 | `--background` | Starts behind other applications |
 | `--onboarding` | Shows the library as a new installation does |
 | `--start` | From the bundle: starts the machine last chosen without showing the library |
 | `--new` | From the bundle: opens the library asking for a new machine |
 | `--ui-snapshots DIR` | Writes images of the library in each of its states and of the shortcut overlay without starting a guest |
 | `--build-image DISK` | Builds a machine's disk from the terminal, as the first run does |
-| `--pack-image` | Compresses a disk image with LZFSE for inclusion in a bundle |
+| `--pack-image` | Compresses the kernel image with LZFSE for inclusion in a bundle |
 
 | `underlayd` option | Effect |
 |---|---|
-| `--kernel Image [--initrd FILE]` | Boots a kernel directly instead of through the firmware |
+| `--kernel Image [--initrd FILE]` | The kernel is required for every boot. Supply an initramfs for the builder or an encrypted disk. |
 | `--pace guest` | Uses the guest's own vblank timer instead of host pacing |
 | `--share-owner UID:GID` | Sets the owner that shared files have in the guest |
 | `--disk-key-file FILE`, `--disk-pass-file FILE` | Answers disk unlock requests without the app |
@@ -88,33 +87,44 @@ each build.
 
 ## Guest packages
 
-The kernel and the two guest packages are built with `makepkg` on Arch
-Linux ARM:
+Run the same two Linux jobs as the release workflow from the repository
+root. Each job gets a fresh container. The second uses the first job's
+matching kernel and headers to compile the camera module.
 
 ```sh
-cd guest/kernel && makepkg -s          # linux-underlay
-cd guest/underlay-agent && makepkg -s  # underlay-agent, built from the workspace
-cd guest/underlay-guest && makepkg -s  # underlay-guest
+mkdir -p target/guest
+sudo guest/build.sh container
+for job in kernel packages; do
+    sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out alarm /src/guest/build.sh "$job"
+done
+(cd target/guest && sha256sum -c SHA256SUMS)
 ```
 
-The kernel build also produces the `Image` file that the image builder
-boots.
+Transfer `Image`, `builder.img`, `unlock.img`, `SHA256SUMS` and `pkgs/`
+from `target/guest` to the Mac. The packages are `linux-underlay`,
+`underlay-agent`, `underlay-guest` and `underlay-camera`. Keep headers
+in the Linux build directory. Run `shasum -a 256 -c SHA256SUMS` beside
+the copied files.
 
 ## Disk images
 
-macOS cannot write ext4 or chroot into a Linux tree, so images are built
-inside a VM. The builder is a small initramfs made on Arch Linux ARM:
+The builder creates the filesystem inside a VM. The app supplies its own
+kernel and uses a second initramfs to open encrypted disks. To rebuild
+just these images on Arch Linux ARM, use the matching `linux-underlay`
+kernel and the exact `underlay-agent` binary from the kit. Install
+`mkinitcpio`, `cryptsetup`, `e2fsprogs`, `gnupg`, `libarchive`, `curl`,
+`iproute2`, `util-linux`, `zstd` and `qemu-img` in the build environment.
 
 ```sh
-# On Arch Linux ARM, with linux-underlay, dosfstools, gnupg and qemu-img installed:
 guest/image/make-builder.sh builder.img
+guest/unlock/build.sh unlock.img
 ```
 
 With the kernel's `Image`, `builder.img` and a directory that contains
 the built packages, an image can be built on the Mac:
 
 ```sh
-dist/build-image.sh -k Image -i builder.img -p pkgs/ -o disk.img [-c image.conf]
+dist/build-image.sh -k Image -i builder.img -p pkgs/ -o disk.img [-c config-directory]
 ```
 
 `image.conf` sets the host name, an account, additional packages or a
@@ -123,10 +133,11 @@ root SSH key. The available settings are listed at the top of
 builds that distribution from its official image instead, and
 `DISTRO=disk` with `SOURCE=FILE` imports a disk image placed beside
 `image.conf`; `guest/image/import-image.sh` lists what those take. Beside
-such an image the script writes `disk.img.conf`, with the kernel
+every image the script writes `disk.img.conf`, with the kernel
 arguments the image boots with:
 
 ```sh
+ARGUMENTS=$(sed -n 's/^arguments=//p' disk.img.conf)
 underlayd --kernel Image --disk disk.img --cmdline "console=hvc0 $ARGUMENTS rw" \
     --share-ro underlay-kit=KIT ...
 ```
@@ -134,20 +145,28 @@ underlayd --kernel Image --disk disk.img --cmdline "console=hvc0 $ARGUMENTS rw" 
 The kit is made from the same package directory, on the Mac or on Linux:
 
 ```sh
-guest/kit/build.sh pkgs/ KIT
-``` An image built with an SSH key has sshd
-enabled. Images built by the app do not.
+guest/kit/build.sh pkgs/ KIT Image
+```
 
-`builder.img` needs rebuilding only for a new kernel or a change to its
-initcpio hooks. The build script itself is taken from the checkout on
-each run.
+An image built with an SSH key has sshd enabled. Images built by the app
+do not.
+
+Rebuild both initramfs images when the kernel, agent or their hooks
+change. The bundle verifies the required hooks, module paths and exact
+agent binary in each image.
+
+For an unlock smoke test, run `guest/unlock/test-image.sh fixture.img`
+as root in a disposable Arch Linux ARM VM with loop and dm-crypt support.
+Copy the fixture to the Mac. Run
+`guest/unlock/test.sh fixture.img Image unlock.img` to test a working key,
+passphrase fallback, cancellation, bad credentials and a mismatched UUID.
+The fixture uses public test credentials and contains only a minimal init.
 
 ## App bundle
 
 ```sh
-dist/bundle.sh -k Image -b builder.img -p pkgs   # target/Underlay.app, about 160 MB
-dist/bundle.sh -i disk.img -p pkgs               # with a finished image inside, about 630 MB
-dist/dmg.sh                                      # target/Underlay.dmg
+dist/bundle.sh -k Image -b builder.img -u unlock.img -p pkgs
+dist/dmg.sh  # target/Underlay.dmg
 ```
 
 The bundle contains:
@@ -157,10 +176,8 @@ The bundle contains:
 - the vendored libraries and every non-system library they load, with
   install names rewritten to `@rpath`
 - the Vulkan driver manifest
-- the guest packages as a pacman repository, generated by `dist/repo.py`
-- the same packages as the guest kit, for guests that are not Arch
-- either the image builder (`-k` and `-b`) or a compressed disk image
-  (`-i`)
+- the shared guest kit, including modules matched to the kernel
+- the compressed kernel, image builder and unlock initramfs
 
 `-s DIR` adds a starter shader log, which lets a new installation warm
 Metal's shader cache before the desktop starts.
@@ -171,8 +188,8 @@ Releases are built by `.github/workflows/build.yml` on GitHub's runners,
 from the repository alone:
 
 1. On Linux (arm64), `guest/build.sh` builds the kernel, the guest
-   packages and the image builder in an Arch Linux ARM container. The
-   kernel package is cached until `guest/kernel` changes.
+   packages and both initramfs images in Arch Linux ARM containers. The
+   kernel and header packages are cached until `guest/kernel` changes.
 2. On macOS 26, the oldest release the app runs on, the workflow builds
    the libraries, `underlayd` and the app, bundles them with the Linux
    parts and makes `Underlay.dmg`. It then checks that every library in
@@ -203,10 +220,14 @@ releases are signed with a self-signed certificate that exists only as
 those secrets. Its public half is `dist/release-signing.pem`:
 
 ```sh
-codesign -d --extract-certificates /Applications/Underlay.app   # writes codesign0
-openssl x509 -inform der -in codesign0 -noout -fingerprint -sha256
-openssl x509 -in dist/release-signing.pem -noout -fingerprint -sha256
+python3 dist/verify-bundle.py --release /Applications/Underlay.app
 ```
+
+This checks the app, helpers and libraries against the published certificate,
+checks the hypervisor entitlement and verifies the guest kit manifest.
+For a local ad hoc build, omit `--release`. Run `tests/bundle.sh PATH.app`
+to check rejection of a modified bundle and mismatched initramfs modules
+in a disposable copy.
 
 `dist/shaders.tar.zst` is the starter shader log that the workflow passes
 to `dist/bundle.sh -s`.
@@ -221,10 +242,31 @@ The website in `site/` is deployed to GitHub Pages by
 ## Tests and checks
 
 ```sh
-cargo test
-cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
+cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo fmt --all --check
+swift test --package-path host
+bash guest/tests/firstboot.sh
+bash guest/tests/kit.sh
+bash guest/tests/mount-shares.sh
 ```
+
+With the local vendor builds and a standalone app, run the driver and
+bundle checks. The bundle test injects failures in a temporary copy.
+
+```sh
+bash tests/bundle.sh target/Underlay.app
+bash tests/audio.sh
+bash tests/mesa/run.sh
+cargo test --release -p underlayd --locked -- --ignored --test-threads=1
+```
+
+With cached bases and a matching kernel and kit, use `tests/platform.py`
+with `--check-kit --bridge` to test virtual displays and an isolated
+network. Use `tests/live_shares.py BASE IMAGE KIT` for busy folders,
+permission changes and restarts. See [first-run verification](first-run.md#verification)
+for physical checks. Verify a published build with the release certificate
+as described above.
 
 ## Development options
 

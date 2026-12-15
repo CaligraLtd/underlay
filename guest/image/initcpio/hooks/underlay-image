@@ -2,7 +2,11 @@
 # mkinitcpio runtime hook: build the image, then power off either way.
 
 run_hook() {
-    /usr/bin/underlay-image || echo "underlay-image: FAILED" > /dev/console
+    case " $(cat /proc/cmdline) " in
+        *" underlay_encrypt="*)
+            /usr/bin/underlay-encrypt "$(getarg underlay_encrypt)" || echo "underlay-encrypt: FAILED" > /dev/console ;;
+        *) /usr/bin/underlay-image || echo "underlay-image: FAILED" > /dev/console ;;
+    esac
     sync
     poweroff -f
 }

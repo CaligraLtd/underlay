@@ -1,9 +1,9 @@
-//! The clipboard of every Wayland session in the guest. The agent runs as
-//! root, outside any session; for each compositor socket in
-//! `/run/user/UID/` it starts `underlay-agent clipboard` as that user (see
-//! `clipboard`), hands it the Mac's latest copy, and passes its copies to
-//! the host. Found by looking every two seconds, so whatever compositor the
-//! user starts, however started, gets one, with nothing to configure.
+//! The clipboard of the active local login. The agent runs as root,
+//! outside any session, and starts helpers as the compositor's owner.
+//! Check logind again on each transfer, even between discovery scans.
+
+mod login;
+pub(crate) use login::Login;
 
 use std::collections::HashMap;
 use std::fs::File;
@@ -26,14 +26,35 @@ struct Helper {
     stdin: ChildStdin,
 }
 
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 #[derive(Default)]
 struct Inner {
+    login: Option<Login>,
     helpers: HashMap<PathBuf, Helper>,
     started: HashMap<PathBuf, Instant>,
     /// The Mac's latest copy, in its chunks, for helpers that start later.
     mac: Vec<Clip>,
     /// The host, while connected, for the sessions' copies.
     host: Option<File>,
+}
+
+impl Inner {
+    fn refresh(&mut self) -> Option<&Login> {
+        let login = Login::current();
+        if self.login != login {
+            self.helpers.clear();
+            self.started.clear();
+            self.mac.clear();
+            self.login = login;
+        }
+        self.login.as_ref()
+    }
 }
 
 #[derive(Clone, Default)]
@@ -54,14 +75,21 @@ impl Sessions {
     }
 
     pub fn set_host(&self, host: Option<File>) {
-        self.0.lock().unwrap().host = host;
+        let mut inner = self.0.lock().unwrap();
+        inner.mac.clear();
+        inner.host = host;
     }
 
-    /// A chunk of the Mac's copy: to every session, and kept.
+    /// Cache chunks only within the login that received the first chunk.
     pub fn mac_copied(&self, c: Clip) {
         let mut inner = self.0.lock().unwrap();
+        if inner.refresh().is_none() {
+            return;
+        }
         if c.offset == 0 {
             inner.mac.clear();
+        } else if inner.mac.last().is_none_or(|last| last.serial != c.serial) {
+            return;
         }
         inner.mac.push(c.clone());
         let mut out = Vec::new();
@@ -76,25 +104,16 @@ impl Sessions {
     }
 
     fn scan(&self) {
-        let sockets = wayland_sockets();
         let mut inner = self.0.lock().unwrap();
-        // Helpers that exited, or whose compositor went away.
-        inner.helpers.retain(|path, h| {
-            let alive = matches!(h.child.try_wait(), Ok(None));
-            if alive && !sockets.iter().any(|(p, _)| p == path) {
-                let _ = h.child.kill();
-                let _ = h.child.wait();
-                return false;
-            }
-            if !alive {
-                let _ = h.child.wait();
-            }
-            alive
-        });
-        for (path, uid) in sockets {
-            if inner.helpers.contains_key(&path)
-                || inner.started.get(&path).is_some_and(|t| t.elapsed() < RESTART)
-            {
+        let Some(login) = inner.refresh() else { return };
+        let uid = login.uid;
+        let sockets = login.sockets();
+        inner.started.retain(|p, _| sockets.contains(p));
+        inner
+            .helpers
+            .retain(|path, h| sockets.contains(path) && matches!(h.child.try_wait(), Ok(None)));
+        for path in sockets {
+            if inner.helpers.contains_key(&path) || inner.started.get(&path).is_some_and(|t| t.elapsed() < RESTART) {
                 continue;
             }
             inner.started.insert(path.clone(), Instant::now());
@@ -136,6 +155,7 @@ impl Sessions {
         let stdin = child.stdin.take().expect("piped");
         let mut stdout = child.stdout.take().expect("piped");
         let me = self.clone();
+        let pid = child.id();
         std::thread::spawn(move || {
             let mut buf = Vec::new();
             let mut chunk = [0u8; 64 * 1024];
@@ -149,7 +169,7 @@ impl Sessions {
                         Ok((m, len)) => {
                             buf.drain(..len);
                             if let Msg::Clip(c) = m {
-                                me.send_to_host(c);
+                                me.send_to_host(pid, c);
                             }
                         }
                         Err(Error::Short) => break,
@@ -164,10 +184,13 @@ impl Sessions {
         Ok(Helper { child, stdin })
     }
 
-    fn send_to_host(&self, c: Clip) {
+    fn send_to_host(&self, pid: u32, c: Clip) {
         let mut out = Vec::new();
         Msg::Clip(c).encode(&mut out);
         let mut inner = self.0.lock().unwrap();
+        if inner.refresh().is_none() || !inner.helpers.values().any(|h| h.child.id() == pid) {
+            return;
+        }
         if let Some(Err(e)) = inner.host.as_mut().map(|h| h.write_all(&out)) {
             eprintln!("sending the clipboard to the host: {e}");
             inner.host = None;
@@ -175,12 +198,30 @@ impl Sessions {
     }
 }
 
+impl Login {
+    pub fn sockets(&self) -> Vec<PathBuf> {
+        let Ok(listeners) = std::fs::read("/proc/net/unix") else {
+            return vec![];
+        };
+        let listeners = String::from_utf8_lossy(&listeners);
+        wayland_sockets()
+            .into_iter()
+            .filter(|(path, uid)| self.owns(path, *uid, &listeners))
+            .map(|(path, _)| path)
+            .collect()
+    }
+}
+
 /// `/run/user/UID/wayland-N` sockets, with their owners.
-fn wayland_sockets() -> Vec<(PathBuf, u32)> {
+pub(crate) fn wayland_sockets() -> Vec<(PathBuf, u32)> {
     let mut found = Vec::new();
-    let Ok(users) = std::fs::read_dir("/run/user") else { return found };
+    let Ok(users) = std::fs::read_dir("/run/user") else {
+        return found;
+    };
     for user in users.flatten() {
-        let Ok(entries) = std::fs::read_dir(user.path()) else { continue };
+        let Ok(entries) = std::fs::read_dir(user.path()) else {
+            continue;
+        };
         for e in entries.flatten() {
             let name = e.file_name();
             let name = name.to_string_lossy();

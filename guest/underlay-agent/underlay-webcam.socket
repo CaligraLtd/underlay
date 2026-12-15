@@ -1,0 +1,15 @@
+# Adapted from Robert Borg, seg6/underlay PR #5 (76d2ad8), GPL-3.0-only.
+[Unit]
+Description=Underlay guest camera socket
+
+[Socket]
+# Matches WEBCAM_PORT in underlay-proto. Keep the port across receiver exits.
+ListenStream=vsock::905
+Accept=yes
+MaxConnections=1
+# Slow repeated activations before the socket hits systemd's failure limit.
+PollLimitIntervalSec=2s
+PollLimitBurst=10
+
+[Install]
+WantedBy=sockets.target

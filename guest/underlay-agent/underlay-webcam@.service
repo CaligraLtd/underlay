@@ -1,0 +1,14 @@
+# Adapted from Robert Borg, seg6/underlay PR #5 (76d2ad8), GPL-3.0-only.
+[Unit]
+Description=Underlay guest camera receiver
+CollectMode=inactive-or-failed
+
+[Service]
+StandardInput=socket
+StandardOutput=journal
+ExecStart=/usr/lib/underlay/webcam
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_VSOCK

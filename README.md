@@ -14,9 +14,49 @@ GPU at the panel's refresh rate. macOS keeps running underneath and
 provides the drivers, the GPU and power management, and it is one
 keystroke away.
 
-There is nothing to install besides the app. On first launch Underlay
-asks which Linux, for an account and a desktop, downloads the distribution
-from its own servers, builds the disk and boots it.
+Before creating or importing a machine, grant Underlay **Accessibility**,
+**Microphone** and **Camera** access in macOS. Camera sharing stays off
+until you enable it for a running machine. If you revoke a permission,
+existing machines remain available. Restore access in **Settings → Permissions**
+before creating another machine.
+
+On first run, hold **Control–Option–Command** and press **H**. Release
+the keys to continue. This shortcut switches between Linux and macOS.
+To practice again, open **Settings → Shortcuts → Practice Switching**.
+
+Choose a distribution and desktop, then create a Linux account. Underlay
+downloads the image, prepares the disk and shows the live Linux console
+during installation. Click the preview to open Linux.
+
+To add another machine, click **+** beside **Machines** or choose
+**File → New Machine** (⌘N). You can browse distributions while Linux
+runs. Underlay asks before powering off the running machine.
+
+## Library and settings
+
+Select a machine to see its current resources and sharing status in
+**Overview**. **Sharing** controls folders, the camera and USB devices.
+**Resources** covers processors, memory, disk, networking and nested
+virtualization. **Displays** sets a layout for this machine. **Snapshots**
+saves and restores its disk while the machine is off.
+
+Open **Settings** at the bottom of the sidebar for preferences that apply
+across machines. Choose **Permissions**
+for Mac access and Touch ID in Linux, **Integrations** for the clipboard,
+Mac apps and port forwarding, or **Display Defaults** for the shared layout.
+A restart prompt names the affected machine and the changes still pending.
+
+If you’ve set up Touch ID on the Mac, Linux uses it by default for
+administrator requests and screen unlock. You can still use your Linux
+password. Saving a disk unlock key in Keychain is a separate choice.
+
+By default, Linux displays the current Music or Spotify track and can
+control playback. macOS may ask for permission the first time you use
+a playback control. Turn this off in **Settings → Integrations**.
+
+Nested virtualization is off by default because it can slow down Linux
+even when no inner VM is running. To use KVM on a supported Mac, turn
+on **Resources → Nested virtualization** and restart the machine.
 
 ## Features
 
@@ -26,21 +66,23 @@ from its own servers, builds the disk and boots it.
 | Graphics | Vulkan 1.4 on the Mac's GPU through Venus and KosmicKrisp, and OpenGL 4.6 through Zink. |
 | Input | Every key reaches Linux, including system shortcuts and media keys. The trackpad is passed through as a multitouch touchpad, so scrolling, tapping and gestures are handled by libinput. |
 | Distributions | Arch Linux, Fedora 45, Ubuntu 26.04 LTS and Debian 13, each installed from the distribution's own image and checked against its signature. A Linux disk image you already have can be imported. |
-| Boot | A login prompt in under a second. |
+| Boot | Direct kernel boot on every distribution. Encrypted disks unlock before Linux starts its services. |
 | Hardware | Sound, the microphone, networking, the battery, the lid, sleep, the clock and the time zone. |
-| Storage | A sparse disk image that grows on demand. On Arch Linux, optional LUKS encryption unlocked by the Mac's keychain after Touch ID, or by a passphrase. |
-| Shared folders | Selected Mac folders appear in Linux under `/mnt/mac`. |
+| Storage | A sparse disk that grows on demand. New installations can use LUKS2 with a passphrase and optional Touch ID. |
+| Shared folders | Edit access under Sharing while Linux runs. Close files in Linux and retry if a folder is busy. Add up to four new folders per boot. Restart for additional folders or to reuse a removed name. |
+| Camera and microphone | Open **Sharing** on the running machine. [Camera sharing](docs/camera.md) ends at sleep or restart. Microphone permission applies to all machines. Manage macOS access in **Settings → Permissions**. |
+| Virtualization | Enable KVM under Resources for any distribution on supported Macs. |
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |
-| Networking | A server that listens in Linux is reachable at `localhost` on the Mac. |
+| Networking | Forward Linux ports to `localhost` on the Mac or use an existing [socket_vmnet bridge](docs/architecture.md#port-forwarding). |
 | Command line | `underlay CMD` runs a command in Linux from the Mac's terminal. `mac-open` in Linux opens a URL, a shared file or a Mac application. |
 | Desktop integration | Mac applications in the Linux launcher, Linux notifications on the Mac, the Mac's media player exposed over MPRIS, and Touch ID for `sudo`, polkit and the lock screen. |
-| Machines | Several independent Linux installations, of different distributions if you like, one running at a time, kept in one window that starts them, shows each as it was left and holds its settings and snapshots. A new one offers GNOME, KDE Plasma or a plain console, and Hyprland on Arch Linux. |
+| Machines | Keep multiple installations and run one at a time. Choose GNOME, KDE Plasma or a console on any distribution. Arch Linux also offers Hyprland. |
 
 ### Known limitations
 
-- The camera is not available in Linux.
+- [USB sharing](docs/peripherals.md) requires an explicit Terminal command. USB audio and video transfers are unsupported.
 - Video decoding is not hardware accelerated.
-- Disk encryption is available on Arch Linux only.
+- Machines made with the old Arch EFI boot path require their original version of Underlay.
 
 ## Requirements
 
@@ -71,17 +113,23 @@ Control-Option-Command:
 
 | Shortcut | Action |
 |---|---|
-| ⌃⌥⌘H | Switch to macOS. Open Underlay again to return to Linux. |
+| ⌃⌥⌘H | Switch between Linux and macOS |
 | ⌃⌥⌘, | Open Underlay's settings |
 | ⌃⌥⌘S | Suspend Linux and switch to macOS |
 | ⌃⌥⌘R | Restart Linux |
 | ⌃⌥⌘Q | Shut Linux down and quit |
-| ⌃⌥⌘F | Show or hide the frame rate overlay |
+| ⌃⌥⌘D | Switch the display under the pointer between systems in full screen with multiple displays |
+| ⌃⌥⌘F | Show or hide frame statistics |
 
-Holding Control-Option-Command shows this list on screen.
+Hold Control–Option–Command in Linux to see the keys for switching to
+macOS, opening Settings, suspending, restarting and powering off.
+Open **Settings → Shortcuts** for the full list.
 
-From the Mac's terminal, once the command-line tool is installed from
-Underlay's settings:
+During your first installation, you can add the `underlay` command to
+Terminal on the Mac. You can also install it later in **Settings → General
+→ Terminal**. Underlay creates a link at `/usr/local/bin/underlay` and
+leaves existing files alone. Once Linux is running, try these commands in
+Terminal.
 
 ```sh
 underlay                  # a login shell in Linux
@@ -89,10 +137,14 @@ underlay make -j8         # run one command; the exit status is the command's
 tar c . | underlay tar x  # pipes work in both directions
 ```
 
+To protect a new machine, choose **Encrypt** under **Disk encryption** during setup. Keep
+the disk passphrase safe. Changing your Linux password does not change it.
+Encryption is available for all four distributions during creation.
+Imported and existing disks are left as they are. [What encryption covers](docs/security.md#disk-encryption).
+
 The guest is an ordinary installation of its distribution, updated with
-`pacman`, `dnf` or `apt` as usual. It runs Underlay's kernel. On Arch
-Linux the kernel is a package and `pacman -Syu` updates it; on the other
-distributions it comes with the app and is updated with the app.
+`pacman`, `dnf` or `apt` as usual. Underlay supplies and updates the kernel,
+its modules and the guest tools for every distribution.
 
 ## Building from source
 

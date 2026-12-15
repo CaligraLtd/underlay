@@ -1,0 +1,100 @@
+Base: mesa-26.3.1 (fec8830)
+Generated-by: LLM
+
+Accept the single-plane linear modifier forwarded by Underlay's Venus
+renderer. Apply the producer's validated pitch consistently to the Metal
+texture, memory requirements and subresource layout. Do not advertise
+general DRM modifier support.
+
+diff --git a/src/kosmickrisp/vulkan/kk_image.c b/src/kosmickrisp/vulkan/kk_image.c
+--- a/src/kosmickrisp/vulkan/kk_image.c
++++ b/src/kosmickrisp/vulkan/kk_image.c
+@@ -526,6 +526,34 @@
+ kk_image_init(struct kk_device *dev, struct kk_image *image,
+               const VkImageCreateInfo *pCreateInfo)
+ {
++   /* Underlay's Venus renderer forwards explicit single-plane LINEAR
++    * imports with their original pitch. The producer may pad more than
++    * Metal requires, even for images of identical dimensions and format.
++    */
++   VkImageCreateInfo linear;
++   uint64_t pitch = 0;
++   if (pCreateInfo->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT) {
++      const VkImageDrmFormatModifierExplicitCreateInfoEXT *modifier =
++         vk_find_struct_const(pCreateInfo->pNext,
++                              IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
++      if (!modifier || modifier->drmFormatModifier != 0 ||
++          modifier->drmFormatModifierPlaneCount != 1 ||
++          !modifier->pPlaneLayouts || modifier->pPlaneLayouts[0].offset ||
++          vk_format_get_plane_count(pCreateInfo->format) != 1 ||
++          pCreateInfo->imageType != VK_IMAGE_TYPE_2D ||
++          pCreateInfo->mipLevels != 1 || pCreateInfo->arrayLayers != 1 ||
++          pCreateInfo->samples != VK_SAMPLE_COUNT_1_BIT)
++         return VK_ERROR_FORMAT_NOT_SUPPORTED;
++
++      pitch = modifier->pPlaneLayouts[0].rowPitch;
++      if (!pitch || pitch > UINT32_MAX ||
++          pitch * pCreateInfo->extent.height > UINT32_MAX)
++         return VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT;
++
++      linear = *pCreateInfo;
++      linear.tiling = VK_IMAGE_TILING_LINEAR;
++      pCreateInfo = &linear;
++   }
+    vk_image_init(&dev->vk, &image->vk, pCreateInfo);
+ 
+    if ((image->vk.usage & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+@@ -563,6 +591,19 @@
+       kk_image_layout_init(dev, &image->vk, vk_format_to_pipe_format(format),
+                            width_scale, height_scale,
+                            &image->planes[plane].layout);
++   }
++
++   if (pitch) {
++      struct kk_image_layout *layout = &image->planes[0].layout;
++      if (pitch < layout->linear_stride_B || !layout->align_B ||
++          pitch % layout->align_B) {
++         vk_image_finish(&image->vk);
++         return VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT;
++      }
++      layout->linear_stride_B = pitch;
++      layout->layer_stride_B = pitch * layout->height_px;
++      layout->level_offsets_B[1] = layout->layer_stride_B;
++      layout->size_B = layout->layer_stride_B;
+    }
+ 
+    return VK_SUCCESS;
+@@ -739,7 +780,10 @@
+    struct kk_image image = {0};
+ 
+    result = kk_image_init(dev, &image, pInfo->pCreateInfo);
+-   assert(result == VK_SUCCESS);
++   if (result != VK_SUCCESS) {
++      pMemoryRequirements->memoryRequirements = (VkMemoryRequirements){0};
++      return;
++   }
+ 
+    const VkImageAspectFlags aspects =
+       image.disjoint ? pInfo->planeAspect : image.vk.aspects;
+@@ -822,7 +866,10 @@
+    struct kk_image image = {0};
+ 
+    result = kk_image_init(dev, &image, pInfo->pCreateInfo);
+-   assert(result == VK_SUCCESS);
++   if (result != VK_SUCCESS) {
++      pLayout->subresourceLayout = (VkSubresourceLayout){0};
++      return;
++   }
+ 
+    kk_get_image_subresource_layout(dev, &image, pInfo->pSubresource, pLayout);
+ 
+@@ -852,6 +899,9 @@
+                                &plane_align_B);
+    *offset_B = align64(*offset_B, plane_align_B);
+ 
++   if (plane->layout.linear &&
++       (*offset_B > mem->vk.size || plane_size_B > mem->vk.size - *offset_B))
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    assert(plane->layout.linear || mem->bo->mtl_handle);
+ 
+    /* Linear textures in Metal need to be allocated through a buffer... */

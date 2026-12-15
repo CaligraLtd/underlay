@@ -1,36 +1,26 @@
 #!/bin/bash
-# Assembles Underlay.app: the app, underlayd, gvproxy and the underlay
-# command as helpers, the
-# vendored libraries with every non-system library they load, the Vulkan
-# driver's manifest, the guest image packed for first run, our guest
-# packages as a pacman repository the guest updates from and as the kit a
-# guest that is not Arch takes them from, and Metal shader sources to
-# compile at start. Signed ad hoc; a release signs again with a
-# Developer ID.
-#
-#   dist/bundle.sh [-i disk.img | -k Image -b builder.img] [-p packages-dir]
+# Assemble and sign Underlay.app. Supply the kernel, both initramfs images and packages
+# together for a standalone app. Without them the app runs with arguments.
+#   dist/bundle.sh [-k Image -b builder.img -u unlock.img -p packages-dir]
 #                  [-s shaders-dir] [-o target/Underlay.app]
-#
-# Run vendor/build.sh and dist/dev-build.sh first. -i packs an image into
-# the bundle, some 500 MB of it. -k and -b put the image builder there
-# instead (the kernel and guest/image/make-builder.sh's initramfs), and the
-# app builds the image on first run from the network, with the packages of
-# -p: Arch from its tarball, the other distributions from their own images. With neither the bundle only runs with arguments. Without -p the guest
-# keeps the packages it has. -s takes a shader log (underlayd --shader-log) gathered
-# with the same Mesa; without it a new install compiles shaders as it
-# meets them.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 prefix=$root/target/vendor/prefix
-image= kernel= builder= packages= shaders= app=$root/target/Underlay.app
-while getopts i:k:b:p:s:o: o; do
-    case $o in i) image=$OPTARG ;; k) kernel=$OPTARG ;; b) builder=$OPTARG ;; p) packages=$OPTARG ;; s) shaders=$OPTARG ;; o) app=$OPTARG ;; *) exit 2 ;; esac
+kernel= builder= unlock= packages= shaders= app=$root/target/Underlay.app
+while getopts k:b:u:p:s:o: o; do
+    case $o in k) kernel=$OPTARG ;; b) builder=$OPTARG ;; u) unlock=$OPTARG ;; p) packages=$OPTARG ;; s) shaders=$OPTARG ;; o) app=$OPTARG ;; *) exit 2 ;; esac
 done
+
+if [ -n "$kernel$builder$unlock$packages" ]; then
+    [ -n "$kernel" ] && [ -n "$builder" ] && [ -n "$unlock" ] && [ -n "$packages" ] ||
+        { echo "-k, -b, -u and -p go together" >&2; exit 2; }
+fi
 
 rm -rf "$app"
 c=$app/Contents
 mkdir -p "$c/MacOS" "$c/Helpers" "$c/Frameworks" "$c/Resources/vulkan"
 
+cp "$root/host/.build/release/underlay-usb" "$c/Helpers/"
 cp "$root/host/.build/release/Underlay" "$c/MacOS/Underlay"
 cp "$root/target/release/underlayd" "$root/target/release/underlay" "$prefix/bin/gvproxy" "$c/Helpers/"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
@@ -49,8 +39,9 @@ cat > "$c/Info.plist" <<EOF
     <key>LSMinimumSystemVersion</key><string>26.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSAppleEventsUsageDescription</key><string>Linux's media keys and panels pause, play and skip what plays in this application.</string>
+    <key>NSAppleEventsUsageDescription</key><string>Allow Linux to play, pause and skip tracks in this app.</string>
     <key>NSMicrophoneUsageDescription</key><string>Linux apps that record sound get the microphone while they record.</string>
+    <key>NSCameraUsageDescription</key><string>Allow Linux apps in this machine to use the Mac’s built-in camera while they capture video.</string>
 </dict>
 </plist>
 EOF
@@ -84,7 +75,7 @@ def resolve(d, origin):
         return os.path.join(os.path.dirname(origin), d[len("@loader_path/"):])
     return d
 queue = [os.path.join(vendor, n) for n in
-         ("libkrun-efi.dylib", "libvirglrenderer.1.dylib", "libvulkan_kosmickrisp.dylib")]
+         ("libkrun.dylib", "libvirglrenderer.1.dylib", "libvulkan_kosmickrisp.dylib")]
 done = {}
 while queue:
     src = os.path.realpath(queue.pop())
@@ -154,7 +145,13 @@ if not sdks:
 if sdks:
     have = {"dyld_stub_binder"}
     for t in glob.glob(sdks[-1] + "/usr/lib/system/*.tbd") + [sdks[-1] + "/usr/lib/libSystem.B.tbd"]:
-        have |= set(re.findall(r"[\s\[,'\"](_[\w$.]+)", open(t, errors="ignore").read()))
+        exports = open(t, errors="ignore").read()
+        have |= set(re.findall(r"[\s\[,'\"](_[\w$.]+)", exports))
+        # Text-based stubs list Objective-C classes by name. nm shows
+        # the runtime symbols for those same classes in Swift helpers.
+        for group in re.findall(r"objc-classes:\s*\[([^]]*)\]", exports):
+            for name in re.findall(r"[\w$.]+", group):
+                have.update(["_OBJC_CLASS_$_" + name, "_OBJC_METACLASS_$_" + name])
     bad = []
     for p in [os.path.join(fw, b) for b in names.values()] + glob.glob(os.path.join(contents, "Helpers", "*")):
         out = subprocess.run(["nm", "-m", "-u", p], capture_output=True, text=True).stdout
@@ -180,39 +177,24 @@ cat > "$c/Resources/vulkan/kosmickrisp_icd.json" <<EOF
 }
 EOF
 
-if [ -n "$image" ]; then
-    echo "packing $image"
-    "$c/MacOS/Underlay" --pack-image "$image" "$c/Resources/disk.img.lzfse"
-fi
-
-if [ -n "$kernel$builder" ]; then
-    [ -n "$kernel" ] && [ -n "$builder" ] && [ -n "$packages" ] || { echo "-k, -b and -p go together" >&2; exit 2; }
+if [ -n "$kernel$builder$unlock$packages" ]; then
     echo "image builder from $kernel and $builder"
     mkdir -p "$c/Resources/builder"
     "$c/MacOS/Underlay" --pack-image "$kernel" "$c/Resources/builder/Image.lzfse"
-    cp "$builder" "$c/Resources/builder/builder.img"
+    install -m644 "$builder" "$c/Resources/builder/builder.img"
+    install -m644 "$unlock" "$c/Resources/builder/unlock.img"
     cp "$root/guest/image/build-image.sh" "$root/guest/image/import-image.sh" "$c/Resources/builder/"
     cp -R "$root/guest/image/keys" "$c/Resources/builder/keys"
-    # What a guest that is not Arch has of ours, and the kernel's modules.
+    # The same kit and modules for every distribution.
     echo "guest kit from $packages"
-    "$root/guest/kit/build.sh" "$packages" "$c/Resources/kit"
+    "$root/guest/kit/build.sh" "$packages" "$c/Resources/kit" "$kernel"
     # The app boots the kernel of -k with the modules of -p's package: a
     # guest whose kernel has none of its modules has no display and no agent.
     release=$(cat "$c/Resources/kit/release")
     grep -aq "Linux version $release " "$kernel" || {
         echo "$kernel is not the kernel of $packages ($release)" >&2; exit 1; }
-    # The installer loads its network driver from its own modules: of
-    # another release, it has no network and no download succeeds.
-    zstd -dqc < <(python3 -c '
-import sys; d = open(sys.argv[1], "rb").read(); i = d.find(b"TRAILER!!!") + 10
-while d[i] == 0: i += 1
-sys.stdout.buffer.write(d[i:])' "$builder") | cpio -it 2>/dev/null | grep -q "^usr/lib/modules/$release/" || {
-        echo "$builder does not hold the modules of $release" >&2; exit 1; }
-fi
-
-if [ -n "$packages" ]; then
-    echo "repository from $packages"
-    python3 "$root/dist/repo.py" "$c/Resources/repo" "$packages"/*.pkg.tar.*
+    python3 "$root/guest/unlock/verify.py" "$c/Resources/kit" \
+        "$c/Resources/builder/builder.img" "$c/Resources/builder/unlock.img"
 fi
 
 if [ -n "$shaders" ]; then
@@ -229,9 +211,14 @@ fi
 # new app to it each time, one signed with the same certificate is not.
 sign=(-s "${SIGN_IDENTITY:--}" -f)
 [ -n "${SIGN_KEYCHAIN:-}" ] && sign+=(--keychain "$SIGN_KEYCHAIN")
-for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay"; do
+for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay" "$c/Helpers/underlay-usb"; do
     codesign "${sign[@]}" "$f"
 done
 codesign "${sign[@]}" --entitlements "$root/dist/underlayd.entitlements" "$c/Helpers/underlayd"
 codesign "${sign[@]}" "$app"
+if [ -n "$kernel" ]; then
+    python3 "$root/dist/verify-bundle.py" "$app"
+else
+    python3 "$root/dist/verify-bundle.py" --host-only "$app"
+fi
 echo "built $app"

@@ -22,7 +22,7 @@ struct FirstAccount {
               n.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "_" })
         else { return "Use lowercase letters, digits, - and _, starting with a letter." }
         let taken = ["root", "bin", "daemon", "mail", "ftp", "http", "nobody", "dbus", "polkitd", "alpm", "git", "avahi"]
-        if taken.contains(n) || n.hasPrefix("systemd-") { return "\(n) is one of the system's own." }
+        if taken.contains(n) || n.hasPrefix("systemd-") { return "\(n) is reserved by Linux." }
         return nil
     }
 }
@@ -37,14 +37,14 @@ enum Desktop: UInt8, CaseIterable {
         case .plasma: "KDE Plasma"
         case .hyprland: "Hyprland"
         case .gnome: "GNOME"
-        case .none: "None"
+        case .none: "Console"
         }
     }
 
     var line: String {
         switch self {
         case .plasma: "A traditional desktop with a panel and detailed settings."
-        case .hyprland: "A tiling window manager, driven from the keyboard, with a bar, launcher and terminal."
+        case .hyprland: "Tiling windows. Use ⌘Space for apps and ⌘Return for a terminal."
         case .gnome: "A simple desktop built around gestures and search."
         case .none: "Command line only."
         }

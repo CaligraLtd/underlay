@@ -5,6 +5,18 @@ import AppKit
 final class ScreenView: NSView {
     let input: InputTranslator
     let capture: PointerCapture
+    /// A hidden view may have no window.screen. Remember the panel's
+    /// requested rate across ordering out, reattachment and sleep.
+    private(set) var preferredRate: CAFrameRateRange = .default
+    var onRateChange: (() -> Void)?
+
+    func setRefreshRate(_ hz: Int) {
+        guard hz > 0, Float(hz) != preferredRate.preferred else { return }
+        let fps = Float(hz)
+        preferredRate = CAFrameRateRange(minimum: fps, maximum: fps, preferred: fps)
+        onRateChange?()
+    }
+
     /// The guest's cursor, drawn while the guest owns the pointer.
     let overlay = CursorOverlay()
     /// The guest's screen.
@@ -162,6 +174,51 @@ final class ScreenView: NSView {
 
 final class ScreenWindow: NSWindow, NSWindowDelegate {
     let view: ScreenView
+    private var bar: WindowBar?
+
+    func installBar(on screen: NSScreen, machine: Machine?, action: @escaping (WindowBar.Action) -> Void) {
+        guard styleMask.contains(.titled) else { return }
+        let desktop = machine?.desktop.flatMap(Desktop.init(name:))
+        let detail = desktop.flatMap { $0 == .none ? nil : $0.title }
+        let logo = machine.flatMap { DistroMark.logo($0.distro ?? "linux") }
+        bar = WindowBar(window: self, name: machine?.name ?? "Linux", desktop: detail,
+                        logo: logo, managed: machine != nil, action: action)
+        // Each scanout remembers its window independently of fullscreen.
+        cover(screen)
+        guard let machine else { return }
+        let key = "Guest-\(machine.id)-\(Screens.key(screen))"
+        let initial = frame
+        let chrome = frame.height - contentRect(forFrameRect: frame).height
+        if setFrameUsingName(key, force: true) {
+            let visible = self.screen?.visibleFrame ?? screen.visibleFrame
+            let restored = WindowPlacement.guest(frame, in: visible, aspect: screen.frame.size, chrome: chrome)
+            setFrame(restored ?? initial, display: true)
+        }
+        setFrameAutosaveName(key)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        bar?.resize(to: frame.width)
+    }
+
+    // Switching to a sheet or another scanout can take the key window
+    // away without the app itself resigning active.
+    func windowDidResignKey(_ notification: Notification) {
+        view.input.releaseAll()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        view.input.releaseAll()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let bar, bar.managed else { return }
+        let name = Machines.current.name
+        if title != name {
+            title = name
+            bar.rename(name)
+        }
+    }
 
     /// Covering windows take the whole panel, the rows beside the notch
     /// included; macOS's own full screen stops below the notch. They sit
@@ -182,13 +239,24 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
         delegate = self
         if covering {
             level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
-            collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary]
+            // Returning from another desktop must bring every scanout
+            // into the active Space, including windows that never get key.
+            collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary, .moveToActiveSpace]
             hasShadow = false
         }
         cover(screen)
     }
 
+    func windowDidChangeScreen(_ notification: Notification) {
+        // A resizable guest can move between screens without a hotplug.
+        // Covering windows follow the explicit assignment in cover().
+        if styleMask.contains(.titled), let screen {
+            view.setRefreshRate(screen.maximumFramesPerSecond)
+        }
+    }
+
     func cover(_ screen: NSScreen) {
+        view.setRefreshRate(screen.maximumFramesPerSecond)
         guard styleMask.contains(.titled) else {
             setFrame(screen.frame, display: true)
             return

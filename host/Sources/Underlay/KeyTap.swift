@@ -23,25 +23,38 @@ final class KeyTap {
         self.chord = chord
     }
 
-    /// Whether the app may tap keys. Without the permission it asks (System
-    /// Settings, Privacy & Security, Accessibility), once for each version
-    /// of the app: an update can lose a permission that was given, when its
-    /// signature is not the earlier one's, and macOS says nothing of it.
-    /// Having asked once ever would leave that update without its keys and
-    /// with the earlier entry still in the list, switched on.
-    static func allowed() -> Bool {
-        if AXIsProcessTrusted() { return true }
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        let defaults = UserDefaults.standard
-        if defaults.string(forKey: "askedAccessibilityVersion") != version {
-            defaults.set(version, forKey: "askedAccessibilityVersion")
-            Permissions.askKeys()
+    enum Action { case keep, install, remove }
+
+    static func action(trusted: Bool, installed: Bool, enabled: Bool) -> Action {
+        guard trusted else { return installed ? .remove : .keep }
+        return installed && enabled ? .keep : .install
+    }
+
+    /// The app can lose or regain Accessibility while running. A revoked
+    /// or invalidated tap must not keep swallowing shortcuts, and a failed
+    /// install should not require relaunching the guest.
+    func refresh() {
+        let enabled = tap.map { CFMachPortIsValid($0) && CGEvent.tapIsEnabled(tap: $0) } ?? false
+        switch Self.action(trusted: Permissions.keys, installed: tap != nil, enabled: enabled) {
+        case .keep: break
+        case .remove: stop()
+        case .install:
+            stop()
+            if start() { NSLog("Underlay: system shortcuts go to the guest") }
         }
-        return AXIsProcessTrusted()
+    }
+
+    private func stop() {
+        guard let tap else { return }
+        target()?.input.releaseAll()
+        if let source { CFRunLoopSourceInvalidate(source) }
+        CFMachPortInvalidate(tap)
+        self.tap = nil
+        source = nil
     }
 
     /// Installs the tap on the main run loop. False if macOS refused it.
-    func start() -> Bool {
+    private func start() -> Bool {
         let mask: CGEventMask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue)
             | (1 << CGEventType.flagsChanged.rawValue) | (1 << KeyTap.systemDefined)
         let me = Unmanaged.passUnretained(self).toOpaque()
@@ -61,8 +74,9 @@ final class KeyTap {
     private func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
-            // macOS turns a slow tap off; turn it back on.
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            // A key-up can disappear during the gap. Recheck consent
+            // outside the callback before installing a replacement.
+            target()?.input.releaseAll()
             return Unmanaged.passUnretained(event)
         case .keyDown, .keyUp, .flagsChanged:
             break

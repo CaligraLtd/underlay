@@ -26,7 +26,7 @@ const APART: Duration = Duration::from_millis(300);
 /// `apps` is a folder the app wrote: `apps.tsv`, a line for each
 /// application the guest may open (identifier, name, its address schemes
 /// with commas between, tabs between those), and its icon as `ID.png`.
-pub fn listen(shares: Vec<(String, PathBuf)>, apps: Option<PathBuf>) -> Result<PathBuf> {
+pub fn listen(shares: crate::shares::live::Folders, apps: Option<PathBuf>) -> Result<PathBuf> {
     let apps = apps.map(|dir| read_apps(&dir)).unwrap_or_default();
     log::info!("host-open: {} of the Mac's applications", apps.len());
     let path = std::env::temp_dir().join(format!("underlay-{}-open.sock", std::process::id()));
@@ -50,7 +50,10 @@ pub fn listen(shares: Vec<(String, PathBuf)>, apps: Option<PathBuf>) -> Result<P
                 let answer = if last.is_some_and(|t| t.elapsed() < APART) {
                     "the Mac is still opening the last thing".to_string()
                 } else {
-                    match request.and_then(|r| serve(&r, &shares, &apps)) {
+                    match request.and_then(|r| match r {
+                        Open::Shared { .. } => serve(&r, &shares.lock().unwrap(), &apps),
+                        _ => serve(&r, &[], &apps),
+                    }) {
                         Ok(()) => {
                             last = Some(Instant::now());
                             "ok".to_string()
@@ -118,7 +121,7 @@ fn serve(request: &Open, shares: &[(String, PathBuf)], apps: &[MacApp]) -> Resul
         }
         Open::Shared { share, path } => {
             let full = resolve(shares, share, path)?;
-            log::info!("host-open: showing {} in the Finder", full.display());
+            log::info!("host-open: revealing a shared file");
             open.arg("-R").arg(full);
         }
         Open::App { id, url } => {

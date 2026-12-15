@@ -5,6 +5,7 @@
 
 use anyhow::{Context, Result, bail};
 use std::io::{Read, Write};
+use std::net::Shutdown;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::collections::BTreeMap;
@@ -13,9 +14,49 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use underlay_proto::{Account, Clip, Error, Frame, Notch, Power, Prefs};
 use underlay_proto::agent::{self, Msg};
 
+/// A stop belongs to this boot, even if the agent only connects later
+/// or is restarted while Linux is shutting down.
+#[derive(Default)]
+struct Connection {
+    stream: Option<UnixStream>,
+    stopping: bool,
+}
+
+impl Connection {
+    fn install(&mut self, stream: &UnixStream) -> std::io::Result<bool> {
+        if self.stopping {
+            request_power_off(stream)?;
+            return Ok(false);
+        }
+        self.stream = Some(stream.try_clone()?);
+        Ok(true)
+    }
+
+    fn power_off(&mut self) -> bool {
+        self.stopping = true;
+        self.stream.as_ref().is_some_and(|s| request_power_off(s).is_ok())
+    }
+}
+
+fn clock() -> Msg {
+    let unix_ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    Msg::SetTime { unix_ns }
+}
+
+fn request_power_off(mut stream: &UnixStream) -> std::io::Result<()> {
+    // SetTime releases the guest's simulated systemd-suspend.service.
+    // Send it first so that poweroff.target can proceed on a sleeping VM.
+    let mut out = Vec::new();
+    clock().encode(&mut out);
+    Msg::PowerOff.encode(&mut out);
+    stream.write_all(&out)
+}
+
 pub struct Agent {
     pub path: PathBuf,
-    stream: Mutex<Option<UnixStream>>,
+    connection: Mutex<Connection>,
     /// The latest notch of each scanout, for an agent that connects later.
     notches: Mutex<BTreeMap<u32, Notch>>,
     /// The Mac's latest power state, likewise.
@@ -46,7 +87,7 @@ impl Agent {
         let listener = UnixListener::bind(&path).with_context(|| format!("listening at {}", path.display()))?;
         let agent: &'static Agent = Box::leak(Box::new(Agent {
             path,
-            stream: Mutex::new(None),
+            connection: Mutex::default(),
             notches: Mutex::new(BTreeMap::new()),
             power: Mutex::new(None),
             prefs: Mutex::new(None),
@@ -83,6 +124,9 @@ impl Agent {
     /// for [`Agent::send`] until the agent closes it.
     fn serve(&self, mut s: UnixStream) -> Result<()> {
         s.set_read_timeout(Some(Duration::from_secs(5)))?;
+        // A wedged vsock peer must not hold up the control thread behind
+        // a clipboard write indefinitely, hiding Stop and even EOF.
+        s.set_write_timeout(Some(Duration::from_secs(2)))?;
         let mut buf = Vec::new();
         let version = match read_msg(&mut s, &mut buf)? {
             Some(Msg::Hello { version }) => version,
@@ -100,7 +144,13 @@ impl Agent {
         s.set_read_timeout(None)?;
         log::info!("agent: connected, protocol {version}");
         *self.version.lock().unwrap() = version;
-        *self.stream.lock().unwrap() = Some(s.try_clone()?);
+        if !self.connection.lock().unwrap().install(&s)? {
+            return Ok(());
+        }
+        crate::lan::activate(version);
+        if version >= 10 && self.forward.lock().unwrap().is_some() {
+            self.bridge(underlay_proto::Bridge::new("forward-v1", Vec::new()));
+        }
         self.set_time();
         let notches: Vec<Notch> = self.notches.lock().unwrap().values().copied().collect();
         for n in notches.into_iter().filter(|_| version >= 2) {
@@ -135,14 +185,19 @@ impl Agent {
                         f.update(&p);
                     }
                 }
+                // Only the early-boot key listener may initiate an unlock.
+                Ok(Some(Msg::Bridge(b))) if b.topic == "disk" => {}
+                Ok(Some(Msg::Bridge(b))) if b.topic == crate::shares::live::GUEST => crate::shares::live::answered(&b),
+                Ok(Some(Msg::Bridge(b))) if b.topic.starts_with("share-live") || b.topic.starts_with("share-agent") => {
+                }
                 Ok(Some(Msg::Bridge(b))) => self.to_app(Frame::Bridge(b)),
                 Ok(Some(m)) => log::warn!("agent: ignoring {m:?}"),
                 other => break other,
             }
         };
-        let mut current = self.stream.lock().unwrap();
-        if current.as_ref().is_some_and(|c| same(c, &s)) {
-            *current = None;
+        let mut connection = self.connection.lock().unwrap();
+        if connection.stream.as_ref().is_some_and(|c| same(c, &s)) {
+            connection.stream = None;
         }
         log::info!("agent: disconnected");
         gone.map(|_| ())
@@ -197,20 +252,34 @@ impl Agent {
 
     /// From the app, for the guest's agent, as it is.
     pub fn bridge(&self, b: underlay_proto::Bridge) {
+        if b.topic == "network-ready" && let Some(f) = self.forward.lock().unwrap().as_ref() {
+            f.restarted();
+        }
         if *self.version.lock().unwrap() >= 9 {
             self.send(Msg::Bridge(b));
         }
     }
 
+    pub fn share_change(&self, b: underlay_proto::Bridge) -> bool {
+        *self.version.lock().unwrap() >= 11 && self.send(Msg::Bridge(b))
+    }
+
     fn send(&self, m: Msg) -> bool {
         let mut out = Vec::new();
         m.encode(&mut out);
-        let mut current = self.stream.lock().unwrap();
-        match current.as_mut().map(|s| s.write_all(&out)) {
+        let mut connection = self.connection.lock().unwrap();
+        if connection.stopping {
+            return false;
+        }
+        match connection.stream.as_mut().map(|s| s.write_all(&out)) {
             Some(Ok(())) => true,
             Some(Err(e)) => {
                 log::warn!("agent: sending {:?}: {e}", underlay_proto::agent::Msg::kind_name(&m));
-                *current = None;
+                // A partial frame cannot be retried on the same connection.
+                // Wake the reader too, so Linux can reconnect.
+                if let Some(stream) = connection.stream.take() {
+                    let _ = stream.shutdown(Shutdown::Both);
+                }
                 false
             }
             None => false,
@@ -219,7 +288,7 @@ impl Agent {
 
     /// Asks the guest to power off; false if no agent is connected.
     pub fn power_off(&self) -> bool {
-        self.send(Msg::PowerOff)
+        self.connection.lock().unwrap().power_off()
     }
 
     /// Tells the guest where a scanout's notch is, now and on reconnecting.
@@ -279,10 +348,7 @@ impl Agent {
 
     /// Sets the guest's clock to the Mac's.
     pub fn set_time(&self) {
-        let unix_ns = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64);
-        if self.send(Msg::SetTime { unix_ns }) {
+        if self.send(clock()) {
             log::info!("agent: set the guest's clock");
         }
     }
@@ -315,5 +381,38 @@ fn read_msg(s: &mut UnixStream, buf: &mut Vec<u8>) -> Result<Option<Msg>> {
             return Ok(None);
         }
         buf.extend_from_slice(&chunk[..n]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn expect_shutdown(mut peer: UnixStream) {
+        peer.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut buf = Vec::new();
+        assert!(matches!(read_msg(&mut peer, &mut buf), Ok(Some(Msg::SetTime { .. }))));
+        assert!(matches!(read_msg(&mut peer, &mut buf), Ok(Some(Msg::PowerOff))));
+    }
+
+    #[test]
+    fn stop_wakes_the_guest_and_survives_reconnection() {
+        let mut connection = Connection::default();
+        let (host, peer) = UnixStream::pair().unwrap();
+        assert!(connection.install(&host).unwrap());
+        assert!(connection.power_off());
+        expect_shutdown(peer);
+        let (replacement, peer) = UnixStream::pair().unwrap();
+        assert!(!connection.install(&replacement).unwrap());
+        expect_shutdown(peer);
+    }
+
+    #[test]
+    fn stop_before_the_agent_is_ready() {
+        let mut connection = Connection::default();
+        assert!(!connection.power_off());
+        let (host, peer) = UnixStream::pair().unwrap();
+        assert!(!connection.install(&host).unwrap());
+        expect_shutdown(peer);
     }
 }

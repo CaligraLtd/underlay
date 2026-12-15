@@ -48,10 +48,14 @@ grow() {
     return 0
 }
 
+status=0
 mkdir -p "$kit"
 if mount -t virtiofs -o ro underlay-kit "$kit" 2>/dev/null; then
-    [ -f "$kit/install" ] && sh "$kit/install" "$kit"
+    if ! sh "$kit/install" "$kit"; then
+        say "installation failed, will retry at next boot"
+        status=1
+    fi
     umount "$kit"
 fi
 grow
-exit 0
+exit "$status"

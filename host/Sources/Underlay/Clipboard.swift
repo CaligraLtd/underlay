@@ -11,6 +11,13 @@ final class Clipboard {
     static let text = "text/plain;charset=utf-8"
     static let png = "image/png"
 
+    // A background UI test must never read or replace the user's copy.
+    let testBoard: NSPasteboard?
+    init(isolated: Bool = false) {
+        testBoard = isolated ? NSPasteboard.withUniqueName() : nil
+    }
+    deinit { testBoard?.releaseGlobally() }
+
     private let lock = NSLock()
     private var pending: (serial: UInt32, mime: String, data: Data, total: Int)?
     /// The guest's newest whole copy, not yet on the pasteboard.
@@ -20,14 +27,23 @@ final class Clipboard {
     private var seen = -1
     private var serial: UInt32 = 0
 
-    /// A new boot's underlayd has no copy of the Mac's: send it again.
-    func newBoot() { seen = -1 }
+    private weak var source: Control?
+
+    /// Never finish a copy with chunks from another boot.
+    func newBoot(_ control: Control?) {
+        seen = -1
+        lock.withLock {
+            source = control
+            pending = nil
+            guestCopy = nil
+        }
+    }
 
     /// The Mac's copy as chunk frames, if the pasteboard changed since the
     /// guest last saw it.
     func comingIn() -> [Data] {
         guard Config.clipboardToLinux else { return [] }
-        let pb = NSPasteboard.general
+        let pb = testBoard ?? NSPasteboard.general
         guard pb.changeCount != seen else { return [] }
         seen = pb.changeCount
         let copy: (String, Data)?
@@ -54,7 +70,7 @@ final class Clipboard {
         guestCopy = nil
         lock.unlock()
         guard Config.clipboardToMac, let (mime, data) = copy else { return }
-        let pb = NSPasteboard.general
+        let pb = testBoard ?? NSPasteboard.general
         pb.clearContents()
         if mime == Clipboard.png {
             pb.setData(data, forType: .png)
@@ -65,10 +81,11 @@ final class Clipboard {
     }
 
     /// A chunk from the guest (any thread).
-    func feed(_ p: Data) {
+    func feed(_ p: Data, from control: Control) {
         guard let c = Proto.Clip(p) else { return }
         lock.lock()
         defer { lock.unlock() }
+        guard source === control else { return }
         if c.offset == 0 {
             pending = (c.serial, c.mime, Data(capacity: Int(c.total)), Int(c.total))
         }
