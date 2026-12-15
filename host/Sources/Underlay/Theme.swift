@@ -264,17 +264,33 @@ struct SettingsPage<Content: View>: View {
 struct SettingsGroup<Content: View>: View {
     let title: String
     let note: String?
+    let link: String?
+    let action: (() -> Void)?
     let content: Content
 
-    init(_ title: String, note: String? = nil, @ViewBuilder content: () -> Content) {
+    init(_ title: String, note: String? = nil, link: String? = nil, action: (() -> Void)? = nil,
+         @ViewBuilder content: () -> Content) {
         self.title = title
         self.note = note
+        self.link = link
+        self.action = action
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.system(size: 14, weight: .semibold))
+            HStack {
+                Text(title).font(.system(size: 14, weight: .semibold))
+                if let link, let action {
+                    Spacer()
+                    Button(action: action) {
+                        HStack(spacing: 4) {
+                            Text(link)
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                    }.buttonStyle(.plain).foregroundStyle(Theme.accent)
+                }
+            }
             Card {
                 Group(subviews: content) { rows in
                     ForEach(rows) { row in

@@ -43,7 +43,8 @@ struct USBSection: View {
     @State private var copied: String?
 
     var body: some View {
-        Section {
+        SettingsGroup("USB devices · Experimental", note: socket == nil ? nil :
+            "Eject mounted volumes first. Run the command as an administrator in Terminal. Linux has exclusive access until you press Control-C. USB audio and video aren’t supported.") {
             if let socket {
                 if let failure {
                     Text(failure).foregroundStyle(.secondary)
@@ -86,13 +87,6 @@ struct USBSection: View {
                 }.disabled(scanning)
             } else {
                 Text("Start this machine to share a USB device.").foregroundStyle(.secondary)
-            }
-        } header: {
-            Text("USB devices (experimental)")
-        } footer: {
-            if socket != nil {
-                Text("Eject volumes first. Run the command in Terminal as an administrator. Linux has exclusive access until Control-C. USB audio and video are unsupported.")
-                    .font(.callout).foregroundStyle(.secondary)
             }
         }
         .onChange(of: socket) {

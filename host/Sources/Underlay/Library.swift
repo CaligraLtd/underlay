@@ -1002,9 +1002,9 @@ private struct MachinePage: View {
             }
             switch model.editable ? model.tab : .overview {
             case .overview: Overview(model: model, machine: machine, mine: mine)
-            case .sharing: model.editor.map { SharingTab(preferences: model.preferences, openPermissions: { model.showSettings(.permissions) }, model: $0).padding(.horizontal, -40).padding(.top, -18) }
-            case .resources: model.editor.map { MachineTab(model: $0).padding(.horizontal, -40).padding(.top, -18) }
-            case .displays: model.editor.map { DisplaysTab(model: $0, openDefaults: { model.showSettings(.displays) }).padding(.horizontal, -40).padding(.top, -18) }
+            case .sharing: model.editor.map { SharingTab(preferences: model.preferences, openPermissions: { model.showSettings(.permissions) }, model: $0) }
+            case .resources: model.editor.map { MachineTab(model: $0) }
+            case .displays: model.editor.map { DisplaysTab(model: $0, openDefaults: { model.showSettings(.displays) }) }
             case .snapshots: SnapshotsPage(model: model, machine: machine, mine: mine)
             }
         }
@@ -1110,8 +1110,9 @@ private struct MachineSummary: View {
             }
             VStack(alignment: .leading, spacing: 10) {
                 title("Sharing", opens: .sharing)
-                SharingSummary(editor: editor, preferences: model.preferences)
-                    .onTapGesture { model.showMachine(.sharing) }
+                Button { model.showMachine(.sharing) } label: {
+                    SharingSummary(editor: editor, preferences: model.preferences)
+                }.buttonStyle(.plain)
             }
         }
     }

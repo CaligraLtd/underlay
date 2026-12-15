@@ -199,16 +199,8 @@ struct MachineTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        Form {
-            Section {
-                if model.target.installed {
-                    let m = model.target
-                    LabeledContent {
-                        Text(m.summary)
-                    } label: {
-                        Text("System")
-                    }
-                }
+        SettingsPage {
+            SettingsGroup("Hardware") {
                 LabeledContent {
                     Slider(value: $model.cpus, in: 1...Double(model.maxCPUs), step: 1).frame(width: 190)
                     Text("\(Int(model.cpus))").monospacedDigit().frame(width: 44, alignment: .trailing)
@@ -225,12 +217,22 @@ struct MachineTab: View {
                 LabeledContent {
                     Stepper("\(model.diskGB) GB", value: $model.diskGB, in: model.minDiskGB...4096, step: 16)
                 } label: {
-                    Text("Disk")
-                    Text("\(Config.gigabytes(model.diskUsed)) used on the Mac")
+                    Text("Disk capacity")
+                    Text("\(Config.gigabytes(model.diskUsed)) used on this Mac")
                 }
+                if SettingsModel.canNest || model.nested {
+                    Toggle(isOn: $model.nested) {
+                        Text("Nested virtualization")
+                        Text(SettingsModel.canNest
+                             ? "Run virtual machines with KVM in Linux. This may reduce performance."
+                             : "Turn this off to start Linux on this Mac.")
+                    }
+                }
+            }
+            SettingsGroup("Network") {
                 if !model.bridges.isEmpty || model.bridgeInterface != nil {
-                    Picker("Network", selection: $model.bridgeInterface) {
-                        Text("Shared with the Mac").tag(nil as String?)
+                    Picker("Connection", selection: $model.bridgeInterface) {
+                        Text("Shared with macOS").tag(nil as String?)
                         ForEach(model.bridges.keys.sorted(), id: \.self) { nic in
                             Text("Bridged via \(nic)").tag(Optional(nic))
                         }
@@ -240,29 +242,22 @@ struct MachineTab: View {
                     }
                     if let nic = model.bridgeInterface {
                         Text(model.bridges[nic] == nil
-                             ? "Start the bridge or select the shared network."
-                             : "LAN devices can reach Linux directly. Localhost forwarding is disabled.")
+                             ? "Start the bridge or use the shared network."
+                             : "Linux is visible on the local network. Port forwarding is off.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
-                }
-                if SettingsModel.canNest || model.nested {
-                    Toggle(isOn: $model.nested) {
-                        Text("Nested virtualization")
-                        Text(SettingsModel.canNest
-                             ? "Enable KVM in Linux. May reduce performance."
-                             : "Turn this off to start Linux on this Mac.")
-                    }
+                } else {
+                    LabeledContent("Connection", value: "Shared with macOS")
                 }
             }
             if let volume = model.target.encryptedVolume {
                 DiskAccess(volume: volume).id(volume)
             } else if model.target.desktop != nil {
-                Section("Disk encryption") {
-                    LabeledContent("Virtual disk", value: "Off")
+                SettingsGroup("Disk encryption") {
+                    LabeledContent("Encryption", value: "Off")
                 }
             }
         }
-        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }
 
@@ -272,7 +267,7 @@ private struct DiskAccess: View {
     @State private var confirming = false
 
     var body: some View {
-        Section("Disk encryption") {
+        SettingsGroup("Disk encryption") {
             LabeledContent("LUKS2", value: saved ? "Touch ID or passphrase" : "Passphrase")
             if saved {
                 Button("Forget Saved Key…") { confirming = true }
@@ -313,26 +308,23 @@ struct SharingTab: View {
     }
 
     var body: some View {
-        Form {
-            Section("Camera and microphone") {
-                CameraControl(machineID: model.target.id)
-                LabeledContent {
-                    Button("Permissions", action: openPermissions)
-                } label: {
-                    Text("Microphone")
-                    Text(preferences.access.microphone == .authorized
-                         ? "Available to all machines." : "Allow microphone access in Permissions.")
-                }
+        SettingsPage {
+            SettingsGroup("Camera and microphone", link: "Permissions", action: openPermissions) {
+                CameraControl(machineID: model.target.id, allowed: preferences.access.camera == .authorized)
+                LabeledContent("Microphone", value: preferences.access.microphone == .authorized
+                    ? "Allowed for all machines" : "No access")
             }
-            Section {
-                if model.shares.isEmpty {
-                    Text("No shared folders").foregroundStyle(.secondary)
-                }
+            SettingsGroup("Shared folders", note: model.shares.isEmpty ? nil :
+                "Close open files in Linux before changing access.") {
                 ForEach($model.shares) { $share in
                     HStack {
-                        Image(systemName: "folder")
+                        Button {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: share.path)])
+                        } label: { Image(systemName: "folder").foregroundStyle(Theme.accent) }
+                        .buttonStyle(.plain).help("Show in Finder")
                         VStack(alignment: .leading) {
                             Text((share.path as NSString).abbreviatingWithTildeInPath)
+                                .lineLimit(1).truncationMode(.middle).help(share.path)
                             Text("/mnt/mac/\(share.name)").font(.callout.monospaced()).foregroundStyle(.secondary)
                             if let text = mounts.description(share, booted: model.booted?.shares),
                                model.liveShares?.messages[share.name] == nil || model.booted?.shares.contains(where: { $0.path == share.path }) == true {
@@ -367,6 +359,10 @@ struct SharingTab: View {
                     }
                 }
                 HStack {
+                    if model.shares.isEmpty {
+                        Text("No shared folders").foregroundStyle(Theme.text2)
+                        Spacer()
+                    }
                     Button("Add Folder…") { model.addFolder(in: NSApp.keyWindow) }
                     if mounts.retrying {
                         ProgressView().controlSize(.small)
@@ -375,16 +371,9 @@ struct SharingTab: View {
                         Button("Retry Missing Mounts") { mounts.request(retry: true) }
                     }
                 }
-            } header: {
-                Text("Shared folders")
-            } footer: {
-                if !model.shares.isEmpty {
-                    Text("Close open files in Linux before changing access.").font(.callout).foregroundStyle(.secondary)
-                }
             }
             USBSection(socket: model.booted != nil && model.target.id == Machines.current.id ? Bundled.usbSocket : nil)
         }
-        .formStyle(.grouped).scrollContentBackground(.hidden)
         .task(id: [model.target.id] + (model.booted?.shares.map(\.name) ?? [])) {
             await mounts.observe(model.booted?.shares ?? [])
         }
@@ -396,17 +385,18 @@ struct DisplaysTab: View {
     let openDefaults: () -> Void
 
     var body: some View {
-        Form {
-            Section {
-                Toggle("Use display defaults", isOn: Binding(get: { !model.ownDisplays },
-                                                              set: { model.setOwnDisplays(!$0) }))
-                Button("Edit Display Defaults", action: openDefaults)
-            } footer: {
-                if model.ownDisplays { Text("New displays still use the defaults.") }
+        SettingsPage {
+            SettingsGroup("Layout") {
+                Toggle(isOn: Binding(get: { !model.ownDisplays }, set: { model.setOwnDisplays(!$0) })) {
+                    Text("Use display defaults")
+                    Text(model.ownDisplays ? "Only new displays follow the defaults." : "Turn off to assign displays to this machine.")
+                }
+                if !model.ownDisplays {
+                    Button("Edit Display Defaults", action: openDefaults)
+                }
             }
             DisplayAssignment(displays: model.displays, following: !model.ownDisplays, give: model.give)
         }
-        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }
 
@@ -417,11 +407,11 @@ struct DefaultDisplaysTab: View {
         SettingsPage {
             DisplayAssignment(displays: model.defaultDisplays, following: false, give: model.give)
             SettingsGroup("New displays") {
-                Picker("Open new displays in", selection: $model.newDisplayOwner) {
+                Picker("Assign new displays to", selection: $model.newDisplayOwner) {
                     Text("Linux").tag(Owner.linux)
                     Text("macOS").tag(Owner.mac)
                 }
-                if model.defaultDisplays.count > 1 { LabeledContent("Switch this display between Linux and macOS") { Chord(key: "D") } }
+                if model.defaultDisplays.count > 1 { LabeledContent("Switch the current display") { Keys(keys: ["⌃", "⌥", "⌘", "D"]) } }
             }
         }
     }
@@ -482,19 +472,23 @@ private struct DisplayAssignment: View {
             : "Connect another display to use Linux and macOS side by side.") {
             GeometryReader { g in arrangement(in: g.size) }
                 .frame(height: 170)
-                .listRowInsets(EdgeInsets())
-            if choice { ForEach(displays) { d in
-                Picker(selection: owner(d)) {
-                    Text("Linux").tag(Owner.linux)
-                    Text("macOS").tag(Owner.mac)
-                } label: {
-                    Text(d.name)
-                    let m = Screens.mode(d.screen)
-                    Text(verbatim: "\(m.width) × \(m.height)")
+
+            if choice {
+                ForEach(displays) { d in
+                    LabeledContent {
+                        Picker("System", selection: owner(d)) {
+                            Text("Linux").tag(Owner.linux)
+                            Text("macOS").tag(Owner.mac)
+                        }
+                        .labelsHidden().pickerStyle(.segmented).frame(width: 174)
+                        .disabled(following)
+                    } label: {
+                        Text(d.name)
+                        let m = Screens.mode(d.screen)
+                        Text(verbatim: "\(m.width) × \(m.height)")
+                    }
                 }
-                .pickerStyle(.segmented)
-                .disabled(following)
-            } }
+            }
         }
     }
 }

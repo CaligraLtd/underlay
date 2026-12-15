@@ -98,6 +98,7 @@ final class CameraSharing: ObservableObject {
 
 struct CameraControl: View {
     let machineID: String
+    let allowed: Bool
     @ObservedObject private var camera = CameraSharing.shared
 
     var body: some View {
@@ -109,17 +110,12 @@ struct CameraControl: View {
                 if on { camera.enable(for: machineID) } else { camera.disable() }
             }
         )) {
-            Text("Share built-in camera")
-            Text(running
-                 ? "Linux apps can use the camera until sleep or restart."
+            Text("Share the built-in camera")
+            Text(!allowed ? "Allow camera access in Permissions." : running
+                 ? "Sharing stops when Linux sleeps or restarts."
                  : "Start this machine to share the camera.")
         }
-        .disabled(!running)
-        if running, camera.denied {
-            LabeledContent("Camera access denied") {
-                Button("Open System Settings…") { Permissions.openPrivacySettings(.camera) }
-            }
-        }
+        .disabled(!running || !allowed)
         if running, let problem = camera.problem {
             Text(problem).foregroundStyle(.secondary)
         }
