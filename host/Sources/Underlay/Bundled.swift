@@ -246,7 +246,7 @@ enum Bundled {
             args += ["--initrd", ImageBuild.unlock.path, "--unlock-volume", volume]
         }
         // The Mac's folders the settings share, for /mnt/mac in the guest.
-        args += Config.shareArguments
+        args += ["--live-shares"] + Config.shareArguments
         // Beside the network's socket, in the app's own folder: where the
         // `underlay` command finds the machine, and gvproxy's API.
         let dir = net.deletingLastPathComponent()

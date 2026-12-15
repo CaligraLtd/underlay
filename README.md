@@ -29,7 +29,7 @@ from its own servers, builds the disk and boots it.
 | Boot | Direct kernel boot on every distribution. Encrypted disks unlock before Linux starts its services. |
 | Hardware | Sound, the microphone, networking, the battery, the lid, sleep, the clock and the time zone. |
 | Storage | A sparse disk that grows on demand. New installations can use LUKS2 with a passphrase and optional Touch ID. |
-| Shared folders | Edit folders and permissions under Sharing. Retry missing mounts there. New folders, removals and access changes take effect after a restart. |
+| Shared folders | Edit access under Sharing while Linux runs. Close files in Linux and retry if a folder is busy. Add up to four new folders per boot. Restart for additional folders or to reuse a removed name. |
 | Camera | [Share the built-in camera](docs/camera.md) for a single VM session. |
 | Virtualization | Enable KVM under Resources for any distribution on supported Macs. |
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |

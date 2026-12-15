@@ -20,6 +20,7 @@ final class LiveShares {
     private var desired: [SharedFolder]
     private var retired = Set<String>()
     private var blocked = Set<String>()
+    private var remount = Set<String>()
     private var uncertain: [String: Pending] = [:]
     private(set) var messages: [String: String] = [:]
     private(set) var pending: Pending?
@@ -68,7 +69,7 @@ final class LiveShares {
         }
         for old in effective where !blocked.contains(old.name) {
             let next = desired.first { $0.name == old.name && $0.path == old.path }
-            if next == old { continue }
+            if next == old && !remount.contains(old.name) { continue }
             let mode = next.map { $0.readOnly ? "ro" : "rw" } ?? "off"
             return start(Pending(folder: old, mode: mode, adding: false))
         }
@@ -118,12 +119,15 @@ final class LiveShares {
         }
         pending = nil
         uncertain.removeValue(forKey: name)
+        if request.mode != "query" { remount.remove(name) }
         messages.removeValue(forKey: name)
         if status != "ok" || (request.mode != "query" && mode != request.mode) {
             blocked.insert(name)
             switch status {
             case "busy": messages[name] = "Close files and terminals using this folder in Linux, then retry."
-            case "unmounted": messages[name] = "Access changed. Linux couldn’t mount the folder."
+            case "unmounted":
+                remount.insert(name)
+                messages[name] = "Linux couldn’t mount the folder. Retry to mount it."
             case "conflict": messages[name] = "The mount point is in use. Restart to apply the change."
             case "unavailable": messages[name] = "Restart to apply this change."
             default: messages[name] = "Couldn’t change access. Retry or restart Linux."

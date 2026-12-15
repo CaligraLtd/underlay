@@ -68,3 +68,18 @@ private let read = SharedFolder(path: "/one/Data", name: "Data", readOnly: true)
     #expect(queue.effective.isEmpty)
     #expect(queue.pending == nil)
 }
+
+@Test func retryFailedMountEvenAfterThePermissionChangeSucceeded() throws {
+    let queue = LiveShares([docs]) { _ in }
+    queue.update([read])
+    let pending = try #require(queue.pending)
+    queue.receive([pending.id, "Data", "ro", "unmounted"])
+    #expect(queue.effective == [read])
+    #expect(queue.canRetry("Data"))
+    queue.retry("Data")
+    let retry = try #require(queue.pending)
+    #expect(retry.mode == "ro")
+    queue.receive([retry.id, "Data", "ro", "ok"])
+    #expect(queue.pending == nil)
+    #expect(queue.messages.isEmpty)
+}
