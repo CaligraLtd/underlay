@@ -46,6 +46,14 @@ for Mac access and Touch ID in Linux, **Integrations** for the clipboard,
 Mac apps and port forwarding, or **Display Defaults** for the shared layout.
 A restart prompt names the affected machine and the changes still pending.
 
+If you’ve set up Touch ID on the Mac, Linux uses it by default for
+administrator requests and screen unlock. You can still use your Linux
+password. Saving a disk unlock key in Keychain is a separate choice.
+
+Nested virtualization is off by default because it can slow down Linux
+even when no inner VM is running. To use KVM on a supported Mac, turn
+on **Resources → Nested virtualization** and restart the machine.
+
 ## Features
 
 | Area | What Underlay provides |
@@ -109,7 +117,9 @@ Control-Option-Command:
 | ⌃⌥⌘D | Switch the display under the pointer between systems in full screen with multiple displays |
 | ⌃⌥⌘F | Show or hide frame statistics |
 
-Holding Control-Option-Command shows this list on screen.
+Hold Control–Option–Command in Linux to see the keys for switching to
+macOS, opening Settings, suspending, restarting and powering off.
+Open **Settings → Shortcuts** for the full list.
 
 Install the Linux shell command in **Settings → General → Terminal**.
 Run it from Terminal on the Mac.
