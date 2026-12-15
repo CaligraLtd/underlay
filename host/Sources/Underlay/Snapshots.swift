@@ -39,6 +39,15 @@ enum Snapshots {
             })
         }
         var steps: [(String, () -> Int)] = [
+            shot("access") {
+                model.stage([], selected: nil)
+                model.readAccess = { RequiredAccess(keys: false, microphone: .notDetermined, camera: .notDetermined) }
+                model.refreshAccess()
+            },
+            shot("access-denied") {
+                model.readAccess = { RequiredAccess(keys: true, microphone: .denied, camera: .restricted) }
+                model.refreshAccess()
+            },
             shot("welcome") { model.stage([], selected: nil) },
             shot("empty-settings") { model.showSettings(.general) },
             shot("new") {

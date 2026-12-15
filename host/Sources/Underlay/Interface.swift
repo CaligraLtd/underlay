@@ -67,6 +67,9 @@ extension App: NSMenuDelegate {
         if options.bundled {
             if !all.isEmpty { menu.addItem(.separator()) }
             _ = add("Open Underlay", #selector(menuLibrary), "", "macwindow", menu)
+            if !all.isEmpty, !RequiredAccess.current().granted {
+                _ = add("Review Permissions…", #selector(menuPermissions), "", "exclamationmark.triangle", menu)
+            }
             _ = add("Settings…", #selector(menuSettings), launched ? "," : "", "gearshape", menu)
             _ = add("Show Logs", #selector(menuLogs), "", "doc.text", menu)
         }
@@ -91,6 +94,10 @@ extension App: NSMenuDelegate {
     @objc func menuLibrary() { showLibrary() }
     @objc func menuSharing() { showLibrary(tab: .sharing) }
     @objc func menuSettings() { showLibrary(settings: true) }
+    @objc func menuPermissions() {
+        showLibrary(settings: true)
+        library?.model.showSettings(.permissions)
+    }
     @objc func menuOpenMachine(_ item: NSMenuItem) {
         guard let id = item.representedObject as? String, let m = Machines.all.first(where: { $0.id == id }) else { return }
         guard launched else {
@@ -208,6 +215,11 @@ extension App: NSMenuDelegate {
             l.model.guest = now.guest
             l.model.run = now.run
             if !options.bundled { l.model.staged = true }
+            // The headless integration driver has no user to present a
+            // permission screen to. macOS still enforces the real grants.
+            if options.background, remote != nil, ProcessInfo.processInfo.environment["UNDERLAY_SUPPORT"] != nil {
+                l.model.readAccess = { nil }
+            }
             l.model.load()
             library = l
         }

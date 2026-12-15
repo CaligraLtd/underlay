@@ -119,6 +119,22 @@ final class LibraryModel: ObservableObject {
         }
     }
 
+    // A missing grant blocks provisioning, never access to an existing disk.
+    var readAccess: () -> RequiredAccess? = RequiredAccess.current
+    @Published private(set) var missingAccess: RequiredAccess?
+
+    func refreshAccess() {
+        let missing = readAccess().flatMap { $0.granted ? nil : $0 }
+        if missingAccess != missing { missingAccess = missing }
+    }
+
+    private func canCreate() -> Bool {
+        refreshAccess()
+        guard missingAccess != nil else { return true }
+        if !asking, !machines.isEmpty { showSettings(.permissions) }
+        return false
+    }
+
     @Published var machines: [Machine] = []
     /// The machine being dragged to a new place in the list.
     @Published var dragging: String?
@@ -194,6 +210,8 @@ final class LibraryModel: ObservableObject {
     /// For pictures of the window: what it shows, with nothing behind it.
     func stage(_ machines: [Machine], selected: String?, guest: String? = nil, run: Run = .off, setup: Setup? = nil) {
         staged = true
+        readAccess = { nil }
+        refreshAccess()
         self.machines = machines
         self.selected = selected
         self.guest = guest
@@ -211,6 +229,7 @@ final class LibraryModel: ObservableObject {
 
     func load() {
         guard !staged else { return }
+        refreshAccess()
         Machines.prune(keeping: setup?.machine)
         reload()
         if let guest, current == nil {
@@ -301,6 +320,7 @@ final class LibraryModel: ObservableObject {
     /// Once a second while the window shows.
     func refresh() {
         guard !staged else { return }
+        refreshAccess()
         // A drag let go of outside the list says nothing: it is over once
         // no button is held.
         if dragging != nil, NSEvent.pressedMouseButtons == 0 { dropped() }
@@ -351,7 +371,7 @@ final class LibraryModel: ObservableObject {
     // MARK: A new Linux
 
     func new(_ distro: Distro? = nil, image: URL? = nil) {
-        guard setup == nil else { return }
+        guard setup == nil, canCreate() else { return }
         if let r = running {
             guard Ask.text("Create another machine?", "Only one machine runs at a time. \(r.name) will be powered off first.", button: "Power Off") != nil else { return }
             return onReopen(r, ["--new"])
@@ -379,7 +399,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func create(encryption: DiskCreation? = nil, resources: (cpus: Int, memoryMiB: Int)? = nil) {
-        guard setup == nil, guest == nil, draft.problem == nil, draft.acceptsDiskKey(encryption) else { return }
+        guard setup == nil, guest == nil, draft.problem == nil, draft.acceptsDiskKey(encryption), canCreate() else { return }
         let d = draft
         diskCreation = d.image == nil ? encryption : nil
         let m = Machines.create(name: d.image == nil ? d.distro.short : "Linux")
@@ -523,7 +543,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func duplicate() {
-        guard let m = chosen else { return }
+        guard let m = chosen, canCreate() else { return }
         do { _ = try Machines.duplicate(m.id) } catch { Ask.failed("Couldn't duplicate \(m.name)", error) }
         reload()
     }
@@ -644,6 +664,8 @@ private struct LibraryView: View {
                 if model.machines.isEmpty {
                     if model.pane == .settings, let settings = model.settings {
                         AppSettings(model: model, settings: settings)
+                    } else if let missing = model.missingAccess {
+                        AccessSetup(model: model, access: missing)
                     } else {
                         Welcome(model: model, window: window)
                     }
@@ -668,7 +690,11 @@ private struct LibraryView: View {
             .accessibilityHidden(model.asking)
             if model.asking {
                 Color(hex: 0x08090B).opacity(0.6).onTapGesture {}
-                NewLinux(model: model)
+                if let missing = model.missingAccess {
+                    AccessSetup(model: model, access: missing)
+                } else {
+                    NewLinux(model: model)
+                }
             }
         }
 
@@ -716,6 +742,9 @@ private struct Sidebar: View {
                 }
             }
             VStack(alignment: .leading, spacing: 3) {
+                if model.missingAccess != nil {
+                    link("Review Permissions", "exclamationmark.triangle") { model.showSettings(.permissions) }
+                }
                 link("New Machine", "plus") { model.new() }.disabled(model.setup != nil)
                 link("Settings", "gearshape", on: model.pane == .settings) { model.showSettings() }
             }

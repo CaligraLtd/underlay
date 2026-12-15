@@ -1,0 +1,54 @@
+import AVFoundation
+import Testing
+@testable import Underlay
+
+private let allowed = RequiredAccess(keys: true, microphone: .authorized, camera: .authorized)
+
+@Test @MainActor func firstRunRequiresEachGrantBeforeChoosingOrImportingLinux() {
+    let model = LibraryModel()
+    model.stage([], selected: nil)
+    var cases = [RequiredAccess(keys: false, microphone: .authorized, camera: .authorized)]
+    for status in [AVAuthorizationStatus.notDetermined, .denied, .restricted] {
+        cases.append(RequiredAccess(keys: true, microphone: status, camera: .authorized))
+        cases.append(RequiredAccess(keys: true, microphone: .authorized, camera: status))
+    }
+    for missing in cases {
+        model.readAccess = { missing }
+        model.new(.debian)
+        #expect(!model.asking)
+        #expect(model.missingAccess == missing)
+        model.new(image: URL(fileURLWithPath: "/tmp/example.img"))
+        #expect(model.draft.image == nil)
+    }
+    model.readAccess = { allowed }
+    model.new(.debian)
+    #expect(model.missingAccess == nil && model.asking)
+}
+
+@Test @MainActor func revocationInterruptsCreationWithoutLosingTheDraft() {
+    let model = LibraryModel()
+    model.stage([], selected: nil)
+    model.readAccess = { allowed }
+    model.new(.fedora)
+    model.draft.name = "alice"
+    model.readAccess = { RequiredAccess(keys: true, microphone: .denied, camera: .authorized) }
+    model.refreshAccess()
+    #expect(model.missingAccess?.microphone == .denied)
+    model.readAccess = { allowed }
+    model.refreshAccess()
+    #expect(model.missingAccess == nil && model.asking)
+    #expect(model.draft.name == "alice" && model.draft.distro == .fedora)
+}
+
+@Test @MainActor func missingAccessNeverPowersOffTheGuestToCreateAnotherMachine() {
+    let model = LibraryModel()
+    let machine = Machine(id: "test-active", name: "Arch")
+    model.stage([machine], selected: machine.id, guest: machine.id, run: .running)
+    model.readAccess = { RequiredAccess(keys: false, microphone: .authorized, camera: .authorized) }
+    model.onReopen = { _, _ in Issue.record("Reopening would shut down the guest") }
+    model.new()
+    #expect(model.pane == .settings && model.settingsTab == .permissions)
+    #expect(!model.asking && model.run == .running)
+    model.showMachine(.resources)
+    #expect(model.pane == .machine && model.editor?.target.id == machine.id)
+}

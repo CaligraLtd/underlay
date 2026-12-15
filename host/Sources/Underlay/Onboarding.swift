@@ -335,9 +335,16 @@ struct SetupPage: View {
                             .padding(14).background(Theme.side, in: RoundedRectangle(cornerRadius: 10))
                             .frame(maxWidth: 608)
                         } else {
-                            ScreenPreview(image: model.previews[setup.machine], distro: m?.distro, fit: true)
-                                .frame(maxWidth: 700, maxHeight: 420)
-                                .accessibilityLabel("Live Linux console")
+                            Group {
+                                if let frame = model.previews[setup.machine] {
+                                    ScreenPreview(image: frame, distro: m?.distro, fit: true)
+                                } else {
+                                    RoundedRectangle(cornerRadius: 10).fill(Color.black)
+                                        .overlay { Note("Waiting for the Linux console…") }
+                                }
+                            }
+                            .frame(maxWidth: 700, maxHeight: 420)
+                            .accessibilityLabel("Live Linux console")
                         }
                         HStack(spacing: 8) {
                             Text("To return to macOS, press")

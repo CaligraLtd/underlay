@@ -3,7 +3,6 @@
 // under that machine, and the app's (displays, what Linux follows the Mac
 // in, the keys and permissions, the logs) under Settings.
 import AppKit
-import AVFoundation
 import Hypervisor
 import SwiftUI
 
@@ -62,9 +61,7 @@ final class SettingsModel: ObservableObject {
     @Published var hud: Bool { didSet { d.set(hud, forKey: "hud"); onHUD() } }
     @Published var startAtLogin: Bool { didSet { if startAtLogin != Config.startAtLogin { Config.startAtLogin = startAtLogin } } }
 
-    @Published var keysAllowed = Permissions.keys
-    @Published var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
-    @Published var camera = AVCaptureDevice.authorizationStatus(for: .video)
+    @Published private(set) var access = RequiredAccess.current()
     @Published var diskUsed: UInt64
     /// What the running guest has; nil when none runs.
     @Published var booted: MachineSettings?
@@ -211,12 +208,8 @@ final class SettingsModel: ObservableObject {
     }
 
     func refreshPermissions() {
-        let keys = Permissions.keys
-        if keys != keysAllowed { keysAllowed = keys }
-        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
-        if mic != microphone { microphone = mic }
-        let video = AVCaptureDevice.authorizationStatus(for: .video)
-        if video != camera { camera = video }
+        let now = RequiredAccess.current()
+        if now != access { access = now }
     }
 
     func addApp(in window: NSWindow?) {
@@ -392,7 +385,7 @@ struct SharingTab: View {
         Form {
             Section("Camera and microphone") {
                 CameraControl(machineID: model.target.id)
-                MediaPermission(model: model, type: .audio)
+                PermissionRow(model: model, item: .microphone)
             }
             Section {
                 if model.shares.isEmpty {

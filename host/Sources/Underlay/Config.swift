@@ -128,7 +128,7 @@ enum Permissions {
         _ = AXIsProcessTrustedWithOptions(options)
     }
 
-    enum Privacy: String { case microphone = "Microphone", camera = "Camera", accessibility = "Accessibility" }
+    enum Privacy: String, CaseIterable { case accessibility = "Accessibility", microphone = "Microphone", camera = "Camera" }
 
     static func openPrivacySettings(_ permission: Privacy) {
         let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_\(permission.rawValue)"
