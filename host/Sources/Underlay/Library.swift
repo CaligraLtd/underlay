@@ -86,6 +86,7 @@ final class LibraryModel: ObservableObject {
         var status = "Getting ready"
         var automatic = true
         var boot = FirstBoot.booting
+        var installLog: String?
         var showConsole = false
     }
 

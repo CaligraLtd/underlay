@@ -221,7 +221,7 @@ extension LibraryModel.Setup {
         case .account: return ("Create your account in Linux", "Open Linux and follow the prompts on the console.")
         case .installing: return ("Installing \(desktop.title)", "Linux is downloading and configuring packages. You can keep using your Mac.")
         case .starting: return ("Starting \(desktop == .none ? "the console" : desktop.title)", "Waiting for \(automatic ? "your session" : "the login screen").")
-        case .interrupted: return ("\(desktop.title) didn’t finish installing", "Your account and disk are safe. Check your connection, then restart Linux to retry.")
+        case .interrupted: return ("\(desktop.title) didn’t finish installing", "Check your connection, then restart Linux to continue with the same account and disk.")
         case .failed: return ("Linux couldn’t finish setup", "Open Linux to check the console. Your disk has been kept.")
         case .unreachable: return ("Waiting for a response from Linux", "Underlay will keep checking. Open Linux to see what’s happening.")
         case .delayed: return ("Startup is taking longer than usual", "Open Linux to check for a prompt or error. Underlay will keep checking.")
@@ -316,7 +316,20 @@ struct SetupPage: View {
                             Text(setup.message.title).font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.text)
                         }
                         Note(setup.message.detail)
-                        if showConsole || setup.needsAttention || setup.boot == .starting {
+                        if setup.boot == .interrupted, let log = setup.installLog {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("Last messages from Linux").font(.headline).foregroundStyle(Theme.text)
+                                ScrollView {
+                                    Text(verbatim: log).font(.system(size: 12, design: .monospaced))
+                                        .foregroundStyle(Theme.text2).textSelection(.enabled)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .defaultScrollAnchor(.bottom)
+                                .frame(height: 154)
+                            }
+                            .padding(14).background(Theme.side, in: RoundedRectangle(cornerRadius: 10))
+                            .frame(maxWidth: 608)
+                        } else if showConsole || setup.needsAttention || setup.boot == .starting {
                             ScreenPreview(image: model.previews[setup.machine], distro: m?.distro, fit: true)
                                 .frame(maxWidth: 608, maxHeight: 320)
                         } else {

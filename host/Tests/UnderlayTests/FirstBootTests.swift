@@ -161,3 +161,12 @@ import Testing
     #expect(verify(nil, desktop) == nil)
     #expect(FirstBoot.verified("ready", graphical: false, sent: probe, picture: desktop) == "ready")
 }
+
+@Test func packageMessagesArePlainAndBounded() {
+    #expect(FirstBoot.logExcerpt(nil) == nil)
+    #expect(FirstBoot.logExcerpt("\u{1b}[?25l  \r\n") == nil)
+    #expect(FirstBoot.logExcerpt("progress\r\u{1b}[7mfailed\u{1b}[0m\u{7}\n") == "progress\nfailed")
+    let log = FirstBoot.logExcerpt((1...20).map(String.init).joined(separator: "\n"))
+    #expect(log?.split(separator: "\n").first == "9")
+    #expect(log?.hasSuffix("20") == true)
+}

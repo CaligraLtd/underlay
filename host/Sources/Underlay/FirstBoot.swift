@@ -87,6 +87,18 @@ enum FirstBoot: String {
         return ["-u", "root", "--", "sh", "-c", script, "underlay-setup", "\(desktop)", automatic ? "automatic" : "manual"]
     }
 
+    // A package manager's progress may contain ANSI escapes, overwritten
+    // lines and incomplete UTF-8 at the beginning of the captured tail.
+    static func logExcerpt(_ text: String?) -> String? {
+        guard let text else { return nil }
+        let plain = text.replacingOccurrences(of: #"\x1B\[[0-?]*[ -/]*[@-~]"#, with: "", options: .regularExpression)
+        let lines = plain.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+            let clean = String(line.filter { $0.unicodeScalars.allSatisfy { !CharacterSet.controlCharacters.contains($0) } }).trimmingCharacters(in: .whitespaces)
+            return clean.isEmpty ? nil : clean
+        }
+        return lines.isEmpty ? nil : lines.suffix(12).joined(separator: "\n")
+    }
+
     static func needsSession(_ desktop: Desktop, automatic: Bool) -> Bool {
         desktop == .gnome || (automatic && desktop != .none)
     }
@@ -172,16 +184,22 @@ extension App {
                     model.setupDone()
                 } else if model.setup?.boot != state {
                     model.setup?.boot = state
+                    model.setup?.installLog = nil
+                    if state == .interrupted {
+                        query(["-u", "root", "--", "tail", "-c", "4096", "/var/lib/underlay/setup-desktop.log"]) { text in
+                            guard model.setup?.machine == setup.machine, model.setup?.boot == .interrupted else { return }
+                            model.setup?.installLog = FirstBoot.logExcerpt(text)
+                        }
+                    }
                 }
                 if state == .installing || state == .interrupted || state == .starting {
                     self.firstAccount = nil
                 }
             }
 
-            func verify() {
-                guard let sock = self.execSocket else { return observe(nil) }
+            func query(_ args: [String], done: @escaping (String?) -> Void) {
+                guard let sock = self.execSocket else { return done(nil) }
                 let connection = Bridge.agentConnection
-                let sent = uptimeNs()
                 let p = Process()
                 p.executableURL = Bundled.command
                 p.arguments = args
@@ -192,13 +210,11 @@ extension App {
                 p.standardInput = FileHandle.nullDevice
                 p.terminationHandler = { proc in
                     let data = out.fileHandleForReading.readDataToEndOfFile()
-                    let result = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let result = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                     DispatchQueue.main.async {
                         request = nil
                         guard timer.isValid, connection == Bridge.agentConnection else { return }
-                        let picture = self.display.latestPicture
-                        observe(FirstBoot.verified(proc.terminationStatus == 0 ? result : nil,
-                                                   graphical: graphical, sent: sent, picture: picture), picture: picture)
+                        done(proc.terminationStatus == 0 ? result : nil)
                     }
                 }
                 do {
@@ -207,7 +223,15 @@ extension App {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 10) {
                         if p.isRunning { p.terminate() }
                     }
-                } catch { observe(nil) }
+                } catch { done(nil) }
+            }
+
+            func verify() {
+                let sent = uptimeNs()
+                query(args) { result in
+                    let picture = self.display.latestPicture
+                    observe(FirstBoot.verified(result, graphical: graphical, sent: sent, picture: picture), picture: picture)
+                }
             }
 
             guard agentUp, vm?.isRunning == true else { return observe(nil) }
