@@ -6,6 +6,7 @@
 // cable out, given to macOS) is reported to the guest as disconnected.
 import AppKit
 import CoreGraphics
+import IOKit.graphics
 
 struct ScreenMode: Equatable {
     var width: Int
@@ -14,7 +15,26 @@ struct ScreenMode: Equatable {
     var widthMM: Int
     var heightMM: Int
 
-    var arg: String { "\(width)x\(height)@\(hz)" }
+    /// A scaled macOS desktop can have a backing store much larger than
+    /// the actual panel. Keep its aspect ratio, rotation, refresh and EDID.
+    func capped(to panel: CGSize) -> Self {
+        guard width > 0, height > 0, panel.width > 0, panel.height > 0 else { return self }
+        let landscape = width >= height
+        let long = max(panel.width, panel.height), short = min(panel.width, panel.height)
+        let factor = min((landscape ? long : short) / CGFloat(width),
+                         (landscape ? short : long) / CGFloat(height))
+        guard factor < 1 else { return self }
+        var mode = self
+        mode.width = max(1, Int((CGFloat(width) * factor).rounded()))
+        mode.height = max(1, Int((CGFloat(height) * factor).rounded()))
+        return mode
+    }
+
+    /// underlayd's --display: the size goes into the display's EDID, from
+    /// which Linux's desktops choose a scale.
+    var arg: String {
+        "\(width)x\(height)@\(hz)" + (widthMM > 0 && heightMM > 0 ? "/\(widthMM)x\(heightMM)" : "")
+    }
 }
 
 /// Which system a display shows.
@@ -63,10 +83,20 @@ enum Screens {
 
     static func mode(_ screen: NSScreen) -> ScreenMode {
         let scale = screen.backingScaleFactor
-        let mm = CGDisplayScreenSize(id(screen))
-        return ScreenMode(width: Int(screen.frame.width * scale), height: Int(screen.frame.height * scale),
-                          hz: max(screen.maximumFramesPerSecond, 60),
-                          widthMM: Int(mm.width.rounded()), heightMM: Int(mm.height.rounded()))
+        let display = id(screen)
+        let mm = CGDisplayScreenSize(display)
+        let mode = ScreenMode(width: Int(screen.frame.width * scale), height: Int(screen.frame.height * scale),
+                              hz: screen.maximumFramesPerSecond > 0 ? screen.maximumFramesPerSecond : 60,
+                              widthMM: Int(mm.width.rounded()), heightMM: Int(mm.height.rounded()))
+        guard CGDisplayIsBuiltin(display) == 0 else { return mode }
+        // Some panels expose their native timing only among duplicate
+        // low-resolution modes. Do not guess from the monitor's size.
+        let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
+        guard let modes = CGDisplayCopyAllDisplayModes(display, options) as? [CGDisplayMode],
+              let native = modes.filter({ $0.ioFlags & UInt32(kDisplayModeNativeFlag) != 0 })
+                .max(by: { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight })
+        else { return mode }
+        return mode.capped(to: CGSize(width: native.pixelWidth, height: native.pixelHeight))
     }
 
     /// The camera housing at the top of a MacBook's panel, in the scanout's
@@ -124,7 +154,18 @@ enum Screens {
         UserDefaults.standard.set(known.mapValues(\.dictionary), forKey: storeKey)
     }
 
+    /// A machine with displays of its own keeps the choice in its record;
+    /// otherwise it is the app's, for every machine.
     static func setOwner(_ owner: Owner, of key: String) {
+        if var own = Machines.current.displays {
+            own[key] = owner.rawValue
+            Machines.update { $0.displays = own }
+        } else {
+            setDefaultOwner(owner, of: key)
+        }
+    }
+
+    static func setDefaultOwner(_ owner: Owner, of key: String) {
         var known = load()
         var k = known[key] ?? Known([:], fallback: newOwner)
         k.owner = owner
@@ -136,8 +177,12 @@ enum Screens {
     /// its scanout. A display keeps the scanout it had; one that never had
     /// any takes a scanout no known display remembers, and failing that the
     /// one of the display that has been away longest.
-    static func connected() -> [ConnectedDisplay] {
+    /// `defaults`: as the app's settings have it, whatever the current
+    /// machine's own say; nothing is written then.
+    static func connected(defaults: Bool = false, machine: Machine? = nil) -> [ConnectedDisplay] {
         var known = load()
+        let own = defaults ? nil : (machine ?? Machines.current).displays
+        func owner(_ key: String) -> Owner { own?[key].flatMap(Owner.init) ?? known[key]!.owner }
         let before = known.mapValues(\.dictionary) as NSDictionary
         let now = Date().timeIntervalSince1970
         let screens = NSScreen.screens.map { (key: key($0), screen: $0) }
@@ -148,41 +193,41 @@ enum Screens {
             k.seen = (now / 86400).rounded(.down) * 86400
             known[s.key] = k
         }
-        let present = Set(screens.map(\.key))
-        var taken = Set<Int>()
-        var slots: [String: Int] = [:]
-        let linux = screens.filter { known[$0.key]!.owner == .linux }
-        for s in linux where s.key == "built-in" {
-            slots[s.key] = builtIn
-            taken.insert(builtIn)
+        let linux = screens.map(\.key).filter { owner($0) == .linux }
+        let slots = assignSlots(linux, remembered: known.mapValues { ($0.slot, $0.seen) })
+        for key in linux where slots[key] == nil { NSLog("Underlay: no scanout left for %@", key) }
+        let taken = Set(slots.values)
+        for (key, k) in known {
+            if let slot = slots[key] { known[key]!.slot = slot }
+            else if let slot = k.slot, taken.contains(slot) { known[key]!.slot = nil }
         }
-        for s in linux where s.key != "built-in" {
-            if let slot = known[s.key]!.slot, (1..<count).contains(slot), !taken.contains(slot) {
-                slots[s.key] = slot
-                taken.insert(slot)
-            }
-        }
-        for s in linux where slots[s.key] == nil && s.key != "built-in" {
-            let free = (1..<count).filter { !taken.contains($0) }
-            // How recently an absent display that remembers the scanout was
-            // here; never, for a scanout nobody remembers.
-            func claim(_ slot: Int) -> Double {
-                known.filter { !present.contains($0.key) && $0.value.slot == slot }.map(\.value.seen).max() ?? 0
-            }
-            guard let slot = free.min(by: { (claim($0), $0) < (claim($1), $1) }) else {
-                NSLog("Underlay: no scanout left for %@", s.screen.localizedName)
-                continue
-            }
-            for (key, k) in known where !present.contains(key) && k.slot == slot { known[key]!.slot = nil }
-            slots[s.key] = slot
-            taken.insert(slot)
-        }
-        for (key, slot) in slots { known[key]!.slot = slot }
-        if !(known.mapValues(\.dictionary) as NSDictionary).isEqual(before) { save(known) }
+        if !defaults, machine == nil, !(known.mapValues(\.dictionary) as NSDictionary).isEqual(before) { save(known) }
         return screens.map {
             ConnectedDisplay(id: $0.key, name: $0.screen.localizedName, screen: $0.screen,
-                             owner: known[$0.key]!.owner, slot: slots[$0.key])
+                             owner: owner($0.key), slot: slots[$0.key])
         }
+    }
+
+    /// Reserve existing Linux outputs before assigning new ones. A screen
+    /// temporarily handed to macOS still has a remembered slot. Reuse that
+    /// slot only when no unused or older one is available.
+    static func assignSlots(_ linux: [String], remembered: [String: (slot: Int?, seen: Double)]) -> [String: Int] {
+        var free = Set(1..<count)
+        var slots: [String: Int] = [:]
+        if linux.contains("built-in") { slots["built-in"] = builtIn }
+        for key in linux where slots[key] == nil {
+            if let slot = remembered[key]?.slot, free.remove(slot) != nil { slots[key] = slot }
+        }
+        var claims: [Int: Double] = [:]
+        for k in remembered.values {
+            if let slot = k.slot { claims[slot] = max(claims[slot] ?? 0, k.seen) }
+        }
+        for key in linux where slots[key] == nil {
+            guard let slot = free.min(by: { (claims[$0] ?? 0, $0) < (claims[$1] ?? 0, $1) }) else { break }
+            free.remove(slot)
+            slots[key] = slot
+        }
+        return slots
     }
 
     /// The display on each scanout now.

@@ -1,6 +1,6 @@
 //! Touch ID on the Mac for Linux's password prompts, where the person
-//! switched it on. One PAM line, ahead of the password's, in `sudo` and
-//! `polkit-1`:
+//! switched it on. One PAM line, ahead of the password's, in `sudo`,
+//! `polkit-1` and the screen lockers' services ([`LOCKERS`]):
 //!
 //! ```text
 //! auth sufficient pam_exec.so quiet /usr/lib/underlay/underlay-agent touch
@@ -12,6 +12,11 @@
 //! but a yes (no finger, no sensor, no host, a minute gone, the prompt
 //! dismissed) and PAM goes on to the password as if the line were not
 //! there. The password is never replaced, only spared.
+//!
+//! A locker's service asks only to unlock (the user has a session; logging
+//! in is the password's), and its question waits on the Mac until someone
+//! is at the keyboard: a locker starts asking when it locks, which is when
+//! the person leaves. It waits as long as the locker does.
 //!
 //! Any process may ask: the answer goes back to the one that asked and
 //! means something only to PAM, and the Mac says which service and user it
@@ -32,6 +37,26 @@ const SOCKET: &str = "/run/underlay/touch.sock";
 const HELPER: &str = "/usr/lib/underlay/underlay-agent touch";
 /// How long the Mac has to answer.
 const WAIT: Duration = Duration::from_secs(60);
+/// The services screen lockers prove the user with: GNOME's (GDM's, which
+/// is also its login), Plasma's and hyprlock's.
+const LOCKERS: [&str; 3] = ["gdm-password", "kde", "hyprlock"];
+/// A locker's question waits for the person, however long they are away.
+const AWAY: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// Whether the user is logged in: a locker's question is to unlock.
+fn has_session(user: &str) -> bool {
+    let Ok(name) = std::ffi::CString::new(user) else { return false };
+    // SAFETY: getpwnam returns a pointer into static storage or null; the
+    // number is read before any other call could reuse it.
+    let uid = unsafe {
+        let pw = libc::getpwnam(name.as_ptr());
+        if pw.is_null() {
+            return false;
+        }
+        (*pw).pw_uid
+    };
+    std::path::Path::new(&format!("/run/user/{uid}")).is_dir()
+}
 
 #[derive(Default)]
 struct State {
@@ -131,6 +156,12 @@ fn asked(mut conn: UnixStream, desks: &Desks) {
     if service.is_empty() || user.is_empty() {
         return;
     }
+    let locker = LOCKERS.contains(&service.as_str());
+    if locker && !has_session(&user) {
+        let _ = conn.write_all(b"no\n");
+        return;
+    }
+    let (wait, how) = if locker { (AWAY, "\0wait") } else { (WAIT, "") };
     let (tx, rx) = channel();
     let id = {
         let mut s = state().lock().unwrap();
@@ -140,11 +171,11 @@ fn asked(mut conn: UnixStream, desks: &Desks) {
         id
     };
     let mut yes = false;
-    if desks.send(Bridge::new("touch", format!("{id}\0{service}\0{user}\0{}", word(&asker)))) {
+    if desks.send(Bridge::new("touch", format!("{id}\0{service}\0{user}\0{}{how}", word(&asker)))) {
         let asked_at = Instant::now();
         let _ = conn.set_read_timeout(Some(Duration::from_millis(200)));
         let mut gone = false;
-        while asked_at.elapsed() < WAIT {
+        while asked_at.elapsed() < wait {
             if let Ok(answer) = rx.try_recv() {
                 yes = answer;
                 break;
@@ -156,7 +187,7 @@ fn asked(mut conn: UnixStream, desks: &Desks) {
                 break;
             }
         }
-        if !yes && (gone || asked_at.elapsed() >= WAIT) {
+        if !yes && (gone || asked_at.elapsed() >= wait) {
             desks.send(Bridge::new("touch-cancel", id.to_string()));
         }
     }
@@ -170,7 +201,8 @@ pub fn main() -> ! {
     let ask = || -> std::io::Result<bool> {
         let mut conn = UnixStream::connect(SOCKET)?;
         conn.write_all(format!("{} {}\n", word(&var("PAM_SERVICE")), word(&var("PAM_USER"))).as_bytes())?;
-        conn.set_read_timeout(Some(WAIT + Duration::from_secs(5)))?;
+        let wait = if LOCKERS.contains(&word(&var("PAM_SERVICE")).as_str()) { AWAY } else { WAIT };
+        conn.set_read_timeout(Some(wait + Duration::from_secs(5)))?;
         let mut answer = String::new();
         BufReader::new(conn).read_line(&mut answer)?;
         Ok(answer.trim() == "ok")
@@ -196,7 +228,7 @@ fn with_line(text: &str, on: bool) -> String {
 /// is only the distribution's (`/usr/lib/pam.d`) gets its own in `/etc`,
 /// which is where a system's changes to one go.
 fn configure(on: bool) {
-    for service in ["sudo", "polkit-1"] {
+    for service in ["sudo", "polkit-1"].into_iter().chain(LOCKERS) {
         let etc = format!("/etc/pam.d/{service}");
         let current = std::fs::read_to_string(&etc).ok();
         let Some(base) = current.clone().or_else(|| {

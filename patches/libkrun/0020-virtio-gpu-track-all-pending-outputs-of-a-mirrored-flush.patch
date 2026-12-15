@@ -1,0 +1,334 @@
+From: Underlay <underlay@localhost>
+Date: Tue, 15 Dec 2026 20:12:00 +0100
+Subject: [PATCH] virtio-gpu: track all pending outputs of a mirrored flush
+
+A resource can feed several outputs. Collect every pending bit before
+deciding whether to defer the response. Hold one descriptor per command
+and complete it once the last pending output reports or is superseded.
+An unfenced replacement must also retire the previous output's bit.
+Keep the queue that owns the descriptor alongside its index.
+
+---
+ src/devices/src/virtio/gpu/mod.rs        |  1 +
+ src/devices/src/virtio/gpu/presents.rs   | 84 ++++++++++++++++++++++++++++++++
+ src/devices/src/virtio/gpu/virtio_gpu.rs | 17 +++----
+ src/devices/src/virtio/gpu/worker.rs     | 65 ++++++++++++------------
+ 4 files changed, 125 insertions(+), 42 deletions(-)
+
+diff --git a/src/devices/src/virtio/gpu/mod.rs b/src/devices/src/virtio/gpu/mod.rs
+index 58b25ef..02b976d 100644
+--- a/src/devices/src/virtio/gpu/mod.rs
++++ b/src/devices/src/virtio/gpu/mod.rs
+@@ -1,6 +1,7 @@
+ mod device;
+ pub mod display;
+ mod edid;
++mod presents;
+ mod protocol;
+ mod virtio_gpu;
+ mod worker;
+diff --git a/src/devices/src/virtio/gpu/presents.rs b/src/devices/src/virtio/gpu/presents.rs
+new file mode 100644
+index 0000000..9b58ca7
+--- /dev/null
++++ b/src/devices/src/virtio/gpu/presents.rs
+@@ -0,0 +1,84 @@
++//! A flush owns a single descriptor, even when its resource is mirrored.
++//! Scanout masks of outstanding commands never overlap. At most one
++//! descriptor per output can therefore be outstanding.
++pub(super) struct Presents<T>(Vec<(u32, T)>);
++
++impl<T> Presents<T> {
++    pub fn new() -> Self {
++        Self(Vec::new())
++    }
++
++    /// The backend reported these outputs, or accepted newer frames for
++    /// them. Remove only their bits. A flush also awaiting another screen
++    /// must keep its descriptor until that screen completes too.
++    pub fn release(&mut self, mask: u32, mut complete: impl FnMut(&T)) -> bool {
++        let before = self.0.len();
++        self.0.retain_mut(|(waiting, desc)| {
++            *waiting &= !mask;
++            if *waiting == 0 {
++                complete(desc);
++                false
++            } else {
++                true
++            }
++        });
++        self.0.len() != before
++    }
++
++    /// A flush without a fence still replaces older frames, but holds no
++    /// descriptor of its own.
++    pub fn submit(&mut self, mask: u32, desc: Option<T>, complete: impl FnMut(&T)) -> bool {
++        debug_assert_ne!(mask, 0);
++        let used = self.release(mask, complete);
++        if let Some(desc) = desc {
++            self.0.push((mask, desc));
++        }
++        used
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn mirrors_complete_once_in_either_order() {
++        for first in [1, 2] {
++            let mut queue = Presents::new();
++            let mut replies = Vec::new();
++            let mut reply = |desc: &u16| replies.push(*desc);
++            assert!(!queue.submit(3, Some(41), &mut reply));
++            assert!(!queue.release(first, &mut reply));
++            assert!(!queue.release(first, &mut reply));
++            assert!(queue.release(3 ^ first, &mut reply));
++            assert!(!queue.release(3, &mut reply));
++            assert_eq!(replies, [41]);
++        }
++    }
++
++    #[test]
++    fn replacement_and_disconnect_do_not_steal_another_output() {
++        let mut queue = Presents::new();
++        let mut replies = Vec::new();
++        let mut reply = |desc: &u16| replies.push(*desc);
++        queue.submit(3, Some(1), &mut reply);
++        assert!(!queue.submit(1, Some(2), &mut reply));
++        assert!(queue.release(2, &mut reply)); // Second screen disconnected.
++        assert!(!queue.release(2, &mut reply));
++        assert!(queue.submit(1, None, &mut reply)); // Unfenced replacement.
++        assert!(!queue.release(1, &mut reply));
++        assert_eq!(replies, [1, 2]);
++    }
++
++    #[test]
++    fn coalesced_reports_release_independent_commands() {
++        let mut queue = Presents::new();
++        let mut replies = Vec::new();
++        let mut reply = |desc: &u16| replies.push(*desc);
++        queue.submit(1, Some(1), &mut reply);
++        queue.submit(2, Some(2), &mut reply);
++        assert!(queue.submit(3, Some(3), &mut reply));
++        assert!(queue.release(3, &mut reply));
++        assert_eq!(replies, [1, 2, 3]);
++    }
++}
+diff --git a/src/devices/src/virtio/gpu/virtio_gpu.rs b/src/devices/src/virtio/gpu/virtio_gpu.rs
+index cd70b0d..00a8544 100644
+--- a/src/devices/src/virtio/gpu/virtio_gpu.rs
++++ b/src/devices/src/virtio/gpu/virtio_gpu.rs
+@@ -104,7 +104,7 @@ impl AssociatedScanouts {
+     }
+ 
+     fn disable(&mut self, scanout_id: u32) {
+-        self.0 ^= 1 << scanout_id;
++        self.0 &= !(1 << scanout_id);
+     }
+ 
+     const fn has_any_enabled(self) -> bool {
+@@ -178,8 +178,8 @@ pub struct VirtioGpu {
+     display_backend: DisplayBackendInstance,
+     /// Resources the display backend has been shown in place, to release at unref.
+     blob_presented: BTreeSet<u32>,
+-    /// The scanout of the last command's frame, when the backend has not shown it yet.
+-    pending_present: Option<u32>,
++    /// All scanouts still waiting on the current flush.
++    pending_present: u32,
+ }
+ 
+ impl VirtioGpu {
+@@ -382,7 +382,7 @@ impl VirtioGpu {
+             displays,
+             display_backend,
+             blob_presented: BTreeSet::new(),
+-            pending_present: None,
++            pending_present: 0,
+             #[cfg(target_os = "macos")]
+             map_sender,
+         }
+@@ -639,7 +639,6 @@ impl VirtioGpu {
+         plane: BlobPlane,
+         rect: &Rect,
+     ) -> std::result::Result<(), GpuResponse> {
+-        self.pending_present = None;
+         let host_ptr = self.rutabaga.map_ptr(resource_id).map_err(|e| {
+             log::error!("No host mapping for scanout resource {resource_id}: {e}");
+             ErrUnspec
+@@ -663,7 +662,7 @@ impl VirtioGpu {
+             })?;
+         self.blob_presented.insert(resource_id);
+         if pending {
+-            self.pending_present = Some(scanout_id);
++            self.pending_present |= 1 << scanout_id;
+         }
+         Ok(())
+     }
+@@ -856,9 +855,9 @@ impl VirtioGpu {
+         Ok(OkDisplayInfo(display_info))
+     }
+ 
+-    /// The scanout whose frame the last command left on its way to the screen, if any.
+-    pub fn take_pending_present(&mut self) -> Option<u32> {
+-        self.pending_present.take()
++    /// Consume the entire mask once, after all outputs have been visited.
++    pub fn take_pending_present(&mut self) -> u32 {
++        std::mem::take(&mut self.pending_present)
+     }
+ 
+     /// The display backend's present fd, if it reports when frames are shown.
+diff --git a/src/devices/src/virtio/gpu/worker.rs b/src/devices/src/virtio/gpu/worker.rs
+index 18039c0..950a7f7 100644
+--- a/src/devices/src/virtio/gpu/worker.rs
++++ b/src/devices/src/virtio/gpu/worker.rs
+@@ -1,6 +1,5 @@
+ use std::io::Read;
+ use std::os::fd::{AsRawFd, BorrowedFd, RawFd};
+-use std::collections::BTreeMap;
+ use std::sync::atomic::{AtomicU32, Ordering};
+ use std::sync::{Arc, Mutex};
+ use std::thread;
+@@ -20,6 +19,7 @@ use vm_memory::{GuestAddress, GuestMemoryMmap};
+ 
+ use super::super::descriptor_utils::{Reader, Writer};
+ use super::super::{DeviceQueue, GpuError, Queue as VirtQueue};
++use super::presents::Presents;
+ use super::protocol::{
+     virtio_gpu_ctrl_hdr, virtio_gpu_mem_entry, GpuCommand, GpuResponse, VirtioGpuResult,
+ };
+@@ -32,6 +32,20 @@ use crate::virtio::{InterruptTransport, VirtioShmRegion};
+ use krun_display::DisplayBackend;
+ use krun_display::Rect;
+ 
++struct PresentDescriptor {
++    queue: Arc<Mutex<VirtQueue>>,
++    index: u16,
++    len: u32,
++}
++
++impl PresentDescriptor {
++    fn complete(&self, mem: &GuestMemoryMmap) {
++        if let Err(e) = self.queue.lock().unwrap().add_used(mem, self.index, self.len) {
++            error!("failed to add used elements to the queue: {e:?}");
++        }
++    }
++}
++
+ pub struct Worker {
+     control_evt: EventFd,
+     control_queue: Arc<Mutex<VirtQueue>>,
+@@ -48,9 +62,7 @@ pub struct Worker {
+     displays: Box<[DisplayInfo]>,
+     display_backend: DisplayBackend<'static>,
+     events: Arc<AtomicU32>,
+-    /// Fenced flushes waiting for their frame to be on the screen: the descriptor and the length
+-    /// of its response, by scanout.
+-    presents: BTreeMap<u32, (u16, u32)>,
++    presents: Presents<PresentDescriptor>,
+ }
+ 
+ /// VIRTIO_GPU_EVENT_DISPLAY: the guest should ask for the displays again.
+@@ -98,7 +110,7 @@ impl Worker {
+             displays,
+             display_backend,
+             events,
+-            presents: BTreeMap::new(),
++            presents: Presents::new(),
+         }
+     }
+ 
+@@ -162,13 +174,7 @@ impl Worker {
+             if let (true, Some(fd)) = (presented, present_fd) {
+                 Self::drain(fd);
+                 let shown = virtio_gpu.take_presented();
+-                let mut used = false;
+-                for scanout in 0..u32::BITS {
+-                    if shown & (1 << scanout) != 0 {
+-                        used |= self.complete_present(scanout);
+-                    }
+-                }
+-                if used {
++                if self.presents.release(shown, |desc| desc.complete(&self.mem)) {
+                     if let Err(e) = self.interrupt.try_signal_used_queue() {
+                         error!("Error signaling queue: {e:?}");
+                     }
+@@ -189,17 +195,6 @@ impl Worker {
+         }
+     }
+ 
+-    /// Returns a held flush to the guest, which signals its fence. True if there was one.
+-    fn complete_present(&mut self, scanout: u32) -> bool {
+-        let Some((index, len)) = self.presents.remove(&scanout) else {
+-            return false;
+-        };
+-        if let Err(e) = self.control_queue.lock().unwrap().add_used(&self.mem, index, len) {
+-            error!("failed to add used elements to the queue: {e:?}");
+-        }
+-        true
+-    }
+-
+     fn drain(fd: RawFd) {
+         let mut buf = [0u8; 64];
+         // SAFETY: reads into a local buffer from a descriptor poll says is readable.
+@@ -495,7 +490,7 @@ impl Worker {
+                 let mut gpu_cmd = None;
+                 let mut ctrl_hdr = None;
+                 let mut len = 0;
+-                let mut pending_present = None;
++                let mut pending_present = 0;
+ 
+                 match GpuCommand::decode(&mut reader) {
+                     Ok((hdr, cmd)) => {
+@@ -520,7 +515,7 @@ impl Worker {
+                 // waiting to be shown, its fence is answered at once. Rutabaga has no
+                 // timeline for it with only Venus, and would refuse to create one.
+                 let mut answer_now =
+-                    pending_present.is_none() && matches!(gpu_cmd, Some(GpuCommand::ResourceFlush(_)));
++                    pending_present == 0 && matches!(gpu_cmd, Some(GpuCommand::ResourceFlush(_)));
+ 
+                 if writer.available_bytes() != 0 {
+                     let mut fence_id = 0;
+@@ -536,8 +531,8 @@ impl Worker {
+                             ring_idx = ctrl_hdr.ring_idx;
+ 
+                             // A flush whose frame is not on the screen yet is answered when it
+-                            // is (complete_present), not through rutabaga.
+-                            if pending_present.is_none() && !answer_now {
++                            // is, not through rutabaga.
++                            if pending_present == 0 && !answer_now {
+                                 let fence = RutabagaFence {
+                                     flags,
+                                     fence_id,
+@@ -564,12 +559,7 @@ impl Worker {
+                         Err(e) => debug!("ctrl queue response encode error: {e:?}"),
+                     }
+ 
+-                    if let (true, Some(scanout)) =
+-                        (flags & VIRTIO_GPU_FLAG_FENCE != 0, pending_present)
+-                    {
+-                        // A newer frame replaces the one still waiting; let that flush go.
+-                        used_any |= self.complete_present(scanout);
+-                        self.presents.insert(scanout, (head.index, len));
++                    if pending_present != 0 && flags & VIRTIO_GPU_FLAG_FENCE != 0 {
+                         add_to_queue = false;
+                     } else if flags & VIRTIO_GPU_FLAG_FENCE != 0 && !answer_now {
+                         let ring = match flags & VIRTIO_GPU_FLAG_INFO_RING_IDX {
+@@ -581,6 +571,15 @@ impl Worker {
+                     }
+                 }
+ 
++                if pending_present != 0 {
++                    let desc = (!add_to_queue).then(|| PresentDescriptor {
++                        queue: control_queue.clone(),
++                        index: head.index,
++                        len,
++                    });
++                    used_any |= self.presents.submit(pending_present, desc, |d| d.complete(&mem));
++                }
++
+                 if add_to_queue {
+                     if let Err(e) = control_queue
+                         .lock()

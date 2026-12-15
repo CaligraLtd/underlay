@@ -101,6 +101,10 @@ impl Agent {
         log::info!("agent: connected, protocol {version}");
         *self.version.lock().unwrap() = version;
         *self.stream.lock().unwrap() = Some(s.try_clone()?);
+        crate::lan::activate(version);
+        if version >= 10 && self.forward.lock().unwrap().is_some() {
+            self.bridge(underlay_proto::Bridge::new("forward-v1", Vec::new()));
+        }
         self.set_time();
         let notches: Vec<Notch> = self.notches.lock().unwrap().values().copied().collect();
         for n in notches.into_iter().filter(|_| version >= 2) {
@@ -197,6 +201,9 @@ impl Agent {
 
     /// From the app, for the guest's agent, as it is.
     pub fn bridge(&self, b: underlay_proto::Bridge) {
+        if b.topic == "network-ready" && let Some(f) = self.forward.lock().unwrap().as_ref() {
+            f.restarted();
+        }
         if *self.version.lock().unwrap() >= 9 {
             self.send(Msg::Bridge(b));
         }

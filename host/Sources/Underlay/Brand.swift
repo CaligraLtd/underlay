@@ -1,7 +1,7 @@
-// How Underlay looks: ink, and Arch's blue as the one lit colour. The app
-// icon (dist/icon/icon.swift) is Arch's logo as a solid object with a
-// white Apple in front of it; outside the bundle, where there is no icon,
-// the mark is a pale sheet with a lit one under it.
+// How Underlay looks: ink, and one lit blue. The app icon
+// (dist/icon/icon.swift) is Tux with a white Apple in front of him;
+// outside the bundle, where there is no icon, the mark is a pale sheet
+// with a lit one under it.
 import AppKit
 import SwiftUI
 
@@ -27,12 +27,12 @@ enum Brand {
         Bundle.main.url(forResource: "AppIcon", withExtension: "icns").flatMap { NSImage(contentsOf: $0) }
     }
 
-    /// The mark for the menu bar, as a template image: Arch's logo from
+    /// The mark for the menu bar, as a template image: Tux's outline from
     /// the bundle, or the two sheets, the upper one solid and the lower
     /// one an outline.
     static func menuBarImage() -> NSImage {
         if let url = Bundle.main.url(forResource: "logo", withExtension: "svg"), let logo = NSImage(contentsOf: url) {
-            logo.size = NSSize(width: 17, height: 17)
+            logo.size = NSSize(width: 17 * logo.size.width / max(1, logo.size.height), height: 17)
             logo.isTemplate = true
             return logo
         }

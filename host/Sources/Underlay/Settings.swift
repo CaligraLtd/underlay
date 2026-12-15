@@ -1,28 +1,43 @@
-// The settings window: the machine (processors, memory, disk), what the Mac
-// shares with Linux (folders, the clipboard), what Linux follows the Mac in,
-// the keys and permissions, and the logs. It is a window of macOS's side:
-// the guest's screens are put away while it shows (App.showSettings).
+// The settings' pages, which the library shows (Library.swift): a
+// machine's own (processors, memory, disk; what the Mac shares with it)
+// under that machine, and the app's (displays, what Linux follows the Mac
+// in, the keys and permissions, the logs) under Settings.
 import AppKit
 import AVFoundation
+import Hypervisor
 import SwiftUI
 
 /// What the guest was started with, to say when a change waits for a restart.
 struct MachineSettings: Equatable {
     var cpus = Bundled.cpus
     var memoryMiB = Bundled.memoryMiB
-    var nested = Bundled.nested
     var diskBytes = Bundled.diskBytes
-    var shares = Config.shares
+    var nested = Machines.current.startNested
+    var bridgeInterface = Machines.current.bridgeInterface
+    var shares = Machines.current.shares
+    var forwardPorts = Config.forwardPorts
+    var openOnMac = Config.openOnMac
+    var appIDs = MacApps.ids
 }
 
 final class SettingsModel: ObservableObject {
     private let d = UserDefaults.standard
 
-    @Published var cpus: Double { didSet { Machines.update { $0.cpus = Int(cpus) } } }
-    @Published var memoryGB: Double { didSet { Machines.update { $0.memoryMiB = Int(memoryGB) * 1024 } } }
-    @Published var nested: Bool { didSet { Machines.update { $0.nested = nested } } }
-    @Published var diskGB: Int { didSet { Machines.update { $0.diskGiB = diskGB } } }
-    @Published var shares: [SharedFolder] { didSet { Config.shares = shares } }
+    // Edits are always addressed to this machine, even if a different
+    // guest is running or selection changes while a sheet is open.
+    private(set) var target: Machine
+    private var restoring = false
+    static let canNest: Bool = {
+        var supported = false
+        return hv_vm_config_get_el2_supported(&supported) == HV_SUCCESS && supported
+    }()
+    @Published var bridges = LAN.available
+    @Published var bridgeInterface: String? { didSet { edit { $0.bridgeInterface = bridgeInterface } } }
+    @Published var nested: Bool { didSet { edit { $0.nested = nested } } }
+    @Published var cpus: Double { didSet { edit { $0.cpus = Int(cpus) } } }
+    @Published var memoryGB: Double { didSet { edit { $0.memoryMiB = Int(memoryGB) * 1024 } } }
+    @Published var diskGB: Int { didSet { edit { $0.diskGiB = diskGB } } }
+    @Published var shares: [SharedFolder] { didSet { edit { $0.shares = shares } } }
     @Published var clipToLinux: Bool { didSet { Config.clipboardToLinux = clipToLinux } }
     @Published var clipToMac: Bool { didSet { Config.clipboardToMac = clipToMac } }
     @Published var forwardPorts: Bool { didSet { Config.forwardPorts = forwardPorts } }
@@ -36,34 +51,63 @@ final class SettingsModel: ObservableObject {
     @Published var followTimeZone: Bool { didSet { d.set(followTimeZone, forKey: "followTimeZone"); onPrefs() } }
     @Published var followScrolling: Bool { didSet { d.set(followScrolling, forKey: "followScrolling"); onPrefs() } }
     @Published var guestSleepsMac: Bool { didSet { d.set(guestSleepsMac, forKey: "guestSleepsMac") } }
+    @Published var edgeBar: Bool { didSet { d.set(edgeBar, forKey: "edgeBar") } }
     @Published var hud: Bool { didSet { d.set(hud, forKey: "hud"); onHUD() } }
     @Published var startAtLogin: Bool { didSet { if startAtLogin != Config.startAtLogin { Config.startAtLogin = startAtLogin } } }
 
     @Published var keysAllowed = Permissions.keys
     @Published var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
-    @Published var diskUsed = Config.diskUsedBytes
+    @Published var diskUsed: UInt64
     /// What the running guest has; nil when none runs.
     @Published var booted: MachineSettings?
-    @Published var tab = 0
     /// The displays connected now; whose each is, is kept by Screens.
-    @Published var displays = Screens.connected()
+    @Published var displays: [ConnectedDisplay]
+    /// As the app's settings have them, for every machine without its own.
+    @Published var defaultDisplays = Screens.connected(defaults: true)
+    /// The machine has displays of its own.
+    @Published var ownDisplays: Bool
     @Published var newDisplayOwner = Screens.newOwner { didSet { Screens.newOwner = newDisplayOwner } }
     var onDisplays: () -> Void = {}
 
-    func give(_ display: String, to owner: Owner) {
-        Screens.setOwner(owner, of: display)
-        displays = Screens.connected()
+    /// A display to the other system: for this machine, or for all of
+    /// them (`defaults`), which this one follows unless it has its own.
+    func give(_ display: String, to owner: Owner, defaults: Bool) {
+        if defaults {
+            Screens.setDefaultOwner(owner, of: display)
+        } else {
+            guard ownDisplays else { return }
+            edit { $0.displays?[display] = owner.rawValue }
+        }
+        changedDisplays()
+    }
+
+    /// The machine takes displays of its own, starting from how they are
+    /// now, or goes back to the app's.
+    func setOwnDisplays(_ on: Bool) {
+        guard on != ownDisplays else { return }
+        edit { m in
+            m.displays = on ? Dictionary(uniqueKeysWithValues: displays.map { ($0.id, $0.owner.rawValue) }) : nil
+        }
+        ownDisplays = target.displays != nil
+        changedDisplays()
+    }
+
+    private func changedDisplays() {
+        displays = Screens.connected(machine: target)
+        defaultDisplays = Screens.connected(defaults: true)
         onDisplays()
     }
 
     /// A cable in or out while the page shows.
     func refreshDisplays() {
-        let now = Screens.connected()
-        if now.map(\.id) != displays.map(\.id) || now.map(\.owner) != displays.map(\.owner)
-            || now.map(\.screen.frame) != displays.map(\.screen.frame) { displays = now }
+        func same(_ a: [ConnectedDisplay], _ b: [ConnectedDisplay]) -> Bool {
+            a.map(\.id) == b.map(\.id) && a.map(\.owner) == b.map(\.owner) && a.map(\.screen.frame) == b.map(\.screen.frame)
+        }
+        let now = Screens.connected(machine: target.id == Machines.current.id ? Machines.current : target)
+        if !same(now, displays) { displays = now }
+        let all = Screens.connected(defaults: true)
+        if !same(all, defaultDisplays) { defaultDisplays = all }
     }
-    @Published var machines = Machines.all
-    let current = Machines.current.id
 
     let minDiskGB: Int
     let maxCPUs = ProcessInfo.processInfo.activeProcessorCount
@@ -73,20 +117,40 @@ final class SettingsModel: ObservableObject {
     var onHUD: () -> Void = {}
     var onRestart: () -> Void = {}
     var onLogs: () -> Void = {}
-    /// Shut the running machine down and open the app on this one.
-    var onOpen: (Machine) -> Void = { _ in }
 
-    init() {
+    private func edit(_ change: (inout Machine) -> Void) {
+        guard !restoring else { return }
+        do {
+            target = try Machines.edit(target.id, change)
+        } catch {
+            restoring = true
+            cpus = Double(target.effectiveCPUs)
+            memoryGB = Double(max(1, target.effectiveMemoryMiB / 1024))
+            diskGB = max(target.effectiveDiskGB, minDiskGB)
+            bridgeInterface = target.bridgeInterface
+            nested = target.startNested
+            shares = target.shares
+            restoring = false
+            DispatchQueue.main.async { Ask.failed("Couldn’t save machine settings", error) }
+        }
+    }
+
+    init(target: Machine = Machines.current) {
+        self.target = target
+        ownDisplays = target.displays != nil
+        displays = Screens.connected(machine: target)
+        diskUsed = target.diskUsedBytes
         let flag = { (key: String, value: Bool) in UserDefaults.standard.object(forKey: key) as? Bool ?? value }
-        cpus = Double(Bundled.cpus)
-        memoryGB = Double(max(1, Bundled.memoryMiB / 1024))
-        nested = Bundled.nested
-        let disk = Int(Bundled.diskBytes >> 30)
-        let size = (try? FileManager.default.attributesOfItem(atPath: Bundled.disk.path)[.size] as? NSNumber)?.intValue ?? 0
+        cpus = Double(target.effectiveCPUs)
+        memoryGB = Double(max(1, target.effectiveMemoryMiB / 1024))
+        let disk = target.effectiveDiskGB
+        let size = (try? FileManager.default.attributesOfItem(atPath: target.disk.path)[.size] as? NSNumber)?.intValue ?? 0
         // The disk only grows: never offer less than it is.
         minDiskGB = max(16, (size + (1 << 30) - 1) >> 30)
         diskGB = max(disk, minDiskGB)
-        shares = Config.shares
+        bridgeInterface = target.bridgeInterface
+        nested = target.startNested
+        shares = target.shares
         clipToLinux = Config.clipboardToLinux
         clipToMac = Config.clipboardToMac
         forwardPorts = Config.forwardPorts
@@ -95,11 +159,14 @@ final class SettingsModel: ObservableObject {
         followScrolling = flag("followScrolling", true)
         guestSleepsMac = SleepWatch.guestSleepsMac
         hud = d.bool(forKey: "hud")
+        edgeBar = flag("edgeBar", true)
         startAtLogin = Config.startAtLogin
     }
 
     var machine: MachineSettings {
-        MachineSettings(cpus: Int(cpus), memoryMiB: Int(memoryGB) * 1024, nested: nested, diskBytes: UInt64(diskGB) << 30, shares: shares)
+        MachineSettings(cpus: Int(cpus), memoryMiB: Int(memoryGB) * 1024, diskBytes: UInt64(diskGB) << 30,
+                        nested: nested, bridgeInterface: bridgeInterface, shares: shares, forwardPorts: forwardPorts,
+                        openOnMac: openOnMac, appIDs: MacApps.ids)
     }
 
     var needsRestart: Bool { booted.map { $0 != machine } ?? false }
@@ -108,74 +175,17 @@ final class SettingsModel: ObservableObject {
     /// setting a published value redraws the window whether or not it
     /// differs.
     func refresh() {
-        if tab == 6 { refreshDisplays() }
+        refreshDisplays()
+        let currentBridges = LAN.available
+        if bridges != currentBridges { bridges = currentBridges }
         let keys = Permissions.keys
         if keys != keysAllowed { keysAllowed = keys }
         let mic = AVCaptureDevice.authorizationStatus(for: .audio)
         if mic != microphone { microphone = mic }
-        let used = Config.diskUsedBytes
+        let used = target.diskUsedBytes
         if used != diskUsed { diskUsed = used }
         let h = d.bool(forKey: "hud")
         if h != hud { hud = h }
-        let all = Machines.all
-        if all != machines { machines = all }
-    }
-
-    private func ask(_ title: String, _ text: String, field: String? = nil, button: String, destructive: Bool = false) -> String? {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = text
-        alert.addButton(withTitle: button).hasDestructiveAction = destructive
-        alert.addButton(withTitle: "Cancel")
-        let input = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
-        if let field {
-            input.stringValue = field
-            alert.accessoryView = input
-            alert.window.initialFirstResponder = input
-        }
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        return input.stringValue
-    }
-
-    private func failed(_ what: String, _ error: Error) {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = what
-        alert.informativeText = error.localizedDescription
-        alert.runModal()
-    }
-
-    func newMachine() {
-        guard let name = ask("New Linux machine", "A separate installation with its own disk, account and desktop. It is set up when it first starts.",
-                             field: Machines.name(free: "Linux", among: machines.map(\.name)), button: "Create") else { return }
-        let m = Machines.create(name: name)
-        machines = Machines.all
-        open(m)
-    }
-
-    func rename(_ m: Machine) {
-        guard let name = ask("Rename \(m.name)", "Only the name the app shows; Linux keeps its host name.", field: m.name, button: "Rename") else { return }
-        Machines.rename(m.id, to: name)
-        machines = Machines.all
-    }
-
-    func duplicate(_ m: Machine) {
-        do { _ = try Machines.duplicate(m.id) } catch { failed("\(m.name) was not copied", error) }
-        machines = Machines.all
-    }
-
-    func delete(_ m: Machine) {
-        guard ask("Delete \(m.name)?", "Its disk, \(Config.gigabytes(m.diskUsedBytes)) on the Mac, and everything in it are removed for good.",
-                  button: "Delete", destructive: true) != nil else { return }
-        do { try Machines.delete(m.id) } catch { failed("\(m.name) was not deleted", error) }
-        machines = Machines.all
-    }
-
-    func open(_ m: Machine) {
-        let running = machines.first { $0.id == current }?.name ?? "Linux"
-        let text = booted == nil ? "Underlay opens again on \(m.name)." : "\(running) shuts down first, then Underlay opens again on \(m.name)."
-        guard ask("Open \(m.name)?", text, button: "Open") != nil else { return }
-        onOpen(m)
     }
 
     func addApp(in window: NSWindow?) {
@@ -202,78 +212,49 @@ final class SettingsModel: ObservableObject {
         panel.message = "Choose folders for Linux to see under /mnt/mac."
         let add = { [weak self] (r: NSApplication.ModalResponse) in
             guard r == .OK, let self else { return }
-            for url in panel.urls { Config.share(url, readOnly: false) }
-            self.shares = Config.shares
+            self.shares = SharedFolder.adding(panel.urls, to: self.shares)
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: add) } else { add(panel.runModal()) }
     }
 }
 
-private struct RestartNote: View {
+struct RestartNote: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
         if model.needsRestart {
-            Section {
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text("Changes apply at the next start")
-                        Text("Linux is running with the earlier settings.").font(.callout).foregroundStyle(.secondary)
-                    }
+            Card {
+                HStack(spacing: 12) {
+                    Image(systemName: "arrow.clockwise").foregroundStyle(Theme.accent)
+                    Text("Restart Linux to apply saved changes.").font(.system(size: 13))
                     Spacer()
-                    Button("Restart Linux") { model.onRestart() }
-                }
+                    Button("Restart Linux…") {
+                        if Ask.text("Restart Linux?", "Save any open work in Linux first.", button: "Restart") != nil {
+                            model.onRestart()
+                        }
+                    }.ubutton(.secondary, .small)
+                }.padding(12)
             }
         }
     }
 }
 
-private struct MachinesTab: View {
+struct MachineTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
         Form {
             Section {
-                ForEach(model.machines) { m in
-                    HStack {
-                        Image(systemName: m.id == model.current ? "desktopcomputer" : "externaldrive")
-                            .frame(width: 22).foregroundStyle(m.id == model.current ? Brand.accent : .secondary)
-                        VStack(alignment: .leading) {
-                            Text(m.name)
-                            Text(m.id == model.current ? "Open now · \(Config.gigabytes(m.diskUsedBytes)) on the Mac"
-                                 : m.installed ? "\(Config.gigabytes(m.diskUsedBytes)) on the Mac" : "Not set up yet")
-                                .font(.callout).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        if m.id != model.current { Button("Open") { model.open(m) } }
-                        Menu {
-                            Button("Rename…") { model.rename(m) }
-                            Button("Duplicate") { model.duplicate(m) }.disabled(m.id == model.current)
-                            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([m.installed ? m.disk : m.folder]) }
-                            Divider()
-                            Button("Delete…", role: .destructive) { model.delete(m) }.disabled(m.id == model.current)
-                        } label: { Image(systemName: "ellipsis.circle") }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                if model.target.installed {
+                    let m = model.target
+                    LabeledContent {
+                        Text(m.summary)
+                    } label: {
+                        Text("System")
+                        Text(m.direct ? "Runs on Underlay's kernel, which the app keeps current."
+                             : "Underlay's kernel and packages come with the app. pacman -Syu installs them.")
                     }
                 }
-                Button("New Machine…") { model.newMachine() }
-            } header: {
-                Text("Linux machines")
-            } footer: {
-                Text("Each machine is an installation of its own. One is open at a time. A copy shares its disk's contents with the original until either changes them, so it takes no room at first; the machine that is open cannot be copied or deleted.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-    }
-}
-
-private struct MachineTab: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        Form {
-            Section(model.machines.first { $0.id == model.current }?.name ?? "Linux") {
                 LabeledContent {
                     Slider(value: $model.cpus, in: 1...Double(model.maxCPUs), step: 1).frame(width: 190)
                     Text("\(Int(model.cpus))").monospacedDigit().frame(width: 44, alignment: .trailing)
@@ -286,30 +267,53 @@ private struct MachineTab: View {
                     Text("\(Int(model.memoryGB)) GB").monospacedDigit().frame(width: 44, alignment: .trailing)
                 } label: {
                     Text("Memory")
-                    Text("Of \(model.maxMemoryGB) GB. Linux takes it as it needs it.")
+                    Text("Of \(model.maxMemoryGB) GB on this Mac. Linux takes memory only as it needs it.")
                 }
                 LabeledContent {
                     Stepper("\(model.diskGB) GB", value: $model.diskGB, in: model.minDiskGB...4096, step: 16)
                 } label: {
                     Text("Disk")
-                    Text("\(Config.gigabytes(model.diskUsed)) used on the Mac. It can grow, not shrink.")
+                    Text("\(Config.gigabytes(model.diskUsed)) used on the Mac. The disk grows as Linux stores data.")
                 }
-            }
-            if Bundled.nestedSupported {
-                Section {
+                if !model.bridges.isEmpty || model.bridgeInterface != nil {
+                    Picker("Network", selection: $model.bridgeInterface) {
+                        Text("Shared with the Mac").tag(nil as String?)
+                        ForEach(model.bridges.keys.sorted(), id: \.self) { nic in
+                            Text("Bridged via \(nic)").tag(Optional(nic))
+                        }
+                        if let nic = model.bridgeInterface, model.bridges[nic] == nil {
+                            Text("\(nic) unavailable").tag(Optional(nic))
+                        }
+                    }
+                    if let nic = model.bridgeInterface {
+                        Text(model.bridges[nic] == nil
+                             ? "Switch to the shared network or start the bridge before starting Linux."
+                             : "Linux joins the local network directly. Other devices can reach its services. Requires the updated Linux agent. Localhost forwarding is off.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                if model.target.direct && (SettingsModel.canNest || model.nested) {
                     Toggle(isOn: $model.nested) {
-                        Text("Virtual machines in Linux")
-                        Text("Linux can run virtual machines of its own, with KVM.")
+                        Text("Nested virtualization")
+                        Text(SettingsModel.canNest
+                             ? "Run virtual machines inside Linux with KVM. This can slow down the guest."
+                             : "Turn this off to start Linux on this Mac.")
                     }
                 }
             }
-            EncryptionSection(model: model)
-            Section {
-                Toggle("Open Underlay when I log in", isOn: $model.startAtLogin)
+            // Arch's alone so far: the others start without the
+            // initramfs that asks for the key.
+            if !model.target.direct {
+                if model.target.id == Machines.current.id {
+                    EncryptionSection(model: model)
+                } else {
+                    Section("Encryption") {
+                        Text("Start this machine to manage encryption.").foregroundStyle(.secondary)
+                    }
+                }
             }
-            RestartNote(model: model)
         }
-        .formStyle(.grouped)
+        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }
 
@@ -327,15 +331,15 @@ private struct EncryptionSection: View {
         Section("Encryption") {
             switch lock.state {
             case .unknown:
-                Text("Linux says what its disk is once it has started.").foregroundStyle(.secondary)
+                Text("Available while Linux is running.").foregroundStyle(.secondary)
             case .plain:
                 LabeledContent {
                     Button("Encrypt…") { asking = true }.disabled(room > DiskLock.roomFree)
                 } label: {
                     Text("The disk is not encrypted")
                     Text(room > DiskLock.roomFree
-                        ? "Encrypting writes the whole disk once: the Mac needs \(Config.gigabytes(UInt64(room))) free for it, and gets back what Linux does not use."
-                        : "Encrypted, it opens with Touch ID on this Mac, or with a passphrase anywhere.")
+                        ? "Encryption rewrites the whole disk once and needs \(Config.gigabytes(UInt64(room))) free on the Mac while it runs."
+                        : "An encrypted disk opens with Touch ID on this Mac, or with its passphrase.")
                 }
             case .preparing:
                 LabeledContent { ProgressView().controlSize(.small) } label: { Text("Getting Linux ready to encrypt…") }
@@ -343,15 +347,15 @@ private struct EncryptionSection: View {
                 LabeledContent {
                     Button("Restart Linux") { model.onRestart() }
                 } label: {
-                    Text("The disk is encrypted at the next start")
-                    Text("About a minute for each 50 GB of disk. Linux starts when it is done.")
+                    Text("The disk will be encrypted at the next start")
+                    Text("Takes about a minute per 50 GB. Linux starts when it's done.")
                 }
             case .encrypting(let percent):
                 LabeledContent {
                     ProgressView(value: Double(percent), total: 100).frame(width: 190)
                 } label: {
                     Text("Encrypting, \(percent)%")
-                    Text("Linux starts when it is done. Switched off part way, it goes on at the next start.")
+                    Text("Linux starts when it's done. If interrupted, encryption continues at the next start.")
                 }
             case .encrypted:
                 LabeledContent {
@@ -359,8 +363,8 @@ private struct EncryptionSection: View {
                 } label: {
                     Text("The disk is encrypted")
                     Text(lock.hasKey
-                        ? "This Mac's keychain opens it after Touch ID. Without that, and on any other computer, the passphrase does."
-                        : "This Mac has no key for it: the passphrase is asked for at each start.")
+                        ? "Opens with Touch ID on this Mac. Without Touch ID, or on another Mac, use the passphrase."
+                        : "This Mac has no key for it, so the passphrase is needed at each start.")
                 }
             case .failed(let why):
                 LabeledContent {
@@ -373,8 +377,8 @@ private struct EncryptionSection: View {
         }
         .sheet(isPresented: $asking) {
             VStack(alignment: .leading, spacing: 12) {
-                Text("A passphrase for Linux's disk").font(.headline)
-                Text("It opens the disk when Touch ID or this Mac is not there to. Nothing can recover it: without it and without this Mac's key, what is on the disk is gone.")
+                Text("Choose a passphrase for the disk").font(.headline)
+                Text("You need it when Touch ID isn't available or on another Mac. It can't be recovered: without it or this Mac's key, the disk's contents are lost.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 SecureField("Passphrase", text: $first)
                 SecureField("Again", text: $second)
@@ -394,14 +398,15 @@ private struct EncryptionSection: View {
     }
 }
 
-private struct SharingTab: View {
+struct SharingTab: View {
+    @StateObject private var mounts = ShareMounts()
     @ObservedObject var model: SettingsModel
 
     var body: some View {
         Form {
             Section {
                 if model.shares.isEmpty {
-                    Text("No folders are shared. Linux sees nothing of the Mac's files.").foregroundStyle(.secondary)
+                    Text("Choose which folders on this Mac Linux can access.").foregroundStyle(.secondary)
                 }
                 ForEach($model.shares) { $share in
                     HStack {
@@ -409,43 +414,79 @@ private struct SharingTab: View {
                         VStack(alignment: .leading) {
                             Text((share.path as NSString).abbreviatingWithTildeInPath)
                             Text("/mnt/mac/\(share.name)").font(.callout.monospaced()).foregroundStyle(.secondary)
+                            if let text = mounts.description(share, booted: model.booted?.shares) {
+                                Text(text).font(.callout).foregroundStyle(.secondary)
+                            }
                         }
                         Spacer()
-                        Picker("", selection: $share.readOnly) {
+                        Picker("Access to \(share.name)", selection: $share.readOnly) {
                             Text("Read and write").tag(false)
                             Text("Read only").tag(true)
                         }
                         .labelsHidden().frame(width: 140)
                         Button {
-                            model.shares.removeAll { $0.path == share.path }
+                            let path = share.path
+                            model.shares.removeAll { $0.path == path }
                         } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless).help("Stop sharing this folder")
                     }
                 }
-                Button("Add Folder…") { model.addFolder(in: NSApp.keyWindow) }
+                ForEach(model.booted?.shares ?? []) { old in
+                    if !model.shares.contains(where: { $0.path == old.path && $0.name == old.name }) {
+                        VStack(alignment: .leading) {
+                            Text((old.path as NSString).abbreviatingWithTildeInPath)
+                            Text(old.readOnly ? "Read access ends on restart" : "Read and write access ends on restart")
+                                .font(.callout).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                HStack {
+                    Button("Add Folder…") { model.addFolder(in: NSApp.keyWindow) }
+                    if mounts.retrying {
+                        ProgressView().controlSize(.small)
+                        Text("Mounting…")
+                    } else if model.shares == model.booted?.shares, mounts.states.values.contains(.missing) {
+                        Button("Retry Missing Mounts") { mounts.request(retry: true) }
+                    }
+                }
             } header: {
-                Text("Folders")
+                Text("Shared folders")
             } footer: {
-                Text("Files in a shared folder belong to your account in Linux, and anyone there can use them as you can on the Mac. macOS may ask before Linux first reads Desktop, Documents or Downloads.")
+                Text("Folders appear under /mnt/mac. Changes take effect at the next start. Until then, Linux keeps its current access.")
                     .font(.callout).foregroundStyle(.secondary)
             }
+            USBSection(socket: model.booted != nil && model.target.id == Machines.current.id ? Bundled.usbSocket : nil)
+        }
+        .formStyle(.grouped).scrollContentBackground(.hidden)
+        .task(id: [model.target.id] + (model.booted?.shares.map(\.name) ?? [])) {
+            await mounts.observe(model.booted?.shares ?? [])
+        }
+    }
+}
+
+/// These preferences are shared across machines.
+struct IntegrationsTab: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Form {
             Section("Clipboard") {
-                Toggle("What I copy on the Mac can be pasted in Linux", isOn: $model.clipToLinux)
-                Toggle("What I copy in Linux can be pasted on the Mac", isOn: $model.clipToMac)
+                Toggle("Copy on the Mac, paste in Linux", isOn: $model.clipToLinux)
+                Toggle("Copy in Linux, paste on the Mac", isOn: $model.clipToMac)
             }
             Section {
-                Toggle("Servers in Linux answer at localhost on the Mac", isOn: $model.forwardPorts)
-                Toggle("Linux can open web addresses and show shared files on the Mac", isOn: $model.openOnMac)
+                Toggle("Forward Linux servers to localhost", isOn: $model.forwardPorts)
+                Toggle("Let Linux open links and files on the Mac", isOn: $model.openOnMac)
             } header: {
                 Text("Network and Finder")
             } footer: {
-                Text("A program listening on a port in Linux (1024 and up) is reached at localhost and the same port on this Mac, and from nowhere else. In Linux, mac-open opens a web address in the Mac's browser or shows a file from a shared folder in the Finder. Both apply at the next start of Linux.")
+                Text("Servers on port 1024 and above in Linux are reachable at localhost on this Mac. In Linux, mac-open opens links in your Mac browser and shows shared files in Finder. Takes effect at the next start.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             if model.openOnMac {
                 Section {
                     if model.macApps.isEmpty {
-                        Text("None. Linux can open no application on the Mac.").foregroundStyle(.secondary)
+                        Text("No Mac apps added.").foregroundStyle(.secondary)
                     }
                     ForEach(model.macApps) { app in
                         HStack {
@@ -456,31 +497,31 @@ private struct SharingTab: View {
                                 MacApps.remove(app.id)
                                 model.macApps = MacApps.all
                             } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.borderless).help("Take this application off the list")
+                            .buttonStyle(.borderless).help("Remove")
                         }
                     }
-                    Button("Add Application…") { model.addApp(in: NSApp.keyWindow) }
+                    Button("Add App…") { model.addApp(in: NSApp.keyWindow) }
                 } header: {
-                    Text("Mac applications")
+                    Text("Mac apps")
                 } footer: {
-                    Text("Each appears in Linux's launcher, and mac-open --app opens it or brings it to the front; ⌃⌥⌘H comes back to Linux. Links of an application's own kind opened in Linux go to it. Applies at the next start of Linux.")
+                    Text("Each appears in Linux's app launcher and opens on the Mac. ⌃⌥⌘H switches back. Takes effect at the next start.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
             Section {
                 Toggle(isOn: $model.noticesOnMac) {
-                    Text("Linux's notifications show on the Mac")
-                    Text("While Linux is out of sight. A click on one comes back to Linux.")
+                    Text("Show Linux notifications on the Mac")
+                    Text("While you're using the Mac. Click one to switch to Linux.")
                 }
                 Toggle(isOn: $model.mediaInLinux) {
-                    Text("What plays on the Mac shows in Linux")
-                    Text("Spotify and Music appear as a player there, for its media keys and panels. macOS asks once before Underlay may control each.")
+                    Text("Control Mac music from Linux")
+                    Text("Linux's media controls play and pause Spotify and Music. macOS asks for permission once for each app.")
                 }
                 Toggle(isOn: $model.touchID) {
-                    Text("Touch ID answers Linux's password prompts")
+                    Text("Use Touch ID for sudo, password prompts and the lock screen")
                     Text(Touch.available
-                        ? "For sudo and the prompts a desktop shows for system changes. Linux's password still works: dismiss the prompt, and it is asked for as before."
-                        : "This Mac has no Touch ID set up, so Linux goes on asking for its password.")
+                        ? "Covers sudo, system prompts and the lock screen. To type the password instead, dismiss the Touch ID prompt."
+                        : "Touch ID isn't set up on this Mac, so Linux asks for its password.")
                 }
                 .disabled(!Touch.available && !model.touchID)
             } header: {
@@ -493,7 +534,7 @@ private struct SharingTab: View {
                             Text("The underlay command")
                             Text(model.commandFailure ?? (model.commandInstalled
                                 ? "Installed at \(Bundled.commandLink.path)."
-                                : "Not installed. It is linked at \(Bundled.commandLink.path)."))
+                                : "Not installed. Installing creates a link at \(Bundled.commandLink.path)."))
                                 .font(.callout).foregroundStyle(model.commandFailure == nil ? Color.secondary : Color.red)
                         }
                         Spacer()
@@ -505,61 +546,78 @@ private struct SharingTab: View {
                 } header: {
                     Text("Terminal")
                 } footer: {
-                    Text("In the Mac's terminal, underlay opens a shell in the running Linux, and underlay followed by a command runs it there: with the terminal, or with pipes. From a shared folder it starts in the same folder.")
+                    Text("In Terminal on the Mac, underlay opens a shell in Linux and underlay COMMAND runs one command. Pipes work in both directions.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
-            RestartNote(model: model)
         }
-        .formStyle(.grouped)
+        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }
 
-private struct FollowsTab: View {
+struct FollowsTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
         Form {
             Section {
+                Toggle("Open Underlay when I log in", isOn: $model.startAtLogin)
+                Toggle(isOn: $model.edgeBar) {
+                    Text("Top bar in Linux")
+                    Text("Move the pointer to the top edge of the screen to show a bar for switching to the Mac.")
+                }
+            }
+            Section {
                 Toggle(isOn: $model.followTimeZone) {
                     Text("Time zone")
-                    Text("Linux's clock moves with the Mac's when you travel.")
+                    Text("Linux follows the Mac's time zone.")
                 }
                 Toggle(isOn: $model.followScrolling) {
                     Text("Scroll direction")
-                    Text("Natural scrolling as set in System Settings.")
+                    Text("Follow the Mac's scroll direction.")
                 }
                 Toggle(isOn: $model.guestSleepsMac) {
                     Text("Sleep")
-                    Text("Suspending in Linux puts the Mac to sleep. The Mac's own sleep always suspends Linux first.")
+                    Text("Suspending Linux also puts the Mac to sleep. When the Mac sleeps, Linux is always suspended.")
                 }
             } footer: {
-                Text("Battery, displays and the trackpad's size always come from the Mac.")
+                Text("Battery, displays and trackpad size always follow the Mac.")
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }
 
-/// Whose each connected display is. The arrangement is the one made in
-/// System Settings, drawn to scale; a display is given over by a click on
-/// it or by its row.
-private struct DisplaysTab: View {
+/// Whose each connected display is: for every machine (the app's
+/// settings), or for one, which follows those unless it has its own. The
+/// arrangement is the one made in System Settings, drawn to scale; a
+/// display is given over by a click on it or by its row.
+struct DisplaysTab: View {
     @ObservedObject var model: SettingsModel
+    /// The machine's page, not the app's.
+    var machine = false
+
+    private var displays: [ConnectedDisplay] { machine ? model.displays : model.defaultDisplays }
+    /// The machine's page while the machine follows the app's settings.
+    private var following: Bool { machine && !model.ownDisplays }
+
+    private func give(_ d: ConnectedDisplay, to owner: Owner) {
+        model.give(d.id, to: owner, defaults: !machine)
+    }
 
     private func arrangement(in size: CGSize) -> some View {
-        let frames = model.displays.map(\.screen.frame)
+        let frames = displays.map(\.screen.frame)
         let all = frames.reduce(frames.first ?? .zero) { $0.union($1) }
         let k = all.width > 0 && all.height > 0
             ? min((size.width - 24) / all.width, (size.height - 24) / all.height) : 1
         let ox = (size.width - all.width * k) / 2, oy = (size.height - all.height * k) / 2
         return ZStack(alignment: .topLeading) {
-            ForEach(model.displays) { d in
+            ForEach(displays) { d in
                 let f = d.screen.frame
                 let linux = d.owner == .linux
                 Button {
-                    model.give(d.id, to: d.owner.other)
+                    give(d, to: d.owner.other)
                 } label: {
                     VStack(spacing: 2) {
                         Text(d.name).font(.system(size: 11, weight: .medium)).lineLimit(1)
@@ -575,7 +633,7 @@ private struct DisplaysTab: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(!choice)
+                .disabled(!choice || following)
                 .accessibilityLabel("\(d.name), \(linux ? "Linux" : "macOS")")
                 .accessibilityHint("Gives the display to the other system")
                 // AppKit's y grows upwards from the main screen's bottom.
@@ -586,20 +644,30 @@ private struct DisplaysTab: View {
     }
 
     private func owner(_ d: ConnectedDisplay) -> Binding<Owner> {
-        Binding(get: { d.owner }, set: { model.give(d.id, to: $0) })
+        Binding(get: { d.owner }, set: { give(d, to: $0) })
     }
 
-    /// With one display there is nothing to choose: it is Linux's, and
-    /// the way to macOS is the key for that.
-    private var choice: Bool { model.displays.count > 1 }
+    /// With one display, switching systems takes over the same screen.
+    private var choice: Bool { displays.count > 1 }
 
     var body: some View {
         Form {
+            if machine {
+                Section {
+                    Toggle("Use the displays in Settings", isOn: Binding(get: { !model.ownDisplays },
+                                                                       set: { model.setOwnDisplays(!$0) }))
+                } footer: {
+                    Text(model.ownDisplays
+                         ? "This machine keeps its own choice of displays. Displays it has no choice for follow Settings."
+                         : "This machine shows on the displays chosen in Settings, as every machine does by default.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
             Section {
                 GeometryReader { g in arrangement(in: g.size) }
                     .frame(height: 170)
                     .listRowInsets(EdgeInsets())
-                if choice { ForEach(model.displays) { d in
+                if choice { ForEach(displays) { d in
                     Picker(selection: owner(d)) {
                         Text("Linux").tag(Owner.linux)
                         Text("macOS").tag(Owner.mac)
@@ -609,26 +677,30 @@ private struct DisplaysTab: View {
                         Text(verbatim: "\(m.width) × \(m.height)")
                     }
                     .pickerStyle(.segmented)
+                    .disabled(following)
                 } }
             } footer: {
                 Text(choice
-                     ? "With displays of both, the pointer goes from one system to the other at the edge between them, and the keys go with it. Displays are arranged in System Settings."
-                     : "One display is connected, and it shows Linux. With another connected, each can be given to Linux or left to macOS.")
+                     ? "When Linux and macOS each have a display, the pointer and keyboard move between them at the shared edge. Arrange displays in System Settings."
+                     : "Switch between Linux and macOS on this display. Connect another to use both side by side.")
                     .font(.callout).foregroundStyle(.secondary)
             }
-            Section {
-                Picker("A display connected for the first time goes to", selection: $model.newDisplayOwner) {
+            if !machine { Section {
+                Picker("New displays go to", selection: $model.newDisplayOwner) {
                     Text("Linux").tag(Owner.linux)
                     Text("macOS").tag(Owner.mac)
                 }
-                if choice { LabeledContent("The pointer's display to the other system") { Chord(key: "D") } }
-            }
+                if choice { LabeledContent("Hand this display to the other system") { Chord(key: "D") } }
+            } footer: {
+                Text("For every machine. A machine can keep its own on its Displays tab.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } }
         }
-        .formStyle(.grouped)
+        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }
 
-private struct KeysTab: View {
+struct KeysTab: View {
     @ObservedObject var model: SettingsModel
 
     private func key(_ chord: String, _ what: String) -> some View {
@@ -638,17 +710,17 @@ private struct KeysTab: View {
     var body: some View {
         Form {
             Section {
-                key("H", "Back to macOS, and back to Linux")
+                key("H", "Switch between Linux and the Mac")
                 key(",", "Settings")
                 key("S", "Suspend Linux")
                 key("R", "Restart Linux")
-                key("Q", "Shut Linux down and quit")
-                key("D", "The pointer's display to the other system")
-                key("F", "Frame rate and stutter")
+                key("Q", "Power off Linux")
+                key("D", "Hand this display to the other system")
+                key("F", "Show frame statistics")
             } header: {
-                Text("Keys that stay with Underlay")
+                Text("Underlay's shortcuts")
             } footer: {
-                Text("Every other key goes to Linux. Hold ⌃⌥⌘ for a moment to see this list over Linux.")
+                Text("All other shortcuts go to Linux. Hold ⌃⌥⌘ to see this list.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Section("Permissions") {
@@ -660,7 +732,7 @@ private struct KeysTab: View {
                     }
                 } label: {
                     Text("System shortcuts")
-                    Text("Sends ⌘Tab, ⌘Space and Mission Control's keys to Linux. macOS calls this Accessibility.")
+                    Text("Send ⌘Tab, ⌘Space and Mission Control keys to Linux. macOS lists this under Accessibility.")
                 }
                 LabeledContent {
                     switch model.microphone {
@@ -681,11 +753,11 @@ private struct KeysTab: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }
 
-private struct AdvancedTab: View {
+struct AdvancedTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
@@ -693,7 +765,7 @@ private struct AdvancedTab: View {
             Section {
                 Toggle(isOn: $model.hud) {
                     Text("Frame statistics")
-                    Text("Frame rate and stutter in a corner of the screen.")
+                    Text("Shows frame rate and dropped frames in a corner of the screen.")
                 }
             }
             Section {
@@ -701,7 +773,7 @@ private struct AdvancedTab: View {
                     Button("Show in Finder") { model.onLogs() }
                 } label: {
                     Text("Logs")
-                    Text("Linux's console and the virtual machine's own log.")
+                    Text("Linux's console and Underlay's own log.")
                 }
                 LabeledContent {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Bundled.disk]) }
@@ -711,127 +783,6 @@ private struct AdvancedTab: View {
                 }
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
-}
-
-/// The pages, in the order the sidebar lists them. The numbers are the ones
-/// `SettingsModel.tab` has always carried.
-private let pages: [(tab: Int, name: String, symbol: String)] = [
-    (0, "Machine", "cpu"),
-    (1, "Sharing", "folder"),
-    (6, "Displays", "display.2"),
-    (2, "Follows the Mac", "arrow.triangle.2.circlepath"),
-    (3, "Keys", "keyboard"),
-    (5, "Machines", "externaldrive"),
-    (4, "Advanced", "gearshape.2"),
-]
-
-private enum Layout {
-    static let sidebar: CGFloat = 190
-    static let page: CGFloat = 580
-    static let height: CGFloat = 540
-    static var size: NSSize { NSSize(width: sidebar + 1 + page, height: height) }
-}
-
-private struct SidebarRow: View {
-    let name: String
-    let symbol: String
-    let selected: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.white)
-                    .frame(width: 22, height: 22)
-                    .background(selected ? AnyShapeStyle(Color.white.opacity(0.22)) : AnyShapeStyle(Brand.lit),
-                                in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
-                Text(name).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8).frame(height: 32)
-            .foregroundStyle(selected ? Color.white : Color.primary)
-            .background(selected ? Brand.blue : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-}
-
-private struct SettingsView: View {
-    @ObservedObject var model: SettingsModel
-    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-
-    var body: some View {
-        // A sidebar of our own, each side at a fixed width. TabView's tabs
-        // fold away in a plain window's toolbar, and a row of segments takes
-        // whatever width its labels come to, which is not the window's.
-        HStack(spacing: 0) {
-            VStack(spacing: 2) {
-                ForEach(pages, id: \.tab) { page in
-                    SidebarRow(name: page.name, symbol: page.symbol, selected: model.tab == page.tab) {
-                        model.tab = page.tab
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(10)
-            .frame(width: Layout.sidebar, height: Layout.height)
-            .background(.regularMaterial)
-            Divider()
-            Group {
-                switch model.tab {
-                case 0: MachineTab(model: model)
-                case 1: SharingTab(model: model)
-                case 2: FollowsTab(model: model)
-                case 3: KeysTab(model: model)
-                case 5: MachinesTab(model: model)
-                case 6: DisplaysTab(model: model)
-                default: AdvancedTab(model: model)
-                }
-            }
-            .frame(width: Layout.page, height: Layout.height, alignment: .top)
-        }
-        .frame(width: Layout.size.width, height: Layout.height)
-        .tint(Brand.accent)
-        .onReceive(tick) { _ in model.refresh() }
-    }
-}
-
-final class SettingsWindow: NSObject, NSWindowDelegate {
-    let model = SettingsModel()
-    let window: NSWindow
-    var onClose: () -> Void = {}
-
-    override init() {
-        window = NSWindow(contentRect: NSRect(origin: .zero, size: Layout.size),
-                          styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        super.init()
-        window.title = "Underlay Settings"
-        window.isReleasedWhenClosed = false
-        // The window keeps the size given here: left to size it, the hosting
-        // controller follows whatever the page under it measures at.
-        let host = NSHostingController(rootView: SettingsView(model: model))
-        host.sizingOptions = []
-        window.contentViewController = host
-        window.setContentSize(Layout.size)
-        window.contentMinSize = Layout.size
-        window.contentMaxSize = Layout.size
-        window.delegate = self
-        window.center()
-    }
-
-    var isVisible: Bool { window.isVisible }
-
-    func show() {
-        model.refresh()
-        window.makeKeyAndOrderFront(nil)
-    }
-
-    func windowWillClose(_ notification: Notification) { onClose() }
 }

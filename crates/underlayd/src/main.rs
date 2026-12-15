@@ -14,8 +14,10 @@ mod hostopen;
 mod input;
 mod krun;
 mod mach;
+mod lan;
 mod pacing;
 mod shaders;
+mod shares;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
@@ -49,13 +51,16 @@ struct Args {
     /// Guest memory in MiB.
     #[arg(long, default_value_t = 8192)]
     memory: u32,
-    /// Lets the guest run virtual machines of its own (KVM), on a Mac whose
-    /// processor can: an M3 or later. On any other the guest starts without.
+    /// Use libkrun’s default page reporting for diagnostic comparisons.
     #[arg(long)]
+    no_reclaim_memory: bool,
+    /// Expose EL2 to a directly booted kernel. The bundled EFI firmware stalls at EL2.
+    #[arg(long, requires = "kernel")]
     nested: bool,
-    /// Displays, as WIDTHxHEIGHT[@HZ][,off], one scanout each in order. The
-    /// app turns them on and off as screens come and go; ",off" starts one
-    /// disconnected.
+    /// Displays, as WIDTHxHEIGHT[@HZ][/WIDTHxHEIGHT mm][,off], one scanout
+    /// each in order. The app turns them on and off as screens come and go;
+    /// ",off" starts one disconnected. The size in millimetres goes into
+    /// the display's EDID, from which the guest's desktops choose a scale.
     #[arg(long = "display", default_value = "2560x1440@120")]
     displays: Vec<DisplayMode>,
     /// Gives the guest a multitouch touchpad of this surface, WIDTHxHEIGHT
@@ -66,6 +71,9 @@ struct Args {
     /// Network through a vfkit-style unixgram socket (gvproxy -listen-vfkit).
     #[arg(long)]
     net: Option<PathBuf>,
+    /// Use an existing socket_vmnet bridge in place of gvproxy.
+    #[arg(long, conflicts_with_all = ["net", "forward"])]
+    bridge_socket: Option<PathBuf>,
     /// Where KosmicKrisp logs the shaders it compiles; compiled again at
     /// start so Metal's cache has them before the guest asks (shaders.rs).
     #[arg(long)]
@@ -94,6 +102,9 @@ struct Args {
     /// command to place itself.
     #[arg(long)]
     exec: Option<PathBuf>,
+    /// Local socket for explicit USB device offers to the guest.
+    #[arg(long)]
+    usb: Option<PathBuf>,
     /// Lets the guest have the Mac open a web address, or show a shared
     /// file in the Finder (`mac-open` there).
     #[arg(long)]
@@ -137,16 +148,26 @@ struct DisplayMode {
     width: u32,
     height: u32,
     hz: u32,
+    /// Physical size in millimetres; (0, 0) for unknown.
+    mm: (u16, u16),
     on: bool,
 }
 
 impl std::str::FromStr for DisplayMode {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, String> {
-        let bad = || format!("{s:?} is not WIDTHxHEIGHT[@HZ][,off]");
+        let bad = || format!("{s:?} is not WIDTHxHEIGHT[@HZ][/WIDTHxHEIGHT][,off]");
         let (mode, on) = match s.strip_suffix(",off") {
             Some(m) => (m, false),
             None => (s, true),
+        };
+        let (mode, mm) = match mode.split_once('/') {
+            Some((mode, mm)) => {
+                let (w, h) = mm.split_once('x').ok_or_else(bad)?;
+                let p = |v: &str| v.parse::<u16>().map_err(|_| bad());
+                (mode, (p(w)?, p(h)?))
+            }
+            None => (mode, (0, 0)),
         };
         let (size, hz) = mode.split_once('@').unwrap_or((mode, "60"));
         let (w, h) = size.split_once('x').ok_or_else(bad)?;
@@ -155,6 +176,7 @@ impl std::str::FromStr for DisplayMode {
             width: p(w)?,
             height: p(h)?,
             hz: p(hz)?,
+            mm,
             on,
         })
     }
@@ -202,6 +224,7 @@ fn parse_owner(s: &str) -> Result<(u32, u32), String> {
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let args = Args::parse();
+    let shares = shares::parse(&args.shares, &args.shares_ro)?;
     if args.displays.len() > underlay_proto::MAX_SCANOUTS as usize {
         bail!("at most {} displays", underlay_proto::MAX_SCANOUTS);
     }
@@ -245,13 +268,15 @@ fn main() -> Result<()> {
             krun::krun_set_vm_config(ctx, args.cpus, args.memory),
         )?;
         if args.nested {
-            // Asking for it where it cannot be had fails the start, and a
-            // machine set up on another Mac should still come up.
-            if k("krun_check_nested_virt", krun::krun_check_nested_virt())? == 1 {
-                k("krun_set_nested_virt", krun::krun_set_nested_virt(ctx, true))?;
-                log::info!("nested virtualization: on");
-            } else {
-                log::warn!("nested virtualization: this Mac cannot; starting without");
+            if krun::krun_check_nested_virt() != 1 {
+                bail!("This Mac cannot run nested virtual machines. Turn off nested virtualization in Resources.");
+            }
+            k("krun_set_nested_virt", krun::krun_set_nested_virt(ctx, true))?;
+        }
+        if !args.no_reclaim_memory {
+            let rc = krun::krun_set_balloon_free_page_reporting_mode(ctx, krun::KRUN_FREE_PAGE_REPORTING_MODE_REPLACE);
+            if rc < 0 {
+                log::warn!("memory reclamation unavailable ({rc}), using default page reporting");
             }
         }
         let flags = krun::VIRGLRENDERER_VENUS
@@ -270,6 +295,12 @@ fn main() -> Result<()> {
                 "krun_display_set_refresh_rate",
                 krun::krun_display_set_refresh_rate(ctx, id, d.hz),
             )?;
+            if d.mm.0 > 0 && d.mm.1 > 0 {
+                k(
+                    "krun_display_set_physical_size",
+                    krun::krun_display_set_physical_size(ctx, id, d.mm.0, d.mm.1),
+                )?;
+            }
         }
     }
     let states = (args.displays.iter().enumerate())
@@ -279,7 +310,8 @@ fn main() -> Result<()> {
             width: d.width,
             height: d.height,
             refresh_hz: d.hz,
-            ..Default::default()
+            width_mm: d.mm.0,
+            height_mm: d.mm.1,
         })
         .collect();
     let displays: &'static display::Displays = Box::leak(Box::new(display::Displays::new(states)?));
@@ -310,6 +342,9 @@ fn main() -> Result<()> {
             krun::krun_add_disk(ctx, c"root".as_ptr(), disk.as_ptr(), false),
         )?
     };
+    if let Some(socket) = &args.bridge_socket {
+        lan::attach(ctx, socket, &args.disk)?;
+    }
     if let Some(net) = &args.net {
         let path = cstr(net)?;
         let mut mac = [0x5a, 0x94, 0xef, 0xe4, 0x0c, 0xee];
@@ -342,16 +377,15 @@ fn main() -> Result<()> {
         agent.set_forward(api.clone());
     }
     // The Mac's folders the guest has, by the name under /mnt/mac.
-    let mac_shares: Vec<(String, PathBuf)> = args
-        .shares
-        .iter()
-        .chain(&args.shares_ro)
-        .filter_map(|s| s.split_once('='))
-        .filter_map(|(tag, path)| Some((tag.strip_prefix("mac-")?.to_string(), PathBuf::from(path))))
+    let mac_shares: Vec<(String, PathBuf)> = shares.iter()
+        .filter_map(|s| Some((s.tag.strip_prefix("mac-")?.to_owned(), s.path.to_owned())))
         .collect();
     if let Some(path) = &args.exec {
         let _ = std::fs::remove_file(path);
-        let list: String = mac_shares.iter().map(|(name, path)| format!("{name}\t{}\n", path.display())).collect();
+        // Paths with record delimiters cannot be represented in the CLI's TSV.
+        let list: String = mac_shares.iter()
+            .filter(|(_, path)| !path.to_string_lossy().contains(['\t', '\n', '\r']))
+            .map(|(name, path)| format!("{name}\t{}\n", path.display())).collect();
         let mut beside = path.clone().into_os_string();
         beside.push(".shares");
         std::fs::write(&beside, list).with_context(|| format!("writing {}", Path::new(&beside).display()))?;
@@ -360,6 +394,16 @@ fn main() -> Result<()> {
             k(
                 "krun_add_vsock_port2",
                 krun::krun_add_vsock_port2(ctx, underlay_proto::exec::PORT, path.as_ptr(), true),
+            )?
+        };
+    }
+    if let Some(path) = &args.usb {
+        let _ = std::fs::remove_file(path);
+        let path = cstr(path)?;
+        unsafe {
+            k(
+                "krun_add_vsock_port2",
+                krun::krun_add_vsock_port2(ctx, underlay_proto::usb::PORT, path.as_ptr(), true),
             )?
         };
     }
@@ -382,7 +426,6 @@ fn main() -> Result<()> {
             )?
         };
     }
-    let shares = args.shares.iter().map(|s| (s, false));
     // A Mac folder's files belong to the Mac's user, whose ids mean nothing
     // in the guest. There they all have one owner, the guest's first
     // account unless told otherwise: with one owner, not whoever asks, the
@@ -390,11 +433,8 @@ fn main() -> Result<()> {
     // makes a shared folder quick.
     let (uid, gid) = args.share_owner;
     unsafe { k("krun_set_virtiofs_simplified_owner", krun::krun_set_virtiofs_simplified_owner(uid, gid))? };
-    for (share, read_only) in shares.chain(args.shares_ro.iter().map(|s| (s, true))) {
-        let (tag, path) = share
-            .split_once('=')
-            .with_context(|| format!("--share {share:?} is not TAG=PATH"))?;
-        let (tag, path) = (CString::new(tag)?, cstr(Path::new(path))?);
+    for shares::Share { tag, path, read_only } in shares {
+        let (tag, path) = (CString::new(tag)?, cstr(path)?);
         // The simplified semantics: the guest's users can write where the
         // Mac's can, and nothing is recorded in extended attributes.
         unsafe {
@@ -457,4 +497,19 @@ fn main() -> Result<()> {
     let ret = unsafe { krun::krun_start_enter(ctx) };
     krun::check("krun_start_enter", ret)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod boot_tests {
+    use super::*;
+
+    #[test]
+    fn nested_requires_direct_boot() {
+        let args = ["underlayd", "--disk", "disk.img", "--nested"];
+        let error = Args::try_parse_from(args).err().unwrap();
+        assert_eq!(error.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+        assert!(error.to_string().contains("--kernel"));
+        let direct = Args::try_parse_from(args.into_iter().chain(["--kernel", "Image"])).unwrap();
+        assert!(direct.nested);
+    }
 }
