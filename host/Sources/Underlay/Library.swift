@@ -656,6 +656,59 @@ private struct LibraryView: View {
 
 private struct Sidebar: View {
     @ObservedObject var model: LibraryModel
+
+    private func link(_ title: String, _ symbol: String, on: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol).font(.system(size: 12, weight: .medium)).frame(width: 16)
+                Text(title).font(.system(size: 13, weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(on ? Theme.text : Theme.text2)
+            .padding(.horizontal, 9).frame(height: 32)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? Theme.raised : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // However many machines, the list scrolls in the sidebar's
+            // full height, under the window's buttons, and fades at its
+            // edges rather than ending on a cut row. The window keeps its
+            // size: a taller sidebar would push every page's top away.
+            ScrollViewReader { scroller in
+                ScrollView(.vertical) {
+                    MachineRows(model: model)
+                        .padding(.horizontal, 10).padding(.top, 50).padding(.bottom, 12)
+                }
+                .scrollIndicators(.never)
+                .mask(VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 44)
+                    Color.black
+                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
+                })
+                .onChange(of: model.selected) { _, id in
+                    guard let id else { return }
+                    withAnimation(.easeOut(duration: 0.2)) { scroller.scrollTo(id) }
+                }
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                link("New Machine", "plus") { model.new() }.disabled(model.setup != nil)
+                link("Settings", "gearshape", on: model.pane == .settings) { model.pane = .settings }
+                    .disabled(model.settings == nil)
+            }
+            .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 10)
+        }
+        .frame(width: Layout.sidebar)
+        .frame(maxHeight: .infinity)
+        .background(Theme.side)
+    }
+}
+
+struct MachineRows: View {
+    @ObservedObject var model: LibraryModel
     @FocusState private var focused: String?
 
     private func step(from id: String, offset: Int, reorder: Bool) -> KeyPress.Result {
@@ -681,55 +734,6 @@ private struct Sidebar: View {
         case .suspended: return ("Suspended", .busy)
         case .stopping: return ("Powering off", .busy)
         }
-    }
-
-    private func link(_ title: String, _ symbol: String, on: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 12, weight: .medium)).frame(width: 16)
-                Text(title).font(.system(size: 13, weight: .medium))
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(on ? Theme.text : Theme.text2)
-            .padding(.horizontal, 9).frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? Theme.raised : .clear))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            // However many machines, the list scrolls in the sidebar's
-            // full height, under the window's buttons, and fades at its
-            // edges rather than ending on a cut row. The window keeps its
-            // size: a taller sidebar would push every page's top away.
-            ScrollViewReader { scroller in
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 3) { machineList }
-                        .padding(.horizontal, 10).padding(.top, 50).padding(.bottom, 12)
-                }
-                .scrollIndicators(.never)
-                .mask(VStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 44)
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
-                })
-                .onChange(of: model.selected) { _, id in
-                    guard let id else { return }
-                    withAnimation(.easeOut(duration: 0.2)) { scroller.scrollTo(id) }
-                }
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                link("New Machine", "plus") { model.new() }.disabled(model.setup != nil)
-                link("Settings", "gearshape", on: model.pane == .settings) { model.pane = .settings }
-                    .disabled(model.settings == nil)
-            }
-            .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 10)
-        }
-        .frame(width: Layout.sidebar)
-        .frame(maxHeight: .infinity)
-        .background(Theme.side)
     }
 
     /// One row and the gap after it, as the first row measures.
@@ -758,7 +762,8 @@ private struct Sidebar: View {
             }
     }
 
-    @ViewBuilder private var machineList: some View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
             ForEach(model.machines) { m in
                 let on = model.pane == .machine && model.selected == m.id
                 let (word, tone) = state(m)
@@ -808,6 +813,7 @@ private struct Sidebar: View {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([m.disk]) }
                 }
             }
+        }
     }
 }
 
