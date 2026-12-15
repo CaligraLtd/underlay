@@ -6,10 +6,10 @@ applied to the base listed below.
 
 | Project | Base | Patches | Applied by |
 |---|---|---|---|
-| [libkrun](#libkrun) | `stable-1.19.x` at `9624b41` (v1.19.8) | 18 | `vendor/build.sh`, with `git am` |
+| [libkrun](#libkrun) | `stable-1.19.x` at `9624b41` (v1.19.8) | 22 | `vendor/build.sh`, with `git am` |
 | [virglrenderer](#virglrenderer) | `main` at `b3a13ac` | 2 | `vendor/build.sh`, with `git am` |
-| [Mesa](#mesa-kosmickrisp) | `mesa-26.3.1` | 9 | `vendor/build.sh`, with `git apply` |
-| [Linux](#linux-kernel) | Arch Linux ARM's `linux-aarch64` 7.3.8 | 5 | `guest/kernel/PKGBUILD` |
+| [Mesa](#mesa-kosmickrisp) | `mesa-26.3.1` | 10 | `vendor/build.sh`, with `git apply` |
+| [Linux](#linux-kernel) | Arch Linux ARM's `linux-aarch64` 7.3.8 | 7 | `guest/kernel/PKGBUILD` |
 
 ## libkrun
 
@@ -27,6 +27,8 @@ described below.
 | `0006` Present fence | Adds `KRUN_DISPLAY_FEATURE_PRESENT_FENCE`. The backend can hold the fence of a guest's flush until the frame is on screen, which allows the host's display to pace the guest. |
 | `0007` 2D resources beside Venus | When virglrenderer runs Venus only, resources created with `RESOURCE_CREATE_3D` outside a context, such as dumb buffers and the console framebuffer, are handled by a 2D component. Without this the console never appears. |
 | `0016` Keep 2D resources intact | A failed 2D transfer no longer leaves the resource unusable for every later transfer. |
+| `0019` Physical display size | Refreshes the EDID when a replacement display has the same resolution but different physical dimensions. |
+| `0020` Mirrored flushes | Track every pending scanout in a single descriptor and complete it once the last one is released. |
 
 ### Cursor
 
@@ -51,6 +53,8 @@ described below.
 | `0012` Core Audio playback | Adds a Core Audio backend to virtio-snd, which previously had only a PipeWire backend that does not build on macOS. |
 | `0013` Core Audio capture | Records from the Mac's default input through an audio queue that exists only while the guest is recording. |
 | `0018` Late PCM buffers | A buffer the guest queued before its stream stopped, and that is handled after, is returned unused. It used to end the sound worker, and the guest had no audio until the VM was started again. |
+| `0023` Worker waits | Respect finite and indefinite kqueue waits. Sleep idle input workers until events arrive. |
+| `0025` Audio recovery | Report start errors, retain a usable stream state and reopen active streams on device changes or stalled callbacks. |
 
 ### Other
 
@@ -112,6 +116,7 @@ Only KosmicKrisp is built:
 | `0006` Compile on a thread pool | Compiles a pipeline's libraries and render state on four worker threads, and waits only where a draw first uses the pipeline | Loading a shader-heavy page cold: 2.5 to 2.7 s waiting at draws, down from 6.6 s on the context's thread |
 | `0005` Log compiled shaders | With `MESA_KK_SHADER_LOG=DIR`, writes each compiled MSL source to a directory, so that `underlayd` can compile them again at start | — |
 | `0009` Log render pipelines | Also logs each render pipeline with its state, so that a pipeline seen before costs a cache hit | 0.6 ms median, down from about 8 ms |
+| `0010` Pipeline completion | Publish one compilation result to all waiting command buffers and stop recording on failure | [Concurrent draw regression test](../tests/mesa/README.md) |
 | `0008` Compile counters | Exposes counts of pipelines compiled and draws that waited to the host process, for the app's frame statistics | — |
 
 The thread pool can be tuned with `MESA_KK_COMPILE_THREADS` and observed
@@ -135,6 +140,7 @@ Hypervisor.framework maps. Without it, `hv_vm_map` fails.
 | `0104` Damage across page flips | Recomputes `ignore_damage_clips` on each plane check. Previously it stayed set after the first flip, so every flush covered the whole plane. | Always |
 | `0105` Additional scanout formats | The primary plane accepts ARGB8888, XBGR8888 and ABGR8888 in addition to XRGB8888, which allows direct scanout of a full-screen client's buffer | Always |
 | `0106` Blob sizes rounded up | A blob whose size is not a multiple of the host's alignment (the Mac's 16K pages) is rounded up instead of refused with `EINVAL`. Mesa aligns its requests since 26.2; a guest with an older Mesa, such as Debian 13, otherwise has no Vulkan. | Always |
+| `0107` Host-paced flip timestamps | Stamps the flip event at the guest fence callback instead of using the previous guest timer tick. | `virtio_gpu.host_vblank=1` |
 
 Patches `0001` to `0005` in the same directory come from Arch Linux ARM's
 recipe and are not part of Underlay.
