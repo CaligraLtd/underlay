@@ -154,7 +154,6 @@ done
 
 if ! install_packages; then
     say "The set-up did not finish. Once the network is back: sudo /usr/lib/underlay/setup-desktop $desktop $user"
-    sleep 4
     exit 1
 fi
 
@@ -178,7 +177,7 @@ if [ -e /usr/lib/NetworkManager/conf.d/10-globally-managed-devices.conf ] &&
     echo "# Underlay: NetworkManager manages wired devices too." > /etc/NetworkManager/conf.d/10-globally-managed-devices.conf
 fi
 systemctl enable NetworkManager.service >/dev/null 2>&1
-systemctl restart NetworkManager.service
+systemctl restart NetworkManager.service || exit 1
 
 # A virtual disk has no health to watch; Debian's Plasma brings the
 # watcher, which fails at every start.
@@ -190,7 +189,7 @@ systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.serv
 # give FILE DEST: a starting file of the user's, unless they have one.
 give() {
     [[ -e $home/$2 ]] && return
-    install -Dm644 -o "$user" -g "$user" "$share/$1" "$home/$2"
+    install -Dm644 -o "$user" -g "$user" "$share/$1" "$home/$2" || exit 1
     # The directories install made on the way are root's.
     local d=${2%/*}
     while [[ $d == */* || -n $d ]]; do
@@ -209,6 +208,7 @@ systemctl cat gdm3.service >/dev/null 2>&1 && gdm_unit=gdm3.service
 
 case $desktop in
     hyprland)
+        command -v start-hyprland >/dev/null || exit 1
         session="start-hyprland"
         give hyprland/hyprland.lua .config/hypr/hyprland.lua
         give hyprland/waybar.jsonc .config/waybar/config.jsonc
@@ -217,6 +217,7 @@ case $desktop in
         give hyprland/fuzzel.ini .config/fuzzel/fuzzel.ini
         give hyprland/mako .config/mako/config ;;
     plasma)
+        command -v startplasma-wayland >/dev/null || exit 1
         session=$(plasma_session)
         give plasma/kcminputrc .config/kcminputrc
         give plasma/powerdevilrc .config/powerdevilrc
@@ -230,17 +231,17 @@ case $desktop in
         done
         [[ $distro == arch ]] || systemctl set-default multi-user.target >/dev/null 2>&1 ;;
     gnome)
-        install -Dm644 "$share/gnome/00-underlay" /etc/dconf/db/local.d/00-underlay
+        install -Dm644 "$share/gnome/00-underlay" /etc/dconf/db/local.d/00-underlay || exit 1
         # The local database beside whatever the distribution reads.
         if [[ ! -e /etc/dconf/profile/user ]]; then
             install -Dm644 /dev/stdin /etc/dconf/profile/user <<<$'user-db:user\nsystem-db:local'
         elif ! grep -qx 'system-db:local' /etc/dconf/profile/user; then
             sed -i '/^user-db:user$/a system-db:local' /etc/dconf/profile/user
         fi
-        dconf update
+        dconf update || exit 1
         # Logged in without asking if the first console is.
         if grep -qs -- "--autologin $user " /etc/systemd/system/getty@tty1.service.d/50-underlay-autologin.conf; then
-            install -Dm644 /dev/stdin "$gdm_conf" <<CONF
+            install -Dm644 /dev/stdin "$gdm_conf" <<CONF || exit 1
 # Underlay's first run: $user is logged in without a password, as the
 # Mac's own login asked for one already. Delete this file to be asked.
 [daemon]
@@ -250,10 +251,10 @@ CONF
         fi
         systemctl set-default graphical.target >/dev/null 2>&1
         systemctl enable "$gdm_unit" >/dev/null 2>&1
-        systemctl start --no-block "$gdm_unit" ;;
+        systemctl start --no-block "$gdm_unit" || exit 1 ;;
 esac
 
 # What a login on the first console starts; nothing where a display
 # manager has the screen.
-install -Dm644 /dev/stdin /etc/underlay/session <<<"$session"
-say "$title is ready."
+install -Dm644 /dev/stdin /etc/underlay/session <<<"$session" || exit 1
+say "$title is installed."

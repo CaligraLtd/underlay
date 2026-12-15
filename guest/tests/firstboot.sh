@@ -1,0 +1,35 @@
+#!/bin/bash
+# Exercise the packaged firstboot with account and package operations
+# replaced. No privileges or Linux VM required.
+set -eu
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+sed -e 's|/run/underlay|./run|g' -e 's|/var/lib/underlay|./state|g' \
+    -e 's|/usr/lib/underlay/setup-desktop|mock_desktop|g' \
+    -e 's|/etc/|./etc/|g' underlay-guest/firstboot > "$tmp/firstboot"
+cd "$tmp"
+mkdir run etc
+touch etc/passwd
+cat > mocks <<'MOCK'
+getent() { return 1; }
+useradd() { echo "$*" >> accounts; }
+chpasswd() { cat >/dev/null; }
+install() { return 0; }
+clear() { return 0; }
+mock_desktop() { echo "$*" >> attempts; return "$RESULT"; }
+MOCK
+boot() { BASH_ENV="$PWD/mocks" RESULT="$1" bash firstboot </dev/null; }
+printf 'demo\n0\nplasma\nsecret\n\n' > run/account
+if boot 1; then echo "installer failure was lost"; exit 1; fi
+[[ ! -e run/account && -f state/user-created && $(cat run/setup-stage) == failed ]]
+[[ $(cat state/pending-desktop) == "plasma demo" ]]
+if boot 2; then echo "failed retry reported success"; exit 1; fi
+boot 0
+[[ ! -e state/pending-desktop && $(cat run/setup-stage) == installed ]]
+[[ $(wc -l < accounts) -eq 1 && $(grep -c '^plasma demo$' attempts) -eq 3 ]]
+rm state/user-created
+printf 'console\n0\n\nsecret\n\n' > run/account
+boot 0
+[[ -e state/user-created && $(wc -l < attempts) -eq 3 ]]
+echo "firstboot tests passed"

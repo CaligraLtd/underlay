@@ -10,7 +10,27 @@
 # already exists (a development image, say).
 set -u
 done=/var/lib/underlay/user-created
-mark() { mkdir -p "${done%/*}"; touch "$done"; }
+mark() { mkdir -p "${done%/*}" && touch "$done"; }
+
+# Only the desktop and login survive a failed package transaction. Never
+# ask the host to send the password again to retry an installation.
+pending=/var/lib/underlay/pending-desktop
+stage() { mkdir -p /run/underlay && echo "$1" > /run/underlay/setup-stage; }
+
+finish_desktop() {
+    local desktop name
+    read -r desktop name < "$pending" || return 1
+    stage installing
+    clear
+    /usr/lib/underlay/setup-desktop "$desktop" "$name" || { stage failed; return 1; }
+    rm -f "$pending" || return 1
+    stage installed || true
+}
+
+if [[ -f $pending ]]; then
+    finish_desktop
+    exit $?
+fi
 
 if awk -F: '$3 >= 1000 && $3 < 60000 { found = 1 } END { exit !found }' /etc/passwd; then
     mark
@@ -25,9 +45,9 @@ make_account() {
     getent group wheel >/dev/null || { getent group sudo >/dev/null && admin=sudo; }
     useradd -m -G "$admin" -s /bin/bash "$1" || return 1
     printf '%s:%s\n' "$1" "$2" | chpasswd || return 1
-    install -m 440 /dev/stdin "/etc/sudoers.d/10-$admin" <<<"%$admin ALL=(ALL:ALL) ALL"
+    install -m 440 /dev/stdin "/etc/sudoers.d/10-$admin" <<<"%$admin ALL=(ALL:ALL) ALL" || return 1
     if [[ $3 == 1 ]]; then
-        install -Dm644 /dev/stdin /etc/systemd/system/getty@tty1.service.d/50-underlay-autologin.conf <<CONF
+        install -Dm644 /dev/stdin /etc/systemd/system/getty@tty1.service.d/50-underlay-autologin.conf <<CONF || return 1
 # Underlay's first run: $1 is logged in on the first console without a
 # password, as the Mac's own login asked for one already. Delete this file
 # to be asked again.
@@ -35,11 +55,23 @@ make_account() {
 ExecStart=
 ExecStart=-$(command -v agetty) -o '-p -f -- \\\\u' --noclear --autologin $1 %I \$TERM
 CONF
-        systemctl daemon-reload
+        systemctl daemon-reload || return 1
     fi
-    mark
+    return 0
 }
 
+finish_account() {
+    if [[ -n $desktop ]]; then
+        mkdir -p "${pending%/*}" &&
+            printf '%s %s\n' "$desktop" "$name" > "$pending.new" &&
+            mv "$pending.new" "$pending" || exit 1
+    fi
+    mark || exit 1
+    [[ -z $desktop ]] || finish_desktop || exit 1
+}
+
+desktop=
+autologin=0
 # The app's account: wait for the agent (20 s at most), and once it has
 # spoken to the host, three seconds more for what it brings.
 account=/run/underlay/account
@@ -61,14 +93,14 @@ if [[ -e $account ]]; then
     if [[ $name =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && ! getent passwd "$name" >/dev/null && [[ -n $pw ]] &&
         make_account "$name" "$pw" "$autologin"; then
         unset pw
-        # A set-up that fails says how to run it again; the account stands.
-        [[ -n $desktop ]] && { clear; /usr/lib/underlay/setup-desktop "$desktop" "$name"; }
+        finish_account
         exit 0
     fi
     unset pw
     echo "  The account from the app could not be made; make one here."
 fi
 
+stage account
 clear
 system=$(. /etc/os-release 2>/dev/null && echo "${NAME:-Linux}")
 cat <<TEXT
@@ -103,8 +135,9 @@ while :; do
     fi
 done
 
-make_account "$name" "$pw" 0
+make_account "$name" "$pw" "$autologin" || exit 1
 unset pw pw2
+finish_account
 echo
 echo "  Done. Log in as $name."
 sleep 1

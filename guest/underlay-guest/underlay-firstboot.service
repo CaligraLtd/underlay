@@ -1,6 +1,7 @@
 [Unit]
 Description=Make the first user account
-ConditionPathExists=!/var/lib/underlay/user-created
+ConditionPathExists=|!/var/lib/underlay/user-created
+ConditionPathExists=|/var/lib/underlay/pending-desktop
 After=systemd-vconsole-setup.service systemd-user-sessions.service
 Before=getty@tty1.service
 Conflicts=plymouth-quit.service
