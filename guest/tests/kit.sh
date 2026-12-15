@@ -42,7 +42,18 @@ tar() {
     if [[ $2 == */root.tar.gz && -f fail ]]; then return 1; fi
     bsdtar -xzf "$2" -C disk
 }
-depmod() { touch "disk/usr/lib/modules/$1/modules.dep"; }
+depmod() {
+    touch "disk/usr/lib/modules/$1/modules.dep"
+    [[ ! -f fail-depmod ]]
+}
+mv() {
+    if [[ -f interrupt && $3 == */kit-version ]]; then
+        # The simulated guest is its own process. Interrupt after writing
+        # kit-version.tmp but before publishing the installation marker.
+        exit 137
+    fi
+    command mv "$@"
+}
 restorecon() { :; }
 findmnt() {
     case "$*" in
@@ -75,6 +86,28 @@ boot_guest
 grep -q underlay-firstboot.service units
 grep -q underlay-kit.service units
 if grep -Eq 'underlay-(repo|esp).service' units; then echo "enabled obsolete units"; exit 1; fi
+# Simulate a missing marker with a matching kit and modules.dep. If
+# depmod fails after writing its index, both markers must remain invalid.
+rm etc/underlay/modules-version
+touch fail-depmod
+if boot_guest; then echo "ignored depmod failure"; exit 1; fi
+[[ ! -e etc/underlay/modules-version && ! -e etc/underlay/kit-version ]]
+rm fail-depmod
+touch interrupt
+if boot_guest; then echo "ignored interruption"; exit 1; else [[ $? == 137 ]]; fi
+[[ ! -e etc/underlay/kit-version && -e etc/underlay/kit-version.tmp ]]
+grep -Fxq "$(cat etc/underlay/modules-version)" kit/SHA256SUMS
+rm interrupt
+# The module update finished. A retry should only reinstall the root.
+before=$(grep -c modules.tar.gz operations)
+boot_guest
+[[ $(grep -c modules.tar.gz operations) -eq $before ]]
+cmp etc/underlay/kit-version kit/version
+# A different module digest invalidates the fast path too.
+echo stale > etc/underlay/modules-version
+boot_guest
+[[ $(grep -c modules.tar.gz operations) -eq $((before+1)) ]]
+grep -Fxq "$(cat etc/underlay/modules-version)" kit/SHA256SUMS
 # If systemd rejected a mandatory boot unit, retry on the next boot.
 echo old > etc/underlay/kit-version
 touch fail-unit
@@ -126,6 +159,18 @@ boot_guest
 cmp etc/underlay/kit-version kit/version
 [[ $(cat "disk/usr/lib/modules/$release/test.ko") == two ]]
 repack three
+cp kit/SHA256SUMS original
+for archive in modules root; do
+    grep -v "  $archive.tar.gz$" original > kit/SHA256SUMS
+    if boot_guest; then echo "accepted missing $archive hash"; exit 1; fi
+    [[ -s etc/underlay/kit-version && -s etc/underlay/modules-version ]]
+done
+cp original kit/SHA256SUMS
+cp kit/modules.tar.gz modules-backup
+echo corrupt >> kit/modules.tar.gz
+if boot_guest; then echo "accepted corrupt modules"; exit 1; fi
+[[ $(cat "disk/usr/lib/modules/$release/test.ko") == two ]]
+cp modules-backup kit/modules.tar.gz
 echo corrupt >> kit/root.tar.gz
 if boot_guest; then echo "accepted corrupt kit"; exit 1; fi
 [[ $(cat "disk/usr/lib/modules/$release/test.ko") == two ]]

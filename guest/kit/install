@@ -17,18 +17,22 @@ case "$release" in
     *) echo "underlay-kit: unexpected kernel $release" >&2; exit 1 ;;
 esac
 modules=/usr/lib/modules/$release
-if [ -f "$modules/modules.dep" ] && cmp -s "$kit/version" "$state/kit-version"; then
-    exit 0
+module_id=$(grep -E '^[0-9a-f]{64}  modules[.]tar[.]gz$' "$kit/SHA256SUMS")
+modules_current=false
+if [ -f "$modules/modules.dep" ] && [ "$module_id" = "$(cat "$state/modules-version" 2>/dev/null || true)" ]; then
+    modules_current=true
+    if cmp -s "$kit/version" "$state/kit-version"; then
+        exit 0
+    fi
 fi
-# Check before touching the disk. Invalidate the previous marker even
-# when rolling back, so a failed update is retried in either direction.
-(cd "$kit" && sha256sum -c SHA256SUMS)
+# Compare the complete manifest before touching the disk. Checking only
+# listed files would also accept a truncated list missing an archive.
+(cd "$kit" && sha256sum release install version root.tar.gz modules.tar.gz) | cmp - "$kit/SHA256SUMS"
 mkdir -p "$state"
 rm -f "$state/kit-version"
 
 # The modules of the app's kernel, and none of a kernel it no longer has.
-module_id=$(grep '  modules.tar.gz$' "$kit/SHA256SUMS")
-if [ ! -f "$modules/modules.dep" ] || [ "$module_id" != "$(cat "$state/modules-version" 2>/dev/null || true)" ]; then
+if [ "$modules_current" = false ]; then
     rm -f "$state/modules-version"
     echo "underlay-kit: unpacking the modules of $release"
     # A rollback can drop the optional module without changing uname -r.
@@ -36,7 +40,8 @@ if [ ! -f "$modules/modules.dep" ] || [ "$module_id" != "$(cat "$state/modules-v
     tar -xzf "$kit/modules.tar.gz" -C / --no-same-owner --no-overwrite-dir
     depmod "$release"
     test -f "$modules/modules.dep"
-    echo "$module_id" > "$state/modules-version"
+    echo "$module_id" > "$state/modules-version.tmp"
+    mv -f "$state/modules-version.tmp" "$state/modules-version"
     for d in /usr/lib/modules/*-underlay*; do
         [ "$d" = "/usr/lib/modules/$release" ] || rm -rf "$d"
     done
