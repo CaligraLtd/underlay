@@ -10,6 +10,7 @@
 //   type CODE...            tap Linux key codes in the guest (e.g. 28 for Enter)
 //   copy WORD | pasted WORD  test the private pasteboard in background mode
 //   share ro|rw|off|retry   exercise a single UNDERLAY_TEST_SHARE fixture
+//   installer               render the background test library during desktop installation
 //   state                   how the guest and its set-up are, in the log
 //   blink [fix]             the guest's windows away for three seconds
 //   shot FILE               a picture of the main screen (screencapture)
@@ -99,6 +100,25 @@ final class Remote {
             case "off": settings.shares = []
             case "retry": live.retry(name)
             default: break
+            }
+        case "installer":
+            // Exercise the same preview path as a visible library timer.
+            // Render just this view, without screen recording or a path from the FIFO.
+            let env = ProcessInfo.processInfo.environment
+            guard app.options.background, env["UNDERLAY_SUPPORT"] != nil,
+                  let folder = env["UNDERLAY_SNAPSHOT_DIR"], let library = app.library,
+                  let setup = library.model.setup, setup.boot == .installing else { break }
+            library.model.refresh()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                guard library.model.setup?.machine == setup.machine, library.model.setup?.boot == .installing,
+                      library.model.selected == setup.machine, library.model.pane == .machine,
+                      library.model.previews[setup.machine] != nil,
+                      let view = library.window.contentView else { return }
+                view.layoutSubtreeIfNeeded()
+                guard let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+                view.cacheDisplay(in: view.bounds, to: image)
+                let file = URL(fileURLWithPath: folder).appendingPathComponent("installer.png")
+                try? image.representation(using: .png, properties: [:])?.write(to: file, options: .atomic)
             }
         case "state":
             let m = app.library?.model
