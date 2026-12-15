@@ -6,7 +6,7 @@
 import AppKit
 import SwiftUI
 
-extension App: NSMenuDelegate {
+extension App: NSMenuDelegate, NSMenuItemValidation {
     /// While the guest is in front nothing of macOS shows and nothing of
     /// it answers: no Dock, no menu bar, and with process switching off no
     /// Cmd-Tab and no Mission Control, whose keys and trackpad gestures
@@ -95,6 +95,15 @@ extension App: NSMenuDelegate {
     @objc func menuLibrary() { performGuestAction(.library) }
     @objc func menuSharing() { performGuestAction(.sharing) }
     @objc func menuResources() { performGuestAction(.resources) }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(menuNewMachine) { return library?.model.canOpenPicker == true }
+        return true
+    }
+
+    @objc func menuNewMachine() {
+        guard let model = library?.model, model.canOpenPicker else { return }
+        model.new()
+    }
     @objc func menuSettings() { showLibrary(settings: true) }
     @objc func menuPermissions() {
         showLibrary(settings: true)
@@ -171,6 +180,11 @@ extension App: NSMenuDelegate {
         app.addItem(withTitle: vm?.isRunning == true ? "Power Off Linux and Quit" : "Quit Underlay",
                     action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         main.addItem(withTitle: "Underlay", action: nil, keyEquivalent: "").submenu = app
+        if guest {
+            let file = NSMenu(title: "File")
+            file.addItem(withTitle: "New Machine…", action: #selector(menuNewMachine), keyEquivalent: "n").target = self
+            main.addItem(withTitle: "File", action: nil, keyEquivalent: "").submenu = file
+        }
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")

@@ -96,6 +96,16 @@ enum Snapshots {
                 model.tip = true
                 model.tab = .overview
             },
+            shot("menu") {
+                model.stage(all, selected: "fedora", guest: "fedora", run: .running)
+                model.settingsMenuOpen = true
+            },
+            shot("menu-access") {
+                model.stage(all, selected: "fedora")
+                model.readAccess = { RequiredAccess(keys: true, microphone: .denied, camera: .authorized) }
+                model.refreshAccess()
+                model.settingsMenuOpen = true
+            },
             shot("suspended") {
                 model.stage(all, selected: "fedora", guest: "fedora", run: .suspended)
             },

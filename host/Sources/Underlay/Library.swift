@@ -176,6 +176,7 @@ final class LibraryModel: ObservableObject {
         }
     }
     @Published var settingsTab = SettingsTab.general
+    @Published var settingsMenuOpen = false
     /// The machine this run of the app has a guest for, and how it is.
     @Published var guest: String?
     @Published var run = Run.off
@@ -237,6 +238,7 @@ final class LibraryModel: ObservableObject {
         staged = true
         readAccess = { nil }
         refreshAccess()
+        settingsMenuOpen = false
         self.machines = machines
         self.selected = selected
         self.guest = guest
@@ -295,6 +297,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func select(_ id: String?) {
+        settingsMenuOpen = false
         selected = id
         pane = .machine
         guard let id, !staged else { return }
@@ -312,12 +315,14 @@ final class LibraryModel: ObservableObject {
     /// explicit action from a guest window should select the running VM.
     func showSettings(_ section: SettingsTab? = nil) {
         guard !asking else { return }
+        settingsMenuOpen = false
         if let section { settingsTab = section }
         pane = .settings
     }
 
     func showMachine(_ destination: Tab? = nil, fromGuest: Bool = false) {
         guard !asking else { return }
+        settingsMenuOpen = false
         if fromGuest, let guest { select(guest) }
         if let destination, editable { tab = destination }
         pane = .machine
@@ -383,12 +388,18 @@ final class LibraryModel: ObservableObject {
 
     // MARK: A new Linux
 
+    var canOpenPicker: Bool {
+        !asking && setup == nil && (!machines.isEmpty || pane == .settings)
+    }
+
     func cancelNew() {
         provisioning = nil
         draft = Draft()
     }
 
     func new(_ distro: Distro? = nil, image: URL? = nil) {
+        guard provisioning != .configuration else { return }
+        settingsMenuOpen = false
         guard setup == nil, canCreate() else { return }
         // Browsing distributions must leave a running machine alone. Only
         // hand off the chosen source, before collecting any credentials.
@@ -665,7 +676,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     }
 
     func windowDidChangeScreen(_ notification: Notification) { fitToScreen() }
-    func windowWillClose(_ notification: Notification) { onClose() }
+    func windowDidResignKey(_ notification: Notification) { model.settingsMenuOpen = false }
+    func windowWillClose(_ notification: Notification) { model.settingsMenuOpen = false; onClose() }
 }
 
 private struct LibraryView: View {
@@ -715,7 +727,15 @@ private struct LibraryView: View {
                 }
             }
             .disabled(model.asking)
+            .allowsHitTesting(!model.settingsMenuOpen)
             .accessibilityHidden(model.asking)
+            if model.settingsMenuOpen {
+                Color.clear.contentShape(Rectangle()).onTapGesture { model.settingsMenuOpen = false }
+                    .overlay(alignment: .bottomLeading) {
+                        SettingsMenu(model: model)
+                            .padding(.leading, 10).padding(.bottom, 56)
+                    }
+            }
             if model.asking {
                 Color(hex: 0x08090B).opacity(0.6).onTapGesture {}
                 if let missing = model.missingAccess {
@@ -734,14 +754,25 @@ private struct LibraryView: View {
 private struct Sidebar: View {
     @ObservedObject var model: LibraryModel
 
-    private func heading(_ title: String) -> some View {
-        Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text3)
-            .padding(.horizontal, 10)
-    }
+    @State private var overAdd = false
+    @State private var overSettings = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            heading("Machines")
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Machines").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text3)
+                    .padding(.leading, 10)
+                Spacer()
+                Button { model.new() } label: {
+                    Image(systemName: "plus").font(.system(size: 13, weight: .medium))
+                        .frame(width: 26, height: 26)
+                        .background(overAdd ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.text2)
+                .onHover { overAdd = $0 }.disabled(!model.canOpenPicker)
+                .help("New Machine (⌘N)").accessibilityLabel("New Machine")
+            }
             if model.machines.isEmpty {
                 Spacer()
             } else {
@@ -755,39 +786,82 @@ private struct Sidebar: View {
                     }
                 }
             }
-            Button { model.new() } label: {
-                Label("New Machine", systemImage: "plus")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .ubutton(.secondary).keyboardShortcut("n").disabled(model.setup != nil)
-            Divider().padding(.horizontal, 8)
-            heading("Settings").padding(.top, 6)
-            VStack(spacing: 2) {
-                ForEach(LibraryModel.SettingsTab.allCases, id: \.self) { tab in
-                    let selected = model.pane == .settings && model.settingsTab == tab
-                    Button { model.showSettings(tab) } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: tab.symbol).font(.system(size: 14))
-                                .frame(width: 20).foregroundStyle(selected ? Theme.accent : Theme.text2)
-                            Text(tab.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
-                            Spacer()
-                            if tab == .permissions, model.missingAccess != nil {
-                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                                    .help("Review Permissions")
-                            }
-                        }
-                        .foregroundStyle(Theme.text)
-                        .padding(.horizontal, 10).frame(height: 34)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Theme.accentSoft : .clear))
-                        .contentShape(Rectangle())
+            Button { model.settingsMenuOpen.toggle() } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "gearshape").font(.system(size: 15))
+                    Text("Settings").font(.system(size: 13, weight: .medium))
+                    Spacer()
+                    if model.missingAccess != nil {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                            .help("Review Permissions")
                     }
-                    .buttonStyle(.plain)
+                    Image(systemName: model.settingsMenuOpen ? "chevron.down" : "chevron.up")
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text3)
+                }
+                .padding(.horizontal, 10).frame(height: 36)
+                .foregroundStyle(Theme.text)
+                .background(model.settingsMenuOpen || overSettings || model.pane == .settings
+                            ? Theme.raised : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).onHover { overSettings = $0 }
+        }
+        .padding(.horizontal, 12).padding(.top, 42).padding(.bottom, 12)
+        .frame(width: Layout.sidebar, alignment: .topLeading)
+        .background(Theme.side)
+    }
+}
+
+/// Keep navigation anchored to the footer even when the machine list scrolls.
+private struct SettingsMenu: View {
+    @ObservedObject var model: LibraryModel
+    @State private var highlighted: LibraryModel.SettingsTab?
+    @FocusState private var focused: Bool
+    private let tabs = LibraryModel.SettingsTab.allCases
+
+    var body: some View {
+        VStack(spacing: 2) {
+            ForEach(tabs, id: \.self) { tab in
+                if tab == .shortcuts { Divider().padding(.horizontal, 6).padding(.vertical, 4) }
+                Button { model.showSettings(tab) } label: {
+                    HStack(spacing: 9) {
+                        Image(systemName: tab.symbol).frame(width: 17)
+                        Text(tab.title)
+                        Spacer()
+                        if tab == .permissions, model.missingAccess != nil {
+                            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        }
+                    }
+                    .font(.system(size: 13))
+                    .foregroundStyle(model.pane == .settings && model.settingsTab == tab ? Theme.accent : Theme.text)
+                    .padding(.horizontal, 10).frame(height: 32)
+                    .background(highlighted == tab ? Theme.line : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { highlighted = tab }
+                    else if highlighted == tab { highlighted = nil }
                 }
             }
         }
-        .padding(.horizontal, 12).padding(.top, 44).padding(.bottom, 16)
-        .frame(width: Layout.sidebar, alignment: .topLeading)
-        .background(Theme.side)
+        .padding(6).frame(width: Layout.sidebar - 20)
+        .background(Theme.raised, in: RoundedRectangle(cornerRadius: 13))
+        .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Theme.edge))
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
+        .focusable().focusEffectDisabled().focused($focused)
+        .onAppear { focused = true }
+        .onKeyPress(.escape) { model.settingsMenuOpen = false; return .handled }
+        .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+            let down = key.key == .downArrow
+            let current = highlighted.flatMap { tabs.firstIndex(of: $0) } ?? (down ? -1 : 0)
+            highlighted = tabs[(current + (down ? 1 : -1) + tabs.count) % tabs.count]
+            return .handled
+        }
+        .onKeyPress(keys: [.space, .return]) { _ in
+            model.showSettings(highlighted)
+            return .handled
+        }
     }
 }
 
@@ -1000,10 +1074,10 @@ private struct MachinePage: View {
                     Button { model.powerOff() } label: { Label("Power Off", systemImage: "power") }
                         .ubutton(.secondary).disabled(model.run == .stopping)
                     Button { model.onGo() } label: { Label(model.run == .suspended ? "Resume" : "Open Linux", systemImage: "arrow.up.right") }
-                        .ubutton(.primary).keyboardShortcut(.defaultAction).disabled(model.run == .stopping)
+                        .ubutton(.primary).keyboardShortcut(model.settingsMenuOpen ? nil : .defaultAction).disabled(model.run == .stopping)
                 } else {
                     Button { model.start() } label: { Label(machine.pendingAutologin == nil ? "Start" : "Resume Setup", systemImage: "play.fill") }
-                        .ubutton(.primary).keyboardShortcut(.defaultAction).disabled(model.setup != nil)
+                        .ubutton(.primary).keyboardShortcut(model.settingsMenuOpen ? nil : .defaultAction).disabled(model.setup != nil)
                 }
             }
             if model.editable, let editor = model.editor {
@@ -1227,7 +1301,7 @@ private struct AppSettings: View {
                         .lineLimit(1).truncationMode(.tail)
                 }
                 .ubutton(.secondary, .small).frame(maxWidth: 205, alignment: .trailing)
-                .keyboardShortcut(.cancelAction)
+                .keyboardShortcut(model.settingsMenuOpen ? nil : .cancelAction)
             }
             Divider()
             if let running = model.running, let editor = model.settings, running.id == editor.target.id {

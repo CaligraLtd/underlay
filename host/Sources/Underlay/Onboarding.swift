@@ -304,7 +304,7 @@ struct SetupPage: View {
                         }.ubutton(.primary)
                     } else {
                         Button { model.onGo() } label: { Label("Open Linux", systemImage: "arrow.up.right") }
-                            .ubutton(.primary).keyboardShortcut(.defaultAction)
+                            .ubutton(.primary).keyboardShortcut(model.settingsMenuOpen ? nil : .defaultAction)
                     }
                 } else {
                     Button("Cancel") { model.cancelSetup() }.ubutton(.secondary).disabled(setup.phase == .cancelling)
@@ -381,7 +381,7 @@ struct SetupPage: View {
                         HStack(spacing: 10) {
                             Button("Show Log") { NSWorkspace.shared.activateFileViewerSelecting([ImageBuild.log]) }
                                 .ubutton(.secondary, .large)
-                            Button("Try Again") { model.prepare() }.ubutton(.primary, .large).keyboardShortcut(.defaultAction)
+                            Button("Try Again") { model.prepare() }.ubutton(.primary, .large).keyboardShortcut(model.settingsMenuOpen ? nil : .defaultAction)
                         }
                         .padding(.top, 6)
                     }

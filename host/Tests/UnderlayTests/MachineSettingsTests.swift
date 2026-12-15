@@ -159,3 +159,27 @@ import Testing
     model.booted = model.machine
     #expect(model.pendingSections.isEmpty)
 }
+
+@MainActor @Test func settingsMenuClosesWithoutLosingTheInspectedMachine() {
+    let model = LibraryModel()
+    let machine = Machine(id: "test-inspected", name: "Debian")
+    model.stage([machine], selected: machine.id)
+    model.showMachine(.sharing)
+    for section in LibraryModel.SettingsTab.allCases {
+        model.settingsMenuOpen = true
+        model.showSettings(section)
+        #expect(!model.settingsMenuOpen && model.settingsTab == section)
+        model.showMachine()
+        #expect(model.selected == machine.id && model.tab == .sharing)
+    }
+    model.settingsMenuOpen = true
+    #expect(model.canOpenPicker)
+    model.new()
+    #expect(!model.settingsMenuOpen && !model.canOpenPicker)
+    model.new(.debian)
+    model.draft.name = "alice"
+    model.new()
+    #expect(model.provisioning == .configuration && model.draft.name == "alice")
+    model.cancelNew()
+    #expect(model.canOpenPicker)
+}
