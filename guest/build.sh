@@ -15,7 +15,7 @@
 #
 # kernel writes /out/kernel/linux-underlay-*.pkg.tar.*, and does nothing if
 # one is there. packages needs it, and writes /out/pkgs/ (what the app
-# carries as its repository), /out/Image and /out/builder.img.
+# uses for its kit), /out/Image, /out/builder.img and /out/unlock.img.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 TARBALL_URL=${TARBALL_URL:-http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz}
@@ -43,7 +43,7 @@ setup() {
     # linux-underlay takes the kernel's place.
     pacman -Rdd --noconfirm linux-aarch64 linux-firmware 2>/dev/null || true
     pacman -Syu --noconfirm --needed base-devel git rust bc kmod inetutils python xmlto docbook-xsl \
-        mkinitcpio dosfstools e2fsprogs gnupg libarchive curl iproute2 util-linux zstd qemu-img
+        mkinitcpio cryptsetup e2fsprogs gnupg libarchive curl iproute2 util-linux zstd qemu-img
     echo "MAKEFLAGS=\"-j$(nproc)\"" >> /etc/makepkg.conf
     mkdir -p /build /out
     (cd /src && cp -r Cargo.toml Cargo.lock rustfmt.toml crates guest /build/)
@@ -92,9 +92,11 @@ packages() {
     cp "$k" /build/guest/underlay-{agent,guest,camera}/*.pkg.tar.* /out/pkgs/
     # The builder's initramfs holds this kernel's modules.
     pacman -U --noconfirm "$k"
+    bsdtar -xf /out/pkgs/underlay-agent-*.pkg.tar.* -C / usr/lib/underlay/underlay-agent
     /build/guest/image/make-builder.sh /out/builder.img
+    /build/guest/unlock/build.sh /out/unlock.img
     bsdtar -xOf "$k" boot/Image > /out/Image
-    (cd /out && sha256sum Image builder.img pkgs/*.pkg.tar.* > SHA256SUMS)
+    (cd /out && sha256sum Image builder.img unlock.img pkgs/*.pkg.tar.* > SHA256SUMS)
     ls -la /out /out/pkgs
 }
 

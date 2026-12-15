@@ -45,7 +45,7 @@ instead.
 | Show a notification | Any process on a session bus | Text only, truncated. Five in ten seconds. Shown only while Linux is not in front. Clicking it only brings Linux forward. | `noticesOnMac` |
 | Control the Mac's media player | Any process on a session bus | Six fixed commands (play, pause, play/pause, stop, next, previous), sent only to Spotify or Music, and only to the one that last reported playing | `mediaInLinux`, off by default |
 | Request Touch ID | Any process | See [Touch ID](#touch-id). One prompt at a time, only while Linux is in front. | `touchID`, off by default |
-| Request the disk key | Any process | See [Disk encryption](#disk-encryption) | None |
+| Request the disk key | The boot initramfs | See [Disk encryption](#disk-encryption) | None |
 
 ### Notes
 
@@ -141,18 +141,28 @@ appears only while Linux is in front.
 
 ## Disk encryption
 
-The key of an encrypted disk is stored in the Mac's login keychain under
-the volume's UUID and is released after a Touch ID check. The passphrase
-is not stored anywhere.
+The installer creates two LUKS2 slots. The recovery passphrase lives
+in memory during setup. The app can save a separate random key in the
+Mac's login keychain when the user chooses Touch ID. The first boot
+uses the freshly generated key once. Later starts require a successful
+LocalAuthentication biometric check in the app before it reads that
+key, or the disk passphrase. The biometric check is enforced by the app.
+Forgetting the saved key affects every copy with the same volume UUID.
+The passphrase slot remains usable.
 
-Any guest process can ask for the key by the volume's name. This reveals
-nothing new: a guest that has the disk open already holds what the key
-protects. The request causes a Touch ID or passphrase prompt on the Mac,
-which the user can dismiss.
+Only the installer and encrypted boots get a key port. The Mac listener
+checks that the Unix peer is the local VMM process. The bundled app
+answers only for the current volume, process and attempt. The host
+supplies the kernel and initramfs. The guest agent cannot forward an
+unlock request over its desktop bridge. Disk messages are excluded from
+bridge tracing. Cancelling an unlock ends that boot.
 
-The keychain key occupies one of two LUKS key slots and can be removed
-from the keychain, leaving the passphrase as the only way to open the
-disk.
+The encrypted disk protects guest files at rest. The host remains
+trusted. VM settings, saved display previews, installer logs, shared
+Mac folders and the clean distribution cache are outside the volume.
+Block discard keeps sparse disks small and can reveal allocation patterns.
+Disk copies share the original keys. Losing the passphrase and the
+saved key makes the contents inaccessible.
 
 ## Screen locking
 

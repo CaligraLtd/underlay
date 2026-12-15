@@ -85,9 +85,16 @@ enum Bundled {
     static var diskBytes: UInt64 { UInt64(Machines.current.effectiveDiskGB) << 30 }
 
     /// Publish a disk only after its boot metadata is safely on disk.
-    static func prepareDisk(progress: ((Double, String) -> Void)? = nil) throws {
+    static func prepareDisk(encryption: DiskCreation? = nil, progress: ((Double, String) -> Void)? = nil) throws {
         let fm = FileManager.default
         try prepareKernel()
+        if encryption != nil || Machines.current.encryptedVolume != nil {
+            guard fm.isReadableFile(atPath: ImageBuild.unlock.path) else {
+                throw NSError(domain: "Underlay", code: 6, userInfo: [
+                    NSLocalizedDescriptionKey: "The disk unlock image is missing. Reinstall Underlay."
+                ])
+            }
+        }
         try fm.createDirectory(at: disk.deletingLastPathComponent(), withIntermediateDirectories: true)
         if !fm.fileExists(atPath: disk.path) {
             let machine = Machines.current
@@ -95,15 +102,19 @@ enum Bundled {
             try? fm.removeItem(at: partial)
             defer { try? fm.removeItem(at: partial) }
             let found: ImageBuild.Found
+            guard machine.encryptedVolume == nil || machine.encryptedVolume == encryption?.volume else {
+                throw CocoaError(.fileNoSuchFile)
+            }
             if let image = machine.importing {
                 found = try ImageBuild.adopt(URL(fileURLWithPath: image), as: partial, progress: progress)
             } else {
-                found = try ImageBuild.make(partial, distro: machine.kind ?? .arch, progress: progress)
+                found = try ImageBuild.make(partial, distro: machine.kind ?? .arch, encryption: encryption, progress: progress)
             }
             _ = try Machines.edit(machine.id) {
                 $0.distro = found.distro
                 $0.system = found.name
                 $0.kernelArguments = found.arguments
+                $0.encryptedVolume = encryption?.volume
             }
             try fm.moveItem(at: partial, to: disk)
             if machine.importing != nil { Machines.update { $0.importing = nil } }
@@ -230,6 +241,9 @@ enum Bundled {
         args += ["--kernel", kernel.path,
                  "--cmdline", "console=hvc0 \(machine.kernelArguments ?? "") rw quiet TERM=dumb fbcon=font:TER16x32 systemd.firstboot=off plymouth.enable=0",
                  "--share-ro", "underlay-kit=\(kit.path)"]
+        if let volume = machine.encryptedVolume {
+            args += ["--initrd", ImageBuild.unlock.path, "--unlock-volume", volume]
+        }
         // The Mac's folders the settings share, for /mnt/mac in the guest.
         args += Config.shareArguments
         // Beside the network's socket, in the app's own folder: where the

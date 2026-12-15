@@ -1,15 +1,20 @@
 #!/bin/bash
-# Assemble and sign Underlay.app. Supply the kernel, builder and packages
+# Assemble and sign Underlay.app. Supply the kernel, both initramfs images and packages
 # together for a standalone app. Without them the app runs with arguments.
-#   dist/bundle.sh [-k Image -b builder.img -p packages-dir]
+#   dist/bundle.sh [-k Image -b builder.img -u unlock.img -p packages-dir]
 #                  [-s shaders-dir] [-o target/Underlay.app]
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 prefix=$root/target/vendor/prefix
-kernel= builder= packages= shaders= app=$root/target/Underlay.app
-while getopts k:b:p:s:o: o; do
-    case $o in k) kernel=$OPTARG ;; b) builder=$OPTARG ;; p) packages=$OPTARG ;; s) shaders=$OPTARG ;; o) app=$OPTARG ;; *) exit 2 ;; esac
+kernel= builder= unlock= packages= shaders= app=$root/target/Underlay.app
+while getopts k:b:u:p:s:o: o; do
+    case $o in k) kernel=$OPTARG ;; b) builder=$OPTARG ;; u) unlock=$OPTARG ;; p) packages=$OPTARG ;; s) shaders=$OPTARG ;; o) app=$OPTARG ;; *) exit 2 ;; esac
 done
+
+if [ -n "$kernel$builder$unlock$packages" ]; then
+    [ -n "$kernel" ] && [ -n "$builder" ] && [ -n "$unlock" ] && [ -n "$packages" ] ||
+        { echo "-k, -b, -u and -p go together" >&2; exit 2; }
+fi
 
 rm -rf "$app"
 c=$app/Contents
@@ -172,12 +177,12 @@ cat > "$c/Resources/vulkan/kosmickrisp_icd.json" <<EOF
 }
 EOF
 
-if [ -n "$kernel$builder$packages" ]; then
-    [ -n "$kernel" ] && [ -n "$builder" ] && [ -n "$packages" ] || { echo "-k, -b and -p go together" >&2; exit 2; }
+if [ -n "$kernel$builder$unlock$packages" ]; then
     echo "image builder from $kernel and $builder"
     mkdir -p "$c/Resources/builder"
     "$c/MacOS/Underlay" --pack-image "$kernel" "$c/Resources/builder/Image.lzfse"
-    cp "$builder" "$c/Resources/builder/builder.img"
+    install -m644 "$builder" "$c/Resources/builder/builder.img"
+    install -m644 "$unlock" "$c/Resources/builder/unlock.img"
     cp "$root/guest/image/build-image.sh" "$root/guest/image/import-image.sh" "$c/Resources/builder/"
     cp -R "$root/guest/image/keys" "$c/Resources/builder/keys"
     # The same kit and modules for every distribution.
@@ -188,13 +193,8 @@ if [ -n "$kernel$builder$packages" ]; then
     release=$(cat "$c/Resources/kit/release")
     grep -aq "Linux version $release " "$kernel" || {
         echo "$kernel is not the kernel of $packages ($release)" >&2; exit 1; }
-    # The installer loads its network driver from its own modules: of
-    # another release, it has no network and no download succeeds.
-    zstd -dqc < <(python3 -c '
-import sys; d = open(sys.argv[1], "rb").read(); i = d.find(b"TRAILER!!!") + 10
-while d[i] == 0: i += 1
-sys.stdout.buffer.write(d[i:])' "$builder") | cpio -it 2>/dev/null | grep -q "^usr/lib/modules/$release/" || {
-        echo "$builder does not hold the modules of $release" >&2; exit 1; }
+    python3 "$root/guest/unlock/verify.py" "$c/Resources/kit" \
+        "$c/Resources/builder/builder.img" "$c/Resources/builder/unlock.img"
 fi
 
 if [ -n "$shaders" ]; then

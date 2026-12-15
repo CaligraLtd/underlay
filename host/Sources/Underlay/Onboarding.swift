@@ -64,6 +64,8 @@ private struct Field<Content: View>: View {
 struct NewLinux: View {
     @ObservedObject var model: LibraryModel
     @FocusState private var focus: Int?
+    @State private var encrypt = false
+    @State private var choosingPassphrase = false
 
     private func label(_ text: String) -> some View {
         Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text2)
@@ -123,10 +125,11 @@ struct NewLinux: View {
                         Field(label: "Confirm password") { SecureField("", text: $model.draft.again).focused($focus, equals: 2) }
                     }
                     HStack(spacing: 10) {
-                        Toggle("Log in automatically", isOn: $model.draft.autologin).toggleStyle(.switch).controlSize(.small).labelsHidden()
-                        Text("Log in automatically").font(.system(size: 13)).foregroundStyle(Theme.text)
-                        Text("You’ll still need your password for sudo.").font(.system(size: 12.5)).foregroundStyle(Theme.text2)
+                        Toggle("Log in automatically", isOn: $model.draft.autologin).toggleStyle(.switch).controlSize(.small)
+                            .help("You’ll still need your Linux password for sudo.")
                         Spacer(minLength: 0)
+                        Toggle("Encrypt disk", isOn: $encrypt).toggleStyle(.switch).controlSize(.small)
+                            .help("Protect this disk with a separate passphrase and optional Touch ID.")
                     }
                     if let why = d.problem, !why.isEmpty {
                         Text(why).font(.system(size: 13)).foregroundStyle(Theme.red)
@@ -140,7 +143,10 @@ struct NewLinux: View {
                 Spacer(minLength: 0)
                 Button("Cancel") { model.asking = false; model.draft = LibraryModel.Draft() }
                     .ubutton(.secondary).keyboardShortcut(.cancelAction)
-                Button(d.image == nil ? "Create Machine" : "Import Disk") { model.create() }
+                Button(d.image != nil ? "Import Disk" : encrypt ? "Continue…" : "Create Machine") {
+                    if encrypt && d.image == nil { choosingPassphrase = true }
+                    else { model.create() }
+                }
                     .ubutton(.primary).keyboardShortcut(.defaultAction).disabled(d.problem != nil)
             }
             .padding(.horizontal, 26).padding(.vertical, 14)
@@ -151,7 +157,55 @@ struct NewLinux: View {
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
         .shadow(color: .black.opacity(0.6), radius: 40, y: 20)
+        .sheet(isPresented: $choosingPassphrase) { EncryptionSheet(model: model) }
         .onAppear { focus = d.name.isEmpty ? 0 : 1 }
+    }
+}
+
+/// Keep the recovery credential out of the account draft and its snapshots.
+private struct EncryptionSheet: View {
+    @ObservedObject var model: LibraryModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var passphrase = ""
+    @State private var confirmation = ""
+    @State private var remember = false
+    @State private var failure: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let problem = DiskCreation.problem(passphrase, confirmation)
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Encrypt the Linux disk", systemImage: "lock.shield")
+                .font(.title2.bold())
+            Text("Choose a disk passphrase of at least eight characters. Keep it somewhere safe. Underlay can’t recover it if you lose it.")
+                .fixedSize(horizontal: false, vertical: true)
+            SecureField("Disk passphrase", text: $passphrase).focused($focused)
+            SecureField("Confirm disk passphrase", text: $confirmation)
+            if DiskLock.touchAvailable {
+                Toggle("Save a key in this Mac’s keychain for Touch ID", isOn: $remember)
+            }
+            Text("The disk passphrase stays the same when you change your Linux password.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let message = failure ?? problem, !message.isEmpty {
+                Text(message).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Back") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Create Encrypted Machine") {
+                    do {
+                        let keys = try DiskCreation(passphrase: passphrase, remember: remember)
+                        passphrase = ""
+                        confirmation = ""
+                        dismiss()
+                        model.create(encryption: keys)
+                    } catch { failure = "Couldn’t generate a disk key. Try again." }
+                }
+                .keyboardShortcut(.defaultAction).disabled(problem != nil)
+            }
+        }
+        .padding(24).frame(width: 440)
+        .onAppear { focused = true }
     }
 }
 

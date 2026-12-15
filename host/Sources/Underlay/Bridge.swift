@@ -18,7 +18,7 @@ enum Bridge {
         p.append(contentsOf: topic.utf8)
         p.append(contentsOf: fields.joined(separator: "\0").utf8)
         guard p.count <= Proto.maxPayload else { return }
-        if ProcessInfo.processInfo.environment["UNDERLAY_TRACE_BRIDGE"] != nil {
+        if !topic.hasPrefix("disk"), ProcessInfo.processInfo.environment["UNDERLAY_TRACE_BRIDGE"] != nil {
             NSLog("Underlay: bridge out: %@ %@", topic, fields.joined(separator: " | "))
         }
         send(Proto.frame(.bridge, p))
@@ -30,7 +30,7 @@ enum Bridge {
               let topic = String(data: payload.dropFirst().prefix(n), encoding: .utf8),
               let text = String(data: payload.dropFirst(1 + n), encoding: .utf8) else { return }
         let fields = text.components(separatedBy: "\0")
-        if ProcessInfo.processInfo.environment["UNDERLAY_TRACE_BRIDGE"] != nil {
+        if !topic.hasPrefix("disk"), ProcessInfo.processInfo.environment["UNDERLAY_TRACE_BRIDGE"] != nil {
             NSLog("Underlay: bridge: %@ %@", topic, fields.joined(separator: " | "))
         }
         DispatchQueue.main.async {
@@ -42,8 +42,6 @@ enum Bridge {
                 Media.shared.resend()
                 Touch.shared.resend()
             case "disk": DiskLock.shared.asked(fields)
-            case "disk-state": DiskLock.shared.said(fields)
-            case "disk-prepared": DiskLock.shared.prepared(fields)
             case "touch": Touch.shared.ask(fields)
             case "touch-cancel": Touch.shared.cancel(fields.first ?? "")
             case "notice": Notices.shared.show(fields)

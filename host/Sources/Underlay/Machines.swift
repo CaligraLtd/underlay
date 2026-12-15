@@ -46,6 +46,8 @@ struct Machine: Codable, Equatable, Identifiable {
     var pendingAutologin: Bool?
     /// Root device, filesystem and security module reported by the image builder.
     var kernelArguments: String?
+    /// A LUKS UUID only. Neither disk credential belongs in machine.json.
+    var encryptedVolume: String?
     /// A disk image to make the machine's disk from at its first start,
     /// in place of a distribution.
     var importing: String?
@@ -310,7 +312,9 @@ enum Machines {
     /// Removes a machine and its disk for good. Not the running one.
     static func delete(_ id: String) throws {
         guard id != cached?.id else { return }
+        let volume = load(id)?.encryptedVolume
         try fm.removeItem(at: root.appendingPathComponent(id))
+        if let volume, !all.contains(where: { $0.encryptedVolume == volume }) { DiskLock.forget(volume) }
         if UserDefaults.standard.string(forKey: "machine") == id {
             UserDefaults.standard.removeObject(forKey: "machine")
         }

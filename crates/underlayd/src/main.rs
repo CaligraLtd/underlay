@@ -115,6 +115,13 @@ struct Args {
     /// to the front (`mac-open --app`): `apps.tsv` and an icon for each.
     #[arg(long, value_name = "DIR")]
     mac_apps: Option<PathBuf>,
+    /// Provision just this LUKS volume in the isolated installer. Read
+    /// the random key and recovery passphrase from the app's stdin pipe.
+    #[arg(long, requires = "initrd", conflicts_with_all = ["unlock_volume", "disk_key_file", "disk_pass_file"])]
+    create_volume: Option<String>,
+    /// Let the app answer early boot requests only for this LUKS volume.
+    #[arg(long, requires = "initrd", conflicts_with_all = ["disk_key_file", "disk_pass_file"])]
+    unlock_volume: Option<String>,
     /// A file holding the key of the guest's encrypted disk, for its
     /// initramfs, in place of asking the app (and so the keychain).
     #[arg(long, value_name = "FILE")]
@@ -421,9 +428,8 @@ fn main() -> Result<()> {
             )?
         };
     }
-    {
-        let files = diskkey::Files { key: args.disk_key_file.clone(), pass: args.disk_pass_file.clone() };
-        let path = cstr(&diskkey::listen(agent, files)?)?;
+    if let Some(keys) = diskkey::Keys::from_args(&args)? {
+        let path = cstr(&diskkey::listen(agent, keys)?)?;
         unsafe {
             k(
                 "krun_add_vsock_port",

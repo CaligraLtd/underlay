@@ -52,7 +52,7 @@ mkdir disk
 boot_guest() { BASH_ENV="$PWD/mocks" bash install kit; }
 boot_guest
 boot_guest
-[[ $(wc -l < operations) == 2 ]]
+[[ $(wc -l < operations) -eq 2 ]]
 grep -q underlay-firstboot.service units
 grep -q underlay-kit.service units
 if grep -Eq 'underlay-(repo|esp).service' units; then echo "enabled obsolete units"; exit 1; fi

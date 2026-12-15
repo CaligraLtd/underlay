@@ -11,6 +11,7 @@ preserves the machine.
 | --- | --- | --- |
 | Choose Linux | `Onboarding.swift`, `LibraryModel.Draft` | Distribution determines available desktops. An import bypasses account creation. |
 | Prepare disk | `Bundled.prepareDisk`, `ImageBuild` | The builder reports progress. Disk errors offer the build log and a retry. Cancellation waits for the worker before discarding the new machine. |
+| Encrypt disk (optional) | `DiskCreation`, `ImageBuild.provision` | New installs only. Confirm a recovery passphrase and optionally save a key for Touch ID. Verify the encrypted copy before creating the account. |
 | Create account | `account.rs`, `firstboot` | The service either consumes the account or prompts on tty1. The Mac stores the pending login preference without saving the password. |
 | Install desktop | `setup-desktop` | Package and configuration failures leave a pending desktop. Restart and Retry reboots that machine and reuses the existing account. Save any open work first. |
 | Start session | `FirstBoot.swift` | Automatic login requires a Wayland socket and the corresponding desktop process under the same UID. Manual GNOME accepts the greeter. Manual Plasma and Hyprland start from tty1, so a live getty is sufficient. Console installs also use getty. |

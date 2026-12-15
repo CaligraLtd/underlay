@@ -26,9 +26,9 @@ from its own servers, builds the disk and boots it.
 | Graphics | Vulkan 1.4 on the Mac's GPU through Venus and KosmicKrisp, and OpenGL 4.6 through Zink. |
 | Input | Every key reaches Linux, including system shortcuts and media keys. The trackpad is passed through as a multitouch touchpad, so scrolling, tapping and gestures are handled by libinput. |
 | Distributions | Arch Linux, Fedora 45, Ubuntu 26.04 LTS and Debian 13, each installed from the distribution's own image and checked against its signature. A Linux disk image you already have can be imported. |
-| Boot | A login prompt in under a second. |
+| Boot | Direct kernel boot on every distribution. Encrypted disks unlock before Linux starts its services. |
 | Hardware | Sound, the microphone, networking, the battery, the lid, sleep, the clock and the time zone. |
-| Storage | A sparse disk image that grows on demand. |
+| Storage | A sparse disk that grows on demand. New installations can use LUKS2 with a passphrase and optional Touch ID. |
 | Shared folders | Edit folders and permissions under Sharing. Retry missing mounts there. New folders, removals and access changes take effect after a restart. |
 | Camera | [Share the built-in camera](docs/camera.md) for a single VM session. |
 | Virtualization | Enable KVM under Resources for any distribution on supported Macs. |
@@ -90,6 +90,11 @@ underlay                  # a login shell in Linux
 underlay make -j8         # run one command; the exit status is the command's
 tar c . | underlay tar x  # pipes work in both directions
 ```
+
+To protect a new machine, turn on **Encrypt disk** during setup. Keep
+the disk passphrase safe. Changing your Linux password does not change it.
+Encryption is available for all four distributions during creation.
+Imported and existing disks are left as they are. [What encryption covers](docs/security.md#disk-encryption).
 
 The guest is an ordinary installation of its distribution, updated with
 `pacman`, `dnf` or `apt` as usual. Underlay supplies and updates the kernel,

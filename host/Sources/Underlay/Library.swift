@@ -118,6 +118,7 @@ final class LibraryModel: ObservableObject {
     /// Pictures of the window are being taken: nothing is read from disk.
     var staged = false
     private var account: FirstAccount?
+    private var diskCreation: DiskCreation?
 
     /// Start the current machine with the screen, or behind the library
     /// for a first start; go to the running one; and the rest.
@@ -302,9 +303,10 @@ final class LibraryModel: ObservableObject {
         if let window { panel.beginSheetModal(for: window, completionHandler: use) } else { use(panel.runModal()) }
     }
 
-    func create() {
+    func create(encryption: DiskCreation? = nil) {
         guard setup == nil, guest == nil, draft.problem == nil else { return }
         let d = draft
+        diskCreation = d.image == nil ? encryption : nil
         let m = Machines.create(name: d.image == nil ? d.distro.short : "Linux")
         Machines.use(m.id)
         current = m.id
@@ -337,10 +339,11 @@ final class LibraryModel: ObservableObject {
         s.phase = .disk
         setup = s
         ImageBuild.begin()
+        let encryption = diskCreation
         var shown = ""
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             do {
-                try Bundled.prepareDisk { fraction, status in
+                try Bundled.prepareDisk(encryption: encryption) { fraction, status in
                     // A report per megabyte; the window needs one per change.
                     let text = "\(Int(fraction * 100)) \(status)"
                     guard text != shown else { return }
@@ -357,6 +360,8 @@ final class LibraryModel: ObservableObject {
                     makeSettings()
                     guest = setup?.machine
                     run = .starting
+                    if let encryption { DiskLock.shared.created(encryption) }
+                    diskCreation = nil
                     let first = account
                     account = nil
                     if setup?.imported == true {
@@ -396,6 +401,7 @@ final class LibraryModel: ObservableObject {
     func cancelSetup() {
         guard let s = setup, s.phase != .firstBoot, s.phase != .cancelling else { return }
         account = nil
+        diskCreation = nil
         setup?.phase = .cancelling
         if s.phase == .disk {
             ImageBuild.cancel()

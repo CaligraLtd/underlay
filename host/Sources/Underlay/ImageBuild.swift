@@ -13,12 +13,7 @@ enum ImageBuild {
     private static var importer: URL { dir.appendingPathComponent("import-image.sh") }
     private static var keys: URL { dir.appendingPathComponent("keys") }
 
-    static var available: Bool {
-        let fm = FileManager.default
-        return fm.fileExists(atPath: kernel.path) && fm.fileExists(atPath: initrd.path)
-            && fm.fileExists(atPath: script.path) && fm.fileExists(atPath: importer.path)
-            && fm.fileExists(atPath: Bundled.kit.appendingPathComponent("install").path)
-    }
+    static var unlock: URL { dir.appendingPathComponent("unlock.img") }
 
     static func base(_ distro: Distro) -> URL {
         Bundled.support.appendingPathComponent("base-\(distro.rawValue).img")
@@ -89,7 +84,7 @@ enum ImageBuild {
     /// there is none or it is old. Blocks until done; `progress` gets how
     /// far (0 to 1) and what is happening.
     @discardableResult
-    static func make(_ disk: URL, distro: Distro = .arch, progress: ((Double, String) -> Void)?) throws -> Found {
+    static func make(_ disk: URL, distro: Distro = .arch, encryption: DiskCreation? = nil, progress: ((Double, String) -> Void)?) throws -> Found {
         let fm = FileManager.default
         try fm.createDirectory(at: Bundled.support, withIntermediateDirectories: true)
         let base = base(distro)
@@ -100,7 +95,9 @@ enum ImageBuild {
             let partial = base.appendingPathExtension("partial")
             try? fm.removeItem(at: partial)
             do {
-                let found = try build(to: partial, distro: distro, source: nil, progress: progress)
+                let found = try build(to: partial, distro: distro, source: nil) { fraction, status in
+                    progress?(encryption == nil ? fraction : fraction * 0.85, status)
+                }
                 guard found.distro == distro.rawValue else { throw failure("The installer reported a different distribution.") }
                 // A failed refresh must never pair an old root UUID with a new disk.
                 made = nil
@@ -115,10 +112,96 @@ enum ImageBuild {
                 NSLog("Underlay: no new base image (%@); using the one there is", error.localizedDescription)
             }
         }
-        guard let found = Found(conf) else { throw failure("The cached disk is missing its startup information.") }
-        progress?(1, "Copying the system")
-        try fm.copyItem(at: base, to: disk)
+        guard var found = Found(conf) else { throw failure("The cached disk is missing its startup information.") }
+        if let encryption {
+            progress?(0.86, "Creating the encrypted disk")
+            try provision(disk, base: base, creation: encryption, bytes: Bundled.diskBytes,
+                          helper: Bundled.underlayd, kernel: Bundled.kernel, builder: initrd,
+                          console: log, progress: progress)
+            found.arguments = encryptedArguments(found.arguments, volume: encryption.volume)
+        } else {
+            progress?(1, "Copying the system")
+            try fm.copyItem(at: base, to: disk)
+        }
         return found
+    }
+
+    /// Only the filesystem and security module from the source matter.
+    /// The new volume has no cloud image partitions or btrfs subvolumes.
+    static func encryptedArguments(_ source: String, volume: String) -> String {
+        let security = source.split(separator: " ").filter { $0.hasPrefix("lsm=") }
+        return (["root=/dev/mapper/root", "rootfstype=ext4",
+                 "cryptdevice=UUID=\(volume):root:allow-discards"] + security.map(String.init)).joined(separator: " ")
+    }
+
+    /// The installer sees a blank disk and a read-only copy of the clean
+    /// base. No networking, personal shares or installer credentials on disk.
+    static func provision(_ disk: URL, base: URL, creation: DiskCreation, bytes: UInt64,
+                          helper: URL, kernel: URL, builder: URL, console: URL,
+                          progress: ((Double, String) -> Void)?) throws {
+        let fm = FileManager.default
+        let work = fm.temporaryDirectory.appendingPathComponent("underlay-\(getpid())-\(UUID().uuidString.prefix(8))")
+        try fm.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: work) }
+        try fm.copyItem(at: base, to: work.appendingPathComponent("source.img"))
+        try fm.createDirectory(at: console.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: console, options: .atomic)
+        try Data().write(to: disk, options: .withoutOverwriting)
+        var finished = false
+        defer { if !finished { try? fm.removeItem(at: disk) } }
+        let output = try FileHandle(forWritingTo: disk)
+        try output.truncate(atOffset: bytes)
+        try output.close()
+
+        let vm = Process()
+        vm.executableURL = helper
+        vm.arguments = ["--kernel", kernel.path, "--initrd", builder.path, "--disk", disk.path,
+                        "--cmdline", "console=hvc0 quiet underlay_encrypt=\(creation.volume)",
+                        "--create-volume", creation.volume, "--console", console.path,
+                        "--share-ro", "image=\(work.path)", "--cpus", "4", "--memory", "4096"]
+        let pipe = Pipe()
+        // At most 1,088 bytes. Send before launch so early termination
+        // cannot break a write or leave the installer waiting for EOF.
+        try pipe.fileHandleForWriting.write(contentsOf: creation.key + creation.passphrase)
+        try pipe.fileHandleForWriting.close()
+        vm.standardInput = pipe
+        vm.standardOutput = FileHandle.nullDevice
+        vm.standardError = FileHandle.nullDevice
+        try vm.run()
+        lock.lock()
+        children = [vm]
+        let stop = cancelled
+        lock.unlock()
+        defer {
+            lock.lock()
+            children = []
+            lock.unlock()
+        }
+        let deadline = Date().addingTimeInterval(600)
+        var copying = false
+        while vm.isRunning {
+            if stop || Date() > deadline {
+                vm.terminate()
+                vm.waitUntilExit()
+                throw failure("The disk installer stopped before encryption finished.")
+            }
+            if !copying, let text = try? String(contentsOf: console, encoding: .utf8),
+               text.contains("underlay-encrypt: Copying") {
+                copying = true
+                progress?(0.95, "Copying Linux to the encrypted disk")
+            }
+            usleep(250_000)
+        }
+        let log = String(decoding: try Data(contentsOf: console), as: UTF8.self)
+        let input = try FileHandle(forReadingFrom: disk)
+        defer { try? input.close() }
+        let header = try input.read(upToCount: 208) ?? Data()
+        guard vm.terminationStatus == 0, log.contains("underlay-encrypt: done"),
+              header.prefix(8) == Data([76, 85, 75, 83, 186, 190, 0, 2]),
+              header.dropFirst(168).prefix(36).elementsEqual(creation.volume.utf8) else {
+            throw failure("Couldn’t create the encrypted disk. Check the installer log and try again.")
+        }
+        finished = true
     }
 
     /// A new disk at `disk` from a disk image of the user's, raw or

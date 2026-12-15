@@ -1,17 +1,11 @@
-//! The key of the guest's encrypted disk, for its initramfs (see
-//! `underlay_proto::exec::DISK_PORT` and the agent's `unlock`). The daemon
-//! holds no key: each request goes to the app as a bridge message
-//! (`disk`: a number, the verb, the volume, the attempt) and the app
-//! answers (`disk-keys`: the number, then each key in hex), from the
-//! Mac's keychain or from what the person types. Without an app, or for a
-//! run without one's dialogs, `--disk-key-file` and `--disk-pass-file`
-//! answer instead: the first attempt gets the key, the second the
-//! passphrase.
-
+//! Only an encrypted boot or its installer gets a disk-key port. Service
+//! requests serially and retire the listener when the mapping opens.
+//! Diagnostic CLI boots can instead provide explicit key files.
 use crate::agent::Agent;
 use anyhow::{Context, Result};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
@@ -34,10 +28,41 @@ fn state() -> &'static Mutex<State> {
     STATE.get_or_init(Mutex::default)
 }
 
-#[derive(Clone, Default)]
-pub struct Files {
-    pub key: Option<PathBuf>,
-    pub pass: Option<PathBuf>,
+pub enum Keys {
+    Create(String, Vec<u8>),
+    Unlock(String),
+    Files(Option<PathBuf>, Option<PathBuf>),
+}
+
+impl Keys {
+    pub fn from_args(args: &crate::Args) -> Result<Option<Self>> {
+        if let Some(volume) = &args.create_volume {
+            let mut secret = Vec::new();
+            std::io::stdin().take(1089).read_to_end(&mut secret)?;
+            anyhow::ensure!(
+                (72..=1088).contains(&secret.len()),
+                "invalid disk key or passphrase length"
+            );
+            Ok(Some(Self::Create(volume.clone(), secret)))
+        } else if let Some(volume) = &args.unlock_volume {
+            Ok(Some(Self::Unlock(volume.clone())))
+        } else if args.disk_key_file.is_some() || args.disk_pass_file.is_some() {
+            Ok(Some(Self::Files(
+                args.disk_key_file.clone(),
+                args.disk_pass_file.clone(),
+            )))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn accepts(&self, verb: &str, volume: &str) -> bool {
+        match self {
+            Self::Create(expected, _) => verb == "encrypt" && expected == volume,
+            Self::Unlock(expected) => matches!(verb, "unlock" | "opened") && expected == volume,
+            Self::Files(..) => true,
+        }
+    }
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -58,15 +83,36 @@ fn file_key(path: &Option<PathBuf>) -> Option<String> {
     (!bytes.is_empty()).then(|| hex(&bytes))
 }
 
-pub fn listen(agent: &'static Agent, files: Files) -> Result<PathBuf> {
+// libkrun opens the Unix socket in this process on behalf of the
+// guest. A different Mac process must not be able to claim its keys.
+fn from_vmm(conn: &UnixStream) -> bool {
+    let mut pid: libc::pid_t = 0;
+    let mut len = size_of_val(&pid) as libc::socklen_t;
+    // SAFETY: the connected fd stays live and len is the exact size of pid.
+    let result = unsafe {
+        libc::getsockopt(
+            conn.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERPID,
+            (&raw mut pid).cast(),
+            &mut len,
+        )
+    };
+    result == 0 && len as usize == size_of_val(&pid) && pid as u32 == std::process::id()
+}
+
+pub fn listen(agent: &'static Agent, mut keys: Keys) -> Result<PathBuf> {
     let path = std::env::temp_dir().join(format!("underlay-{}-disk.sock", std::process::id()));
     let _ = std::fs::remove_file(&path);
     let listener = UnixListener::bind(&path).with_context(|| format!("listening at {}", path.display()))?;
+    let socket = path.clone();
     std::thread::Builder::new().name("disk-key".into()).spawn(move || {
         for conn in listener.incoming().flatten() {
-            let files = files.clone();
-            std::thread::spawn(move || serve(conn, agent, &files));
+            if from_vmm(&conn) && serve(conn, agent, &mut keys).is_some() {
+                break;
+            }
         }
+        let _ = std::fs::remove_file(socket);
     })?;
     Ok(path)
 }
@@ -81,34 +127,35 @@ pub fn answered(b: &Bridge) {
     }
 }
 
-fn serve(conn: UnixStream, agent: &'static Agent, files: &Files) {
-    let _ = conn.set_read_timeout(Some(Duration::from_secs(5)));
+fn serve(conn: UnixStream, agent: &'static Agent, source: &mut Keys) -> Option<()> {
+    conn.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     let mut line = String::new();
-    let Ok(clone) = conn.try_clone() else { return };
-    if BufReader::new(std::io::Read::take(clone, 128)).read_line(&mut line).is_err() {
-        return;
-    }
+    BufReader::new((&conn).take(128)).read_line(&mut line).ok()?;
     let words: Vec<&str> = line.split_whitespace().collect();
     let plain = |w: &str| !w.is_empty() && w.len() <= 40 && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     let word = |i: usize| words.get(i).copied().filter(|w| plain(w));
-    let (Some(verb), Some(volume)) = (word(0), word(1)) else { return };
+    let (verb, volume) = (word(0)?, word(1)?);
     let extra = word(2).unwrap_or("");
+    if !source.accepts(verb, volume) {
+        return None;
+    }
     let wants = match verb {
         "unlock" => 1,
         "encrypt" => 2,
-        "progress" | "opened" | "encrypted" | "failed" => 0,
-        _ => return,
+        "opened" => 0,
+        _ => return None,
     };
-    log::info!("disk: the guest: {verb} {volume} {extra}");
-    let from_files = files.key.is_some() || files.pass.is_some();
     let keys: Vec<String> = if wants == 0 {
-        agent.to_app_bridge(Bridge::new("disk", format!("0\0{verb}\0{volume}\0{extra}")));
         Vec::new()
-    } else if from_files {
+    } else if let Keys::Create(_, secret) = source {
+        let keys = vec![hex(&secret[..64]), hex(&secret[64..])];
+        secret.fill(0);
+        keys
+    } else if let Keys::Files(key, pass) = source {
         match (verb, extra) {
-            ("encrypt", _) => [file_key(&files.key), file_key(&files.pass)].into_iter().flatten().collect(),
-            (_, "1") => file_key(&files.key).or_else(|| file_key(&files.pass)).into_iter().collect(),
-            (_, "2") if files.key.is_some() => file_key(&files.pass).into_iter().collect(),
+            ("encrypt", _) => [file_key(key), file_key(pass)].into_iter().flatten().collect(),
+            (_, "1") => file_key(key).or_else(|| file_key(pass)).into_iter().collect(),
+            (_, "2") if key.is_some() => file_key(pass).into_iter().collect(),
             _ => Vec::new(),
         }
     } else {
@@ -137,4 +184,22 @@ fn serve(conn: UnixStream, agent: &'static Agent, files: &Files) {
         answer.push_str("none\n");
     }
     let _ = (&conn).write_all(answer.as_bytes());
+    (verb != "unlock" || keys.is_empty()).then_some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_requested_volume_and_operation() {
+        let unlock = Keys::Unlock("a".into());
+        assert!(unlock.accepts("unlock", "a"));
+        assert!(!unlock.accepts("unlock", "b"));
+        assert!(!unlock.accepts("encrypt", "a"));
+        let create = Keys::Create("a".into(), vec![]);
+        assert!(create.accepts("encrypt", "a"));
+        assert!(!create.accepts("unlock", "a"));
+        assert!(!create.accepts("encrypt", "b"));
+    }
 }

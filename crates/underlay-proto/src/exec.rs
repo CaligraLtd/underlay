@@ -19,10 +19,10 @@ use std::io::{self, Read, Write};
 pub const PORT: u32 = 1101;
 /// The vsock port the guest connects to, to have the Mac open something.
 pub const OPEN_PORT: u32 = 1102;
-/// The vsock port the guest's initramfs asks for its disk's key on: a line
-/// (`unlock VOLUME ATTEMPT`, or `encrypt VOLUME` for both keys), answered
-/// with `none`, or `keys` and a line of hex for each. `progress VOLUME
-/// PERCENT`, `opened`, `encrypted` and `failed VOLUME` only tell.
+/// The installer requests both credentials with `encrypt VOLUME`. The
+/// boot initramfs sends `unlock VOLUME ATTEMPT` for one. The reply is
+/// `none` or `keys`, one hex line per credential and `end`. On success,
+/// `opened VOLUME` retires the listener.
 pub const DISK_PORT: u32 = 1103;
 
 /// Host to guest, first: a [`Start`].

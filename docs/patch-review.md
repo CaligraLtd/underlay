@@ -69,7 +69,7 @@ from the same kernel build. No change to the Linux kernel was needed here.
   enabled Linux created a KVM VM with a 36-bit IPA. The same probe passed
   with an Arch disk and its own /boot/Image loaded directly. The Arch EFI
   boot stalled with nesting enabled and booted normally with it disabled.
-  The app and CLI now guard that combination. The probe stops at VM creation.
+  Underlay now boots every kernel directly and builds libkrun without EFI. The probe stops at VM creation.
 * Machine-specific sharing and resources can be edited while a different
   machine runs. Access changes take effect at the next boot. Guest writes
   reached a private writable host folder and failed on the read-only one.

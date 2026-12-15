@@ -62,6 +62,7 @@ jobs:
             target/guest/pkgs
             target/guest/Image
             target/guest/builder.img
+            target/guest/unlock.img
             target/guest/SHA256SUMS
           key: guest-${{ hashFiles('target/guest/kernel/**', 'guest/**', 'crates/underlay-agent/**', 'crates/underlay-proto/**') }}
       - name: Build the packages and the image builder
@@ -79,6 +80,7 @@ jobs:
             target/guest/pkgs
             target/guest/Image
             target/guest/builder.img
+            target/guest/unlock.img
             target/guest/SHA256SUMS
           retention-days: 7
 
@@ -149,7 +151,7 @@ jobs:
         run: |
           mkdir -p target/shaders
           zstd -dc dist/shaders.tar.zst | tar -x -C target/shaders --strip-components 1
-          dist/bundle.sh -k target/guest/Image -b target/guest/builder.img -p target/guest/pkgs -s target/shaders
+          dist/bundle.sh -k target/guest/Image -b target/guest/builder.img -u target/guest/unlock.img -p target/guest/pkgs -s target/shaders
           dist/dmg.sh
           shasum -a 256 target/Underlay.dmg
       - name: Nothing in it needs this machine or a newer macOS

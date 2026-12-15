@@ -428,29 +428,27 @@ session bus in KWin and GNOME.
 
 ## Disk encryption
 
-An encrypted machine uses LUKS2 on its root partition, opened in the
-initramfs with mkinitcpio's `encrypt` hook as on any Arch installation.
-Underlay adds a hook, `underlay-unlock`, that runs first and requests the
-key from the host over vsock.
+A fresh installation can use a whole-disk LUKS2 volume. The app supplies
+a clean base to a second, offline builder VM over a read-only share.
+`guest/image/encrypt.sh` rejects a nonblank target, formats the new disk,
+verifies both key slots and copies the files into an ext4 filesystem.
+The copy preserves capabilities and labels. Fedora's subvolumes become
+directories. Underlay retains the security module arguments and replaces
+partition-specific arguments with the encrypted mapping. The first
+account and desktop are created after unlock. Imported disks skip this
+step. Existing machines are never converted.
 
-The volume has two key slots:
+The installer receives a fresh 64-byte random key and a separate recovery
+passphrase over a pipe. The daemon supplies them to the installer through
+the disk-key port. The app checks completion, LUKS version and UUID before
+publishing the disk. Failed builds discard the partial output.
 
-| Slot | Stored | Used when |
-|---|---|---|
-| A random key | In the Mac's login keychain | Released to the guest after a Touch ID check |
-| A passphrase | Nowhere | Requested by the app when the keychain or Touch ID is unavailable, and by the console when no host responds |
-
-Either slot opens the disk with plain `cryptsetup` on any Linux system.
-
-Encryption is applied in place. The Encrypt button in the settings takes
-a passphrase and has the agent prepare the boot configuration. On the
-next start, the hook shrinks the filesystem by 32 MiB to make room for
-the header and runs `cryptsetup reencrypt --encrypt`, which resumes if it
-is interrupted. If the process cannot begin, the guest boots unencrypted
-as before.
-
-Because every block is written once, the disk file on the Mac grows to
-its full size until the guest's next `fstrim`.
+Subsequent boots pass the app's `unlock.img` to the same kernel. The
+initramfs checks the LUKS UUID, requests a credential over vsock and
+opens `/dev/mapper/root`. A cancelled prompt, unavailable key service or
+five rejected credentials powers the VM off. The unlock listener closes
+on success. The initramfs trusts the app for the expected UUID. See the
+[security notes](security.md#disk-encryption) for key handling and scope.
 
 ## Machines and the first run
 
@@ -482,6 +480,7 @@ within Linux quits the app.
 | `cpus` | All of the Mac's cores but two |
 | `memoryMiB` | Half of the Mac's memory |
 | `diskGiB` | 128. The disk can be enlarged but not shrunk. |
+| `encryptedVolume` | LUKS UUID, present only for encrypted disks. |
 | `nested` | Off. Exposes KVM on supported Macs. |
 
 These values are read when the guest starts. The Resources tab

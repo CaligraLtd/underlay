@@ -300,8 +300,35 @@ struct MachineTab: View {
                     }
                 }
             }
+            if let volume = model.target.encryptedVolume {
+                DiskAccess(volume: volume).id(volume)
+            }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)
+    }
+}
+
+private struct DiskAccess: View {
+    let volume: String
+    @State private var saved = false
+    @State private var confirming = false
+
+    var body: some View {
+        Section("Disk encryption") {
+            LabeledContent("LUKS2", value: saved ? "Touch ID or passphrase" : "Passphrase")
+            if saved {
+                Button("Forget Saved Key…") { confirming = true }
+                    .confirmationDialog("Forget the key for this disk and its copies?", isPresented: $confirming) {
+                        Button("Forget Key", role: .destructive) {
+                            DiskLock.forget(volume)
+                            saved = DiskLock.hasKey(volume)
+                        }
+                    } message: {
+                        Text("You’ll need the disk passphrase at the next start. Make sure you have it before continuing.")
+                    }
+            }
+        }
+        .onAppear { saved = DiskLock.hasKey(volume) }
     }
 }
 

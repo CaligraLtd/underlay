@@ -1,10 +1,20 @@
 #!/usr/bin/ash
-# Before `encrypt`: the Mac's key for the volume, if it gives one. With
-# /dev/mapper/NAME there, `encrypt` does nothing; without, it asks the
-# console for the passphrase.
+# shellcheck shell=dash
 
 run_hook() {
-    [ -n "${cryptdevice}" ] || return 0
-    modprobe -a -q dm-crypt vmw_vsock_virtio_transport >/dev/null 2>&1
-    /usr/lib/underlay/underlay-agent unlock "${cryptdevice}" "${underlay_plain}" || true
+    # Old Arch boot entries also have this hook followed by "encrypt".
+    # Leave interactive recovery to that hook when present.
+    case " $HOOKS " in *" encrypt "*) legacy=yes ;; *) legacy=no ;; esac
+    if [ -n "${cryptdevice:-}" ] && [ "${root:-}" = /dev/mapper/root ] &&
+        modprobe -a dm-crypt vmw_vsock_virtio_transport &&
+        /usr/lib/underlay/underlay-agent unlock "$cryptdevice" &&
+        [ -b /dev/mapper/root ]; then
+        return 0
+    fi
+    [ "$legacy" = yes ] && return 0
+    # Cancelled, unavailable or exhausted. A direct-boot guest has no
+    # interactive console. Never fall through to a shell or plain root.
+    echo 'underlay-disk: unlock cancelled or failed' >/dev/console
+    poweroff -f
+    exit 1
 }

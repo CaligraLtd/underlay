@@ -19,9 +19,7 @@ loaded and the video node can remain visible after sharing ends.
 
 ## Guest requirements
 
-New release images include the optional module. On existing Arch machines
-with the app repository enabled, run `sudo pacman -Syu underlay-camera`
-and restart Linux. Imported distributions use the app's kit at boot.
+The app supplies the optional module through the shared kit at boot.
 Check `systemctl status underlay-webcam.socket`, `uname -r` and
 `modinfo -F vermagic v4l2loopback` if video is unavailable. The receiver
 needs systemd, udev and libkmod. Drivers or policies supplied by a

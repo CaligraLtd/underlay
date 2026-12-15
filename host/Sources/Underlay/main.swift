@@ -450,6 +450,7 @@ final class App: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async {
                 guard let self else { return }
                 CameraSharing.shared.detach()
+                DiskLock.shared.begin(nil)
                 if self.restarting, !self.stopping {
                     self.restarting = false
                     self.reboot()
@@ -475,6 +476,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         do { try p.run() } catch { fail("starting \(options.underlayd): \(error.localizedDescription)") }
         vm = p
+        DiskLock.shared.begin(options.bundled && Machines.current.encryptedVolume != nil ? p : nil)
         if options.bundled, let index = arguments.firstIndex(of: "--webcam"), arguments.indices.contains(index + 1) {
             CameraSharing.shared.attach(machine: Machines.current.id, endpoint: WebcamEndpoint(path: arguments[index + 1], process: p))
         }
