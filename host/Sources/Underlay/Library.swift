@@ -133,7 +133,7 @@ final class LibraryModel: ObservableObject {
     private func canCreate() -> Bool {
         refreshAccess()
         guard missingAccess != nil else { return true }
-        if !asking, !machines.isEmpty { showSettings(.permissions) }
+        if !asking, !machines.isEmpty || pane == .settings { showSettings(.permissions) }
         return false
     }
 
@@ -361,7 +361,7 @@ final class LibraryModel: ObservableObject {
         guard let m = chosen, setup == nil else { return }
         if guest == m.id, run != .off { return onGo() }
         if let r = running {
-            guard Ask.text("Start \(m.name)?", "Only one machine runs at a time. \(r.name) will be powered off first.", button: "Power Off and Start") != nil else { return }
+            guard Ask.text("Start \(m.name)?", "Save your work in \(r.name) first. Only one machine can run at a time.", button: "Power Off and Start") != nil else { return }
             return onReopen(m, ["--start"])
         }
         if guest != nil { return onReopen(m, ["--start"]) }
@@ -563,7 +563,7 @@ final class LibraryModel: ObservableObject {
     // MARK: Looking after one
 
     func rename() {
-        guard let m = chosen, let name = Ask.text("Rename \(m.name)", "Changes the name in Underlay only. The hostname inside Linux stays the same.",
+        guard let m = chosen, let name = Ask.text("Rename \(m.name)", "The Linux hostname will stay the same.",
                                                   field: m.name, button: "Rename") else { return }
         Machines.rename(m.id, to: name)
         Machines.renamed()
@@ -572,15 +572,15 @@ final class LibraryModel: ObservableObject {
 
     func duplicate() {
         guard let m = chosen, canCreate() else { return }
-        do { _ = try Machines.duplicate(m.id) } catch { Ask.failed("Couldn't duplicate \(m.name)", error) }
+        do { _ = try Machines.duplicate(m.id) } catch { Ask.failed("Couldn’t duplicate \(m.name)", error) }
         reload()
     }
 
     func delete() {
         guard let m = chosen, guest != m.id, setup?.machine != m.id else { return }
-        guard Ask.text("Delete \(m.name)?", "This deletes its disk (\(Config.gigabytes(m.diskUsedBytes))), its snapshots and everything in them. You can't undo this.",
+        guard Ask.text("Delete \(m.name)?", "This permanently deletes the disk (\(Config.gigabytes(m.diskUsedBytes))) and all snapshots.",
                        button: "Delete", destructive: true) != nil else { return }
-        do { try Machines.delete(m.id) } catch { Ask.failed("Couldn't delete \(m.name)", error); return }
+        do { try Machines.delete(m.id) } catch { Ask.failed("Couldn’t delete \(m.name)", error); return }
         if current == m.id { current = nil; settings = nil }
         previews[m.id] = nil
         reload()
@@ -588,20 +588,20 @@ final class LibraryModel: ObservableObject {
     }
 
     func takeSnapshot() {
-        guard let m = chosen, let name = Ask.text("Take a snapshot of \(m.name)", "Saves the disk as it is now. Uses space only for what changes afterwards.",
+        guard let m = chosen, let name = Ask.text("Take a snapshot of \(m.name)", "Name this copy of the disk.",
                                                   field: "Snapshot", button: "Take Snapshot") else { return }
-        do { try m.takeSnapshot(named: name) } catch { Ask.failed("Couldn't take the snapshot", error) }
+        do { try m.takeSnapshot(named: name) } catch { Ask.failed("Couldn’t take the snapshot", error) }
         snapshots = m.snapshots
     }
 
     func restore(_ s: DiskSnapshot) {
-        guard let m = chosen, Ask.text("Restore \(s.name)?", "\(m.name) returns to how it was when this snapshot was taken. Changes since then are lost unless you take a snapshot first.",
+        guard let m = chosen, Ask.text("Restore \(s.name)?", "This replaces the disk for \(m.name). Changes made since this snapshot will be lost.",
                                        button: "Restore", destructive: true) != nil else { return }
-        do { try m.restore(s) } catch { Ask.failed("Couldn't restore \(m.name)", error) }
+        do { try m.restore(s) } catch { Ask.failed("Couldn’t restore \(m.name)", error) }
     }
 
     func delete(_ s: DiskSnapshot) {
-        guard let m = chosen, Ask.text("Delete the snapshot \(s.name)?", "The machine's current disk isn't affected.", button: "Delete",
+        guard let m = chosen, Ask.text("Delete the snapshot \(s.name)?", "The current disk for \(m.name) will stay unchanged.", button: "Delete",
                                        destructive: true) != nil else { return }
         m.delete(s)
         snapshots = m.snapshots
@@ -985,7 +985,7 @@ private struct MachinePage: View {
                      badge: badge) {
                 Menu {
                     Button("Rename…") { model.rename() }
-                    Button("Duplicate") { model.duplicate() }.disabled(mine)
+                    Button("Duplicate") { model.duplicate() }.disabled(mine || model.setup != nil)
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([machine.disk]) }
                     Divider()
                     Button("Delete…", role: .destructive) { model.delete() }.disabled(mine)
@@ -1153,7 +1153,7 @@ private struct SharingSummary: View {
             HStack(spacing: 0) {
                 device("folder", "Shared folders", count == 0 ? "None" : "\(count) \(count == 1 ? "folder" : "folders")")
                 Divider()
-                device("video", "Camera", live ? "Sharing" : "Off")
+                device("video", "Camera", preferences.access.camera != .authorized ? "No access" : live ? "Sharing" : "Off")
                 Divider()
                 device("mic", "Microphone", preferences.access.microphone == .authorized ? "Allowed" : "No access")
             }
@@ -1167,32 +1167,34 @@ private struct SnapshotsPage: View {
     @ObservedObject var model: LibraryModel
     let machine: Machine
     let mine: Bool
-    private static let date: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "EEEE d MMMM, HH:mm"
-        return f
-    }()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Snapshots").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                    Note(mine ? "Power off \(machine.name) to take or restore a snapshot." : "Save the current disk state for later recovery.")
+                    Note(mine ? "Power off \(machine.name) to take or restore a snapshot." : "Snapshots include the disk and exclude shared Mac folders.")
                 }
                 Spacer()
-                Button { model.takeSnapshot() } label: { Label("Take Snapshot", systemImage: "camera") }
+                Button { model.takeSnapshot() } label: { Label("Take Snapshot", systemImage: "plus") }
                     .ubutton(.secondary).disabled(mine)
             }
             if model.snapshots.isEmpty {
-                Card { Note("No snapshots.").padding(16) }
+                Card {
+                    VStack(spacing: 10) {
+                        Image(systemName: "clock.arrow.circlepath").font(.system(size: 26)).foregroundStyle(Theme.text3)
+                        Text("No snapshots").font(.system(size: 15, weight: .semibold))
+                        Note("A snapshot lets you restore this disk after a change.")
+                    }
+                    .frame(maxWidth: .infinity).padding(.vertical, 40)
+                }
             } else {
                 ScrollView {
                     Card {
                         ForEach(Array(model.snapshots.enumerated()), id: \.element.id) { i, s in
-                            CardRow(symbol: "camera", title: s.name, note: Self.date.string(from: s.date), first: i == 0) {
-                                Button("Restore") { model.restore(s) }.ubutton(.secondary, .small).disabled(mine)
-                                Button("Delete") { model.delete(s) }.ubutton(.quiet, .small)
+                            CardRow(symbol: "clock.arrow.circlepath", title: s.name, note: s.date.formatted(date: .abbreviated, time: .shortened), first: i == 0) {
+                                Button("Restore…") { model.restore(s) }.ubutton(.secondary, .small).disabled(mine)
+                                Button("Delete…") { model.delete(s) }.ubutton(.careful, .small)
                             }
                         }
                     }

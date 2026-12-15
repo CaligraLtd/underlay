@@ -386,13 +386,10 @@ struct DisplaysTab: View {
 
     var body: some View {
         SettingsPage {
-            SettingsGroup("Layout") {
+            SettingsGroup("Layout", link: model.ownDisplays ? nil : "Edit Display Defaults", action: openDefaults) {
                 Toggle(isOn: Binding(get: { !model.ownDisplays }, set: { model.setOwnDisplays(!$0) })) {
                     Text("Use display defaults")
-                    Text(model.ownDisplays ? "Only new displays follow the defaults." : "Turn off to assign displays to this machine.")
-                }
-                if !model.ownDisplays {
-                    Button("Edit Display Defaults", action: openDefaults)
+                    Text(model.ownDisplays ? "Only new displays follow the defaults." : "Turn this off to customize the layout for this machine.")
                 }
             }
             DisplayAssignment(displays: model.displays, following: !model.ownDisplays, give: model.give)

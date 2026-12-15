@@ -81,3 +81,15 @@ private let allowed = RequiredAccess(keys: true, microphone: .authorized, camera
     model.cancelNew()
     #expect(model.draft.image == nil)
 }
+
+@Test @MainActor func newFromEmptySettingsRoutesBackToMissingAccess() {
+    let model = LibraryModel()
+    model.stage([], selected: nil)
+    model.showSettings(.general)
+    model.readAccess = { RequiredAccess(keys: true, microphone: .denied, camera: .authorized) }
+    model.new()
+    #expect(!model.asking && model.settingsTab == .permissions)
+    model.readAccess = { allowed }
+    model.new()
+    #expect(model.provisioning == .distribution)
+}

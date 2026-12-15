@@ -246,8 +246,8 @@ extension LibraryModel.Setup {
         case .account: return ("Create your account in Linux", "Open Linux and follow the prompts on the console.")
         case .installing: return ("Installing \(desktop.title)", "Downloading and configuring packages.")
         case .starting: return ("Starting \(desktop == .none ? "the console" : desktop.title)", "Waiting for \(automatic ? "your session" : "the login screen").")
-        case .interrupted: return ("\(desktop.title) didn’t finish installing", "Check your connection, then restart Linux to continue with the same account and disk.")
-        case .failed: return ("Linux couldn’t finish setup", "Open Linux to check the console. Your disk has been kept.")
+        case .interrupted: return ("\(desktop.title) didn’t finish installing", "Check your connection and retry. Setup keeps your account and disk.")
+        case .failed: return ("Linux couldn’t finish setup", "Underlay kept your disk. Open Linux to check the console.")
         case .unreachable: return ("Waiting for a response from Linux", "Open Linux to check the console.")
         case .delayed: return ("Startup is taking longer than usual", "Open Linux to check for a prompt or error. Underlay will keep checking.")
         case .ready: return ("Ready", "")
@@ -292,13 +292,13 @@ struct SetupPage: View {
                 if first {
                     if setup.boot == .installing || setup.boot == .interrupted {
                         Button(model.run == .stopping ? "Stopping…" : "Finish Later") {
-                            guard Ask.text("Finish setting up later?", "Linux will shut down. Start this machine again to retry the installation on the same disk.", button: "Shut Down") != nil else { return }
+                            guard Ask.text("Finish setting up later?", "\(name) will power off. Start it again to resume installation on this disk.", button: "Power Off") != nil else { return }
                             if model.setup?.machine == setup.machine { model.powerOff() }
                         }.ubutton(.secondary).disabled(model.run == .stopping)
                     }
                     if setup.boot == .interrupted {
                         Button("Restart and Retry") {
-                            guard Ask.text("Restart Linux?", "Save your work first. Setup will resume on this disk.", button: "Restart") != nil else { return }
+                            guard Ask.text("Restart \(name)?", "Save your work first. Setup will resume on this disk.", button: "Restart") != nil else { return }
                             model.setup?.boot = .booting
                             model.onRestart()
                         }.ubutton(.primary)
@@ -340,7 +340,13 @@ struct SetupPage: View {
                         } else {
                             Group {
                                 if let frame = model.previews[setup.machine] {
-                                    ScreenPreview(image: frame, distro: m?.distro, fit: true)
+                                    Button { model.onGo() } label: {
+                                        ScreenPreview(image: frame, distro: m?.distro, fit: true)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(model.run == .stopping)
+                                    .help("Open Linux")
                                 } else {
                                     RoundedRectangle(cornerRadius: 10).fill(Color.black)
                                         .overlay { Note("Waiting for the Linux console…") }

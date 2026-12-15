@@ -461,7 +461,7 @@ final class App: NSObject, NSApplicationDelegate {
         guard options.bundled, !options.background else { fail(error.localizedDescription) }
         NSApp.presentationOptions = []
         NSApp.activate()
-        Ask.failed("Couldn't start \(Machines.current.name)", error)
+        Ask.failed("Couldn’t start \(Machines.current.name)", error)
         openAgain = !quitting
         vmGone()
     }

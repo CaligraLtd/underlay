@@ -39,6 +39,7 @@ enum Snapshots {
                 model.previews.removeAll()
                 model.tip = false
                 model.tab = .overview
+                model.snapshots = []
                 model.stage([], selected: nil)
                 model.preferences.setAccess(RequiredAccess(keys: true, microphone: .authorized, camera: .authorized))
                 set()
@@ -97,6 +98,12 @@ enum Snapshots {
             },
             shot("suspended") {
                 model.stage(all, selected: "fedora", guest: "fedora", run: .suspended)
+            },
+            shot("saved") {
+                model.stage(all, selected: "fedora")
+                model.tab = .snapshots
+                model.snapshots = [DiskSnapshot(url: URL(fileURLWithPath: "/sample.img"),
+                                                name: "Before system update", date: Date())]
             },
             shot("pending") {
                 model.stage(all, selected: "fedora", guest: "fedora", run: .running)
