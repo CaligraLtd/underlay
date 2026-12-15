@@ -65,7 +65,7 @@ pub struct krun_display_cursor {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct krun_display_blob {
     pub resource_id: u32,
     pub format: u32,
