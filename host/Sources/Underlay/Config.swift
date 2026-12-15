@@ -79,12 +79,16 @@ enum Config {
         set { d.set(newValue, forKey: "clipboardToMac") }
     }
 
-    /// Keep the Linux desktop below the camera housing by default.
+    /// Off unless chosen, so an existing setup is not changed.
     static var hideNotch: Bool {
-        get { flag("hideNotch", default: true) }
+        get { flag("hideNotch", default: false) }
         set { d.set(newValue, forKey: "hideNotch") }
     }
 
+    /// The first-run suggestion: on unless the choice was already saved.
+    static var hideNotchFirstRun: Bool {
+        d.object(forKey: "hideNotch") as? Bool ?? true
+    }
 
     /// The Mac's localhost reaches what listens in Linux (underlayd,
     /// forward.rs). On unless switched off; read at each start.

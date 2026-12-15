@@ -169,10 +169,19 @@ cursor travels as part of the frame.
 
 ### The notch
 
-In full screen the window covers the panel, including the area either side of
-the MacBook's notch, so the guest has every pixel. The rectangle hidden
-by the notch is published by the agent on the system bus so that a
-desktop can keep it clear:
+Underlay can leave a black strip across the top of every connected display
+macOS reports a camera housing for, built-in or not, and give Linux only
+the rows below it. The host detects the notch from the display's safe area
+and sets the virtual display mode, so Linux needs no Apple display driver.
+The agent reports no notch in this mode. Clicks and trackpad presses in
+the black strip still reach Linux.
+
+The first-run
+sheet suggests **Hide the notch** on; it is off unless chosen. It can also
+be changed in **Settings → Displays**, for the next boot. It applies in
+full screen only; switching to a window restores the full display mode.
+When it is off, the agent publishes the hidden rectangle on the system
+bus so the desktop can keep it clear:
 
 ```sh
 busctl get-property org.underlay.Host /org/underlay/Host org.underlay.Host1 Notches
@@ -606,6 +615,9 @@ The user selects a distribution, desktop or console, account, login mode
 and disk protection. Once Linux starts, the library shows its console
 until the session is ready. Imports keep their existing accounts and skip
 desktop provisioning.
+
+When a connected display has a notch, setup also offers to keep Linux
+below it in full screen. This preference applies to every machine.
 
 The app sends account details to the agent in memory. The guest reads
 them from a root-only file on tmpfs and removes the file. If no account

@@ -95,6 +95,7 @@ final class LibraryModel: ObservableObject {
         var password = ""
         var again = ""
         var autologin = true
+        var hideNotch = Config.hideNotch
         var encrypt = false
 
         func acceptsDiskKey(_ key: DiskCreation?) -> Bool {
@@ -468,6 +469,7 @@ final class LibraryModel: ObservableObject {
 
     // MARK: A new Linux
 
+
     var canOpenPicker: Bool {
         practice == nil && !asking && setup == nil && (!machines.isEmpty || pane == .settings)
     }
@@ -501,6 +503,7 @@ final class LibraryModel: ObservableObject {
         d.distro = distro ?? offered.first ?? .arch
         d.image = image
         d.desktop = d.distro.desktops[0]
+        d.hideNotch = machines.isEmpty ? Config.hideNotchFirstRun : Config.hideNotch
         draft = d
         provisioning = .configuration
     }
@@ -536,6 +539,7 @@ final class LibraryModel: ObservableObject {
             $0.importing = d.image?.path
             $0.pendingAutologin = d.image == nil ? d.autologin : nil
         }
+        preferences.hideNotch = d.hideNotch
         // A disk image of the user's has its own account.
         makeSettings()
         account = d.image != nil ? nil : FirstAccount(name: d.name, password: d.password, autologin: d.autologin,
