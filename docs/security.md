@@ -43,7 +43,7 @@ instead.
 | Open a URL or reveal a path | Any process | `http` and `https` only. A path is revealed in the Finder and never opened, and only if it resolves inside a shared folder. One request per 300 ms. | `openOnMac` |
 | Open a Mac application | Any process | Only applications on the user's allow list, by bundle identifier. A URL is passed only in a scheme that the application declares, and never `file`, `http` or `https`. | `openOnMac` |
 | Show a notification | Any process on a session bus | Text only, truncated. Five in ten seconds. Shown only while Linux is not in front. Clicking it only brings Linux forward. | `noticesOnMac` |
-| Control the Mac's media player | Any process on a session bus | Six fixed commands (play, pause, play/pause, stop, next, previous), sent only to Spotify or Music, and only to the one that last reported playing | `mediaInLinux`, off by default |
+| Control the Mac's media player | Any process on a session bus | Six fixed commands (play, pause, play/pause, stop, next, previous), sent only to Spotify or Music, and only to the one that last reported playing | `mediaInLinux`, on by default |
 | Request Touch ID | Any process | See [Touch ID](#touch-id). One prompt at a time, only while Linux is in front. | `touchID`, on when Touch ID is set up |
 | Request the disk key | The boot initramfs | See [Disk encryption](#disk-encryption) | None |
 
@@ -73,8 +73,10 @@ working in macOS. It can only determine what the user finds there after
 leaving Linux. In the other direction, the Mac's clipboard is sent to the
 guest only when the user switches to it.
 
-**Media metadata.** The title, artist and album of what is playing on the
-Mac are sent to the guest only when `mediaInLinux` is enabled.
+**Media metadata.** Underlay shares the title, artist, album and playback
+state of the current Music or Spotify track with Linux by default.
+Turn off **Control Music and Spotify from Linux** in Settings → Integrations
+to stop sharing this information and accepting playback commands.
 
 ## Requests the guest accepts from the host
 

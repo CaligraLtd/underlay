@@ -130,22 +130,29 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
-/// What plays on the Mac, for Linux's media keys and panels (a player on
-/// each session's bus, the agent's `desk`). `mediaInLinux` in the defaults,
-/// off unless switched on.
-///
-/// Spotify and Music say what they play in notifications any program may
-/// hear, so following them asks for nothing. Driving them (and asking
-/// where they are when Linux starts) is by AppleScript, which macOS asks
-/// the person about once for each.
+/// Spotify and Music publish playback changes without requiring Automation
+/// access. Only a playback command from Linux may prompt for that access.
 final class Media: NSObject {
     static let shared = Media()
+
+    static func isEnabled(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: "mediaInLinux") as? Bool ?? true
+    }
+
     static var enabled: Bool {
-        get { UserDefaults.standard.bool(forKey: "mediaInLinux") }
+        get { isEnabled(in: .standard) }
         set {
             UserDefaults.standard.set(newValue, forKey: "mediaInLinux")
             shared.resend()
         }
+    }
+
+    /// Check only on the script queue. An unanswered permission request
+    /// leaves playback discovery to the next notification from the player.
+    private static func canReadPlayer(_ id: String) -> Bool {
+        let target = NSAppleEventDescriptor(bundleIdentifier: id)
+        let any = AEEventClass(typeWildCard)
+        return AEDeterminePermissionToAutomateTarget(target.aeDesc, any, any, false) == noErr
     }
 
     private struct Source {
@@ -215,9 +222,7 @@ final class Media: NSObject {
         Bridge.post("media", now?.fields ?? ["none"])
     }
 
-    /// Linux started, or the setting changed: what there is, again. A
-    /// player that runs but has said nothing since the app started is
-    /// asked.
+    /// Send the current track when Linux connects or the setting changes.
     func resend() {
         guard Media.enabled else {
             Bridge.post("media", ["none"])
@@ -237,7 +242,7 @@ final class Media: NSObject {
             end tell
             """
             scripts.async { [weak self] in
-                guard let text = Media.run(script) else { return }
+                guard Media.enabled, Media.canReadPlayer(s.id), let text = Media.run(script) else { return }
                 let f = text.components(separatedBy: "\t")
                 guard f.count == 6, f[0] == "playing" || f[0] == "paused" else { return }
                 let ms = Double(f[4].replacingOccurrences(of: ",", with: ".")) ?? 0
@@ -257,7 +262,10 @@ final class Media: NSObject {
                      "next": "next track", "previous": "previous track"]
         guard Media.enabled, let verb = verbs[name], let id = current?.source,
               !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { return }
-        scripts.async { _ = Media.run("tell application id \"\(id)\" to \(verb)") }
+        scripts.async {
+            guard Media.enabled else { return }
+            _ = Media.run("tell application id \"\(id)\" to \(verb)")
+        }
     }
 
     private static func run(_ source: String) -> String? {

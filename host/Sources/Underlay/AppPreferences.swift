@@ -126,7 +126,10 @@ struct IntegrationsTab: View {
             }
             SettingsGroup("Notifications and media") {
                 Toggle("Show Linux notifications on the Mac", isOn: $model.noticesOnMac)
-                Toggle("Control Music and Spotify from Linux", isOn: $model.mediaInLinux)
+                Toggle(isOn: $model.mediaInLinux) {
+                    Text("Control Music and Spotify from Linux")
+                    Text("Share the track title, artist and album with Linux.")
+                }
             }
 
         }

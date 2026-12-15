@@ -403,7 +403,11 @@ agent runs a helper as the user of each graphical session.
 - **Media.** While Spotify or Music is playing on the Mac, the helper
   registers `org.mpris.MediaPlayer2.underlay` with the current track.
   Playback commands from media keys, panels or `playerctl` are passed
-  back to the Mac's player.
+  back to the Mac's player. This integration defaults to on. The host
+  listens for playback notifications. On guest startup it queries a
+  running player only if macOS already allows Automation for that app.
+  Otherwise the next playback notification supplies the track. A playback
+  command may trigger the first Automation prompt for that player.
 
 ### Clipboard
 

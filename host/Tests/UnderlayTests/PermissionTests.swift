@@ -115,3 +115,16 @@ private let allowed = RequiredAccess(keys: true, microphone: .authorized, camera
     touch.enabled = true
     #expect(Touch(defaults: defaults, enrolled: true).enabled)
 }
+
+@Test func macMediaControlsDefaultOnAndRespectAnExplicitChoice() throws {
+    let suite = "underlay-media-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    #expect(Media.isEnabled(in: defaults))
+    #expect(defaults.object(forKey: "mediaInLinux") == nil)
+    defaults.set(false, forKey: "mediaInLinux")
+    #expect(!Media.isEnabled(in: defaults))
+    defaults.set(true, forKey: "mediaInLinux")
+    #expect(Media.isEnabled(in: defaults))
+}
