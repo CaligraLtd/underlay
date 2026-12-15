@@ -215,7 +215,8 @@ If the repository has the secrets `SIGN_P12` (a base64-encoded PKCS #12
 file) and `SIGN_P12_PASSWORD`, the bundle is signed with that
 certificate. macOS ties permissions such as Accessibility to the
 signature, so releases signed with one certificate keep them across
-updates. Without the secrets the bundle is signed ad hoc. The project's
+updates. Without the secrets a branch build is signed ad hoc. A release
+tag in `seg6/underlay` fails if the certificate is missing. The project's
 releases are signed with a self-signed certificate that exists only as
 those secrets. Its public half is `dist/release-signing.pem`:
 

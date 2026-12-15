@@ -32,6 +32,9 @@ fi
 head=$(git rev-parse --short HEAD)
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 tag=v$version
+if [[ -z "$notes" && -f "docs/releases/$version.md" ]]; then
+    notes="docs/releases/$version.md"
+fi
 sum=$(shasum -a 256 "$dmg" | cut -d' ' -f1)
 body=$(mktemp)
 {
