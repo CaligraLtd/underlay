@@ -21,7 +21,7 @@ def run_guest(options, work, reboot):
     cmdline = next(line.partition("=")[2] for line in Path(str(options.base) + ".conf").read_text().splitlines()
                    if line.startswith("arguments="))
     cmd = [options.vmm, "--disk", work / "disk", "--kernel", options.kernel,
-           "--cmdline", f"console=hvc0 {cmdline} rw quiet systemd.firstboot=off",
+           "--cmdline", f"console=hvc0 {cmdline} rw quiet systemd.show_status=yes systemd.firstboot=off",
            "--cpus", "3", "--memory", "3072", "--display", "1280x720@60", "--live-shares",
            "--control", work / "control", "--exec", work / "exec.sock", "--console", work / "console",
            "--share-ro", f"underlay-kit={options.kit}"]
@@ -121,8 +121,17 @@ def run_guest(options, work, reboot):
                         update(path.name, "rw", "rw" if i < 3 else "off",
                                "ok" if i < 3 else "unavailable", str(path))
                 conn.sendall(frame(4))
-                if vm.wait(timeout=20):
-                    raise RuntimeError("guest shutdown failed")
+                # The temporary directory is removed on exit. Keep the final
+                # service messages if shutdown stalls on either boot.
+                try:
+                    status = vm.wait(timeout=20)
+                except subprocess.TimeoutExpired:
+                    status = "timed out"
+                if status:
+                    phase = "reboot" if reboot else "initial boot"
+                    console = work / "console"
+                    tail = console.read_text(errors="replace")[-4096:] if console.exists() else ""
+                    raise RuntimeError(f"guest shutdown after {phase} failed ({status})\n{tail}")
         finally:
             if vm.poll() is None:
                 vm.kill()

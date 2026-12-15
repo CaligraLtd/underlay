@@ -15,7 +15,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-BIN = ROOT / "target/release"
+BIN = Path(os.environ.get("BIN", ROOT / "target/release"))
 
 
 def frame(kind, payload=b""):
@@ -192,7 +192,9 @@ def run(args, reclaim):
         proxy = None
         if args.network:
             from proxy import Proxy
-            proxy = Proxy(work, ROOT / "target/vendor/prefix/bin/gvproxy")
+            # A packaged VM should exercise the proxy that ships with it.
+            bundled = args.vmm.with_name("gvproxy")
+            proxy = Proxy(work, bundled if bundled.is_file() else ROOT / "target/vendor/prefix/bin/gvproxy")
             cleanup.callback(proxy.stop)
             proxy.start()
             cmd += ["--net", proxy.net, "--forward", proxy.api]
