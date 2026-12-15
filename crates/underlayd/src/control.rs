@@ -161,6 +161,8 @@ impl Control {
                     // The disk's keys are the daemon's to pass on, to
                     // an initramfs that has no agent yet.
                     Frame::Bridge(b) if b.topic == "disk-keys" => crate::diskkey::answered(&b),
+                    // Only the daemon can opt this boot into localhost relays.
+                    Frame::Bridge(b) if b.topic == "forward-v1" => {}
                     Frame::Bridge(b) => agent.bridge(b),
                     Frame::Suspended | Frame::Stats(_) => log::warn!("control: the app sent a frame that is ours to send"),
                     Frame::Stop => return Ok(()),
