@@ -43,6 +43,10 @@ tar() {
     bsdtar -xzf "$2" -C disk
 }
 depmod() { touch "disk/usr/lib/modules/$1/modules.dep"; }
+restorecon() { :; }
+semodule() {
+    cmp "${!#}" "$policy" && [[ ! -f fail-policy ]]
+}
 systemctl() {
     echo "$*" >> units
     [[ ! -f fail-unit || $* != *underlay-agent.service ]]
@@ -63,6 +67,17 @@ if boot_guest; then echo "ignored agent enable failure"; exit 1; fi
 [[ ! -e etc/underlay/kit-version ]]
 rm fail-unit
 boot_guest
+cmp etc/underlay/kit-version kit/version
+# Fedora policy updates must survive a failed load and retry at next boot.
+export policy="$guest/kit/underlay.cil"
+mkdir -p etc/selinux/targeted/contexts/files
+echo old > etc/underlay/kit-version
+touch fail-policy
+if boot_guest; then echo "ignored policy load failure"; exit 1; fi
+[[ ! -e etc/underlay/kit-version && ! -e etc/underlay/underlay.cil ]]
+rm fail-policy
+boot_guest
+cmp etc/underlay/underlay.cil "$policy"
 cmp etc/underlay/kit-version kit/version
 # Include the optional, separately built camera module on an existing release.
 mkdir -p "usr/lib/modules/$release/updates/underlay"

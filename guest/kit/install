@@ -63,8 +63,9 @@ if [ -d /etc/selinux/targeted/contexts/files ]; then
     cil=/usr/share/underlay/underlay.cil
     if command -v semodule >/dev/null 2>&1 && ! cmp -s "$cil" "$state/underlay.cil"; then
         mkdir -p "$state"
-        if [ -e /sys/fs/selinux/enforce ]; then semodule -i "$cil"; else semodule -n -i "$cil"; fi &&
-            cp "$cil" "$state/underlay.cil"
+        # A failed load must leave the kit unmarked so the next boot retries.
+        if [ -e /sys/fs/selinux/enforce ]; then semodule -i "$cil"; else semodule -n -i "$cil"; fi
+        cp "$cil" "$state/underlay.cil"
     fi
 fi
 
