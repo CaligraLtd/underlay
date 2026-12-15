@@ -439,6 +439,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func startVM(_ arguments: [String]) {
+        guard !stopping else { vmGone(); return }
         if let i = arguments.firstIndex(of: "--shader-log"), i + 1 < arguments.count {
             Stutter.shaderLog = URL(fileURLWithPath: arguments[i + 1])
         }
@@ -918,13 +919,22 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func stop() {
+        guard !stopping else { return }
         keepPicture()
         CameraSharing.shared.detach()
         stopping = true
         restarting = false
-        control.send(Proto.stop())
-        // Give the guest time to power off, then make sure.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.vm?.terminate() }
+        requestPowerOff()
+    }
+
+    /// The deadline belongs to this process. A blocked main queue or
+    /// another boot must not delay it or redirect it to the next VM.
+    func requestPowerOff() {
+        guard let vm, vm.isRunning else { return }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 15) { [weak vm] in
+            if let vm, vm.isRunning { vm.terminate() }
+        }
+        control.requestStop()
     }
 
     /// Another Underlay is running the guest: bring it forward instead.

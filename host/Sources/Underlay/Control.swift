@@ -6,6 +6,9 @@ final class Control {
     private var listenFD: Int32 = -1
     private var fd: Int32 = -1
     private let lock = NSLock()
+    // Serialise frames separately so a stuck writer cannot exclude stop.
+    private let writer = NSLock()
+    private var stopping = false
 
     private static var boots = 0
 
@@ -51,9 +54,13 @@ final class Control {
             setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
             lock.lock()
             fd = c
+            writeFrame(Proto.hello(), to: c, waitForSpace: false)
+            if stopping {
+                writeFrame(Proto.stop(), to: c, waitForSpace: false)
+            } else {
+                DispatchQueue.main.async(execute: onOpen)
+            }
             lock.unlock()
-            send(Proto.hello())
-            DispatchQueue.main.async(execute: onOpen)
             var buf = [UInt8](repeating: 0, count: 64 * 1024)
             var pending = Data()
             while true {
@@ -75,21 +82,65 @@ final class Control {
             }
             lock.lock()
             fd = -1
+            shutdown(c, SHUT_RDWR)
             lock.unlock()
+            // Don't recycle a descriptor still borrowed by a writer.
+            writer.lock()
             close(c)
+            writer.unlock()
             onClose()
         }
     }
 
-    func send(_ data: Data) {
+    /// Remember a stop before accept. Once sent, the daemon no longer
+    /// reads this socket, so no more frames may compete for buffer space.
+    func requestStop() {
         lock.lock()
         defer { lock.unlock() }
+        guard !stopping else { return }
+        stopping = true
         guard fd >= 0 else { return }
+        if writer.try() {
+            writeFrame(Proto.stop(), to: fd, waitForSpace: false)
+            writer.unlock()
+        } else {
+            // An in-flight frame cannot be interrupted with a Stop.
+            // EOF has the same meaning and releases the blocked writer.
+            shutdown(fd, SHUT_WR)
+        }
+    }
+
+    func send(_ data: Data) {
+        writer.lock()
+        defer { writer.unlock() }
+        lock.lock()
+        let current = stopping ? -1 : fd
+        lock.unlock()
+        if current >= 0 { writeFrame(data, to: current) }
+    }
+
+    private func writeFrame(_ data: Data, to socket: Int32, waitForSpace: Bool = true) {
         data.withUnsafeBytes { raw in
             var off = 0
             while off < raw.count {
-                let n = write(fd, raw.baseAddress! + off, raw.count - off)
-                if n <= 0 { return }
+                let n = Darwin.send(socket, raw.baseAddress! + off, raw.count - off, MSG_DONTWAIT)
+                if n < 0 && errno == EINTR { continue }
+                if n < 0 && errno == EAGAIN && waitForSpace {
+                    // A blocking send can sleep across shutdown on Darwin.
+                    // Retry while the connection is still wanted.
+                    var p = pollfd(fd: socket, events: Int16(POLLOUT), revents: 0)
+                    _ = poll(&p, 1, 100)
+                    lock.lock()
+                    let active = !stopping && fd == socket
+                    lock.unlock()
+                    if active { continue }
+                }
+                if n <= 0 {
+                    // A partial frame cannot be followed by another one.
+                    // EOF asks underlayd for an orderly shutdown.
+                    shutdown(socket, SHUT_WR)
+                    return
+                }
                 off += n
             }
         }

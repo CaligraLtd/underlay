@@ -353,12 +353,7 @@ extension App: NSMenuDelegate {
         restarting = true
         sleep.manual = false
         hideEscape()
-        control?.send(Proto.stop())
-        let running = vm
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
-            guard let self, self.restarting, self.vm === running else { return }
-            running?.terminate()
-        }
+        requestPowerOff()
         if away, library?.model.setup == nil { goToLinux() }
     }
 

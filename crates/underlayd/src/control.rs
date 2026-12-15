@@ -9,11 +9,34 @@ use std::io::{Read, Write};
 use std::os::fd::RawFd;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 use underlay_proto::{Error, Frame, VERSION};
 
 /// How long the guest gets to power off once asked, as long as the app
 /// itself waits.
-const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
+const STOP_GRACE: Duration = Duration::from_secs(15);
+
+/// Give the agent first chance. Neither a blocked write nor a busy lock
+/// should delay the virtual button or push back the hard stop deadline.
+fn request_stop(shutdown: RawFd, timeout: Duration, ask: impl FnOnce() -> bool + Send + 'static) {
+    let (sent, result) = mpsc::channel();
+    let worker = std::thread::Builder::new().name("power-off".into()).spawn(move || {
+        let _ = sent.send(ask());
+    });
+    if worker.is_ok() && result.recv_timeout(timeout) == Ok(true) {
+        log::info!("control: asked the agent to power off");
+        return;
+    }
+    let one = 1u64.to_ne_bytes();
+    // SAFETY: libkrun provides a nonblocking shutdown fd for this VM.
+    let written = unsafe { libc::write(shutdown, one.as_ptr().cast(), one.len()) };
+    if written != one.len() as isize {
+        log::warn!("control: pressing the power button failed: {}", std::io::Error::last_os_error());
+    } else {
+        log::info!("control: pressed the guest's power button");
+    }
+}
 
 pub struct Control {
     stream: UnixStream,
@@ -59,18 +82,11 @@ impl Control {
                     Ok(()) => log::info!("control: app asked to stop"),
                     Err(e) => log::warn!("control: {e:#}; stopping the guest"),
                 }
-                if agent.power_off() {
-                    log::info!("control: asked the agent to power off");
-                } else {
-                    let one = 1u64.to_ne_bytes();
-                    // SAFETY: an 8-byte write to libkrun's shutdown eventfd.
-                    unsafe { libc::write(shutdown, one.as_ptr().cast(), one.len()) };
-                }
-                // A guest that ignores the request (one still in its
-                // firmware, say) is stopped here, as the app would: the app
-                // may be gone, or go after asking, and then nothing would,
-                // and the VM would keep its disk.
-                std::thread::sleep(STOP_GRACE);
+                let deadline = Instant::now() + STOP_GRACE;
+                request_stop(shutdown, Duration::from_secs(1), move || agent.power_off());
+                // The app may already be gone. A stuck VM must still
+                // release its disk at the end of the original grace period.
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
                 log::error!("control: the guest did not power off; exiting");
                 std::process::exit(1);
             })
@@ -145,5 +161,37 @@ impl Control {
             }
             buf.drain(..at);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::AsRawFd;
+
+    #[test]
+    fn stalled_agent_cannot_block_the_power_button() {
+        let (button, mut peer) = UnixStream::pair().unwrap();
+        let (_release, stalled) = mpsc::channel::<()>();
+        let start = Instant::now();
+        request_stop(button.as_raw_fd(), Duration::from_millis(20), move || {
+            let _ = stalled.recv_timeout(Duration::from_secs(2));
+            true
+        });
+        assert!(start.elapsed() < Duration::from_secs(1));
+        let mut bytes = [0; 8];
+        peer.set_nonblocking(true).unwrap();
+        peer.read_exact(&mut bytes).unwrap();
+        assert_eq!(u64::from_ne_bytes(bytes), 1);
+    }
+
+    #[test]
+    fn successful_agent_request_does_not_press_the_button() {
+        let (button, mut peer) = UnixStream::pair().unwrap();
+        request_stop(button.as_raw_fd(), Duration::from_secs(1), || true);
+        drop(button);
+        let mut bytes = Vec::new();
+        peer.read_to_end(&mut bytes).unwrap();
+        assert!(bytes.is_empty());
     }
 }
