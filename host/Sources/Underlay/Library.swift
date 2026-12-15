@@ -559,6 +559,9 @@ final class LibraryModel: ObservableObject {
             if setup?.desktop != Desktop.none { $0.mesa = nil }
         }
         Bridge.post("mesa-refresh", [])
+        // Desktop installation can add polkit and screen locker PAM files
+        // after the agent first asks for the Mac's preferences.
+        Touch.shared.resend()
         setup = nil
         reload()
         NSApp.requestUserAttention(.informationalRequest)
