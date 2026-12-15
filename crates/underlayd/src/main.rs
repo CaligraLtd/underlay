@@ -51,6 +51,9 @@ struct Args {
     /// Guest memory in MiB.
     #[arg(long, default_value_t = 8192)]
     memory: u32,
+    /// Use libkrun’s default page reporting for diagnostic comparisons.
+    #[arg(long)]
+    no_reclaim_memory: bool,
     /// Displays, as WIDTHxHEIGHT[@HZ][/WIDTHxHEIGHT mm][,off], one scanout
     /// each in order. The app turns them on and off as screens come and go;
     /// ",off" starts one disconnected. The size in millimetres goes into
@@ -261,6 +264,12 @@ fn main() -> Result<()> {
             "krun_set_vm_config",
             krun::krun_set_vm_config(ctx, args.cpus, args.memory),
         )?;
+        if !args.no_reclaim_memory {
+            let rc = krun::krun_set_balloon_free_page_reporting_mode(ctx, krun::KRUN_FREE_PAGE_REPORTING_MODE_REPLACE);
+            if rc < 0 {
+                log::warn!("memory reclamation unavailable ({rc}), using default page reporting");
+            }
+        }
         let flags = krun::VIRGLRENDERER_VENUS
             | krun::VIRGLRENDERER_NO_VIRGL
             | krun::VIRGLRENDERER_RENDER_SERVER

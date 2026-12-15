@@ -516,6 +516,10 @@ within Linux quits the app.
 These values are read when the guest starts. The Resources tab
 indicates when a change requires a restart.
 
+The balloon reports free 2 MiB blocks. The VMM asks libkrun to replace
+their backing pages, returning memory to macOS. For diagnostic comparisons
+`underlayd --no-reclaim-memory` uses libkrun's original page reporting.
+
 ### Building the disk
 
 The app bundle contains an image builder: a kernel and an initramfs that
