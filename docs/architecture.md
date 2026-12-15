@@ -273,12 +273,33 @@ the end of `underlayd`'s log and offers to start the guest again.
 
 Select a machine in the library and choose **Sharing** or **Manage Folders**.
 From Settings, the **Configure** menu also links to the selected machine.
-Edits are saved to that machine even while another guest runs. Changes
-to permissions and removals take effect when the machine next starts.
+Edits are saved to that machine even while another guest runs. For the
+running machine, the app tracks requested and effective access separately.
 
-The selected folders are exposed as virtio-fs devices tagged `mac-NAME`. `underlay-shares.service` mounts
-each of them at `/mnt/mac/NAME` during boot. The set of shares is fixed
-for the lifetime of a boot. A share can be read-only.
+At boot, `underlay-shares.service` mounts virtio-fs devices tagged
+`mac-NAME` at `/mnt/mac/NAME`. With `--live-shares`, the daemon also
+reserves four empty devices for additions. Each takes at most one new
+directory per boot. A retired name or a fifth new directory waits
+until restart, when the saved list becomes the boot configuration.
+
+The app serializes changes over `share-live-v1`. Mac paths stay on the
+host. The daemon asks agent version 11 or later over `share-agent-v1`
+to check a new mount point or unmount the exact existing device. The
+agent runs a short-lived systemd service in the system mount namespace.
+An open file or working directory can block the unmount. The daemon
+also checks the host filesystem worker has finished its requests and
+received FUSE_DESTROY before replacing the backend. A second mount can
+keep the old backend busy even after the first unmount succeeds.
+
+After a change the daemon updates the CLI and Finder mappings. Linux
+can retry a failed mount using the per-boot mapping under
+`/run/underlay-shares`. A missing mount does not imply host access has
+ended. The app can query the daemon directly after a lost reply. Older
+guests and older libkrun builds use the saved list at the next boot.
+
+Run `python3 tests/live_shares.py BASE.img Image KIT` to exercise a
+disposable copy, including busy mounts, manual remounts, failure recovery,
+slot exhaustion and a second boot.
 
 Shares use libkrun's simplified permission model. Files keep the modes
 they have on the Mac, and every file is owned by UID and GID 1000 in the

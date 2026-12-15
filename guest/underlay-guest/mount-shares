@@ -1,5 +1,5 @@
 #!/bin/sh
-# The app chooses folders and permissions at VM start. A retry only
+# Live changes record the new mapping under /run. A retry only
 # mounts devices still missing from /mnt/mac and leaves open files alone.
 set -u
 export LC_ALL=C
@@ -8,9 +8,20 @@ for tag in /sys/fs/virtiofs/*/tag; do
     [ -r "$tag" ] || continue
     name=
     IFS= read -r name < "$tag" || [ -n "$name" ] || continue
-    case $name in mac-?*) ;; *) continue ;; esac
+    case $name in mac-?*|underlay-slot-[0-3]) ;; *) continue ;; esac
     case $name in *[!A-Za-z0-9_-]*) echo "Invalid shared folder tag" >&2; failed=1; continue ;; esac
-    dir=/mnt/mac/${name#mac-}
+    mode=rw
+    target=${name#mac-}
+    marker=/run/underlay-shares/$name
+    if [ -f "$marker" ]; then
+        read -r target mode < "$marker" || continue
+        if [ "$target" = off ] && [ -z "$mode" ]; then continue; fi
+        case $mode in ro|rw) ;; *) failed=1; continue ;; esac
+        case $target in ''|*[!A-Za-z0-9_-]*) failed=1; continue ;; esac
+    elif [ "$target" = "$name" ]; then
+        continue
+    fi
+    dir=/mnt/mac/$target
     if [ -L /mnt/mac ] || [ -L "$dir" ]; then
         echo "Refusing to mount over a symbolic link at $dir" >&2
         failed=1
@@ -23,7 +34,9 @@ for tag in /sys/fs/virtiofs/*/tag; do
         fi
         continue
     fi
-    if ! mkdir -p "$dir" || ! mount -t virtiofs -o nodev,nosuid "$name" "$dir"; then
+    options=nodev,nosuid
+    [ "$mode" != ro ] || options=$options,ro
+    if ! mkdir -p "$dir" || ! mount -t virtiofs -o "$options" "$name" "$dir"; then
         echo "Could not mount $name at $dir" >&2
         failed=1
     fi

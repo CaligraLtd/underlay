@@ -1,5 +1,7 @@
 //! Parse once for virtiofs, the CLI and Finder. Duplicate device tags must
 //! not let a writable share shadow a read-only one (or vice versa).
+pub mod live;
+
 use anyhow::{Context, Result, ensure};
 use std::collections::HashSet;
 use std::path::Path;

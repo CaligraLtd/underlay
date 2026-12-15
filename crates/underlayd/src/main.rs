@@ -80,6 +80,9 @@ struct Args {
     /// More shader sources to compile at start, as the log holds them.
     #[arg(long = "shader-seed")]
     shader_seeds: Vec<PathBuf>,
+    /// Enable live folder changes on the authenticated app control channel.
+    #[arg(long, requires = "control")]
+    live_shares: bool,
     /// Shares a host directory as virtiofs: TAG=PATH.
     #[arg(long = "share")]
     shares: Vec<String>,
@@ -386,18 +389,9 @@ fn main() -> Result<()> {
         agent.set_forward(api.clone());
     }
     // The Mac's folders the guest has, by the name under /mnt/mac.
-    let mac_shares: Vec<(String, PathBuf)> = shares.iter()
-        .filter_map(|s| Some((s.tag.strip_prefix("mac-")?.to_owned(), s.path.to_owned())))
-        .collect();
+    let (mac_shares, live) = shares::live::install(&shares, args.exec.as_deref(), args.live_shares)?;
     if let Some(path) = &args.exec {
         let _ = std::fs::remove_file(path);
-        // Paths with record delimiters cannot be represented in the CLI's TSV.
-        let list: String = mac_shares.iter()
-            .filter(|(_, path)| !path.to_string_lossy().contains(['\t', '\n', '\r']))
-            .map(|(name, path)| format!("{name}\t{}\n", path.display())).collect();
-        let mut beside = path.clone().into_os_string();
-        beside.push(".shares");
-        std::fs::write(&beside, list).with_context(|| format!("writing {}", Path::new(&beside).display()))?;
         let path = cstr(path)?;
         unsafe {
             k(
@@ -453,6 +447,18 @@ fn main() -> Result<()> {
     // makes a shared folder quick.
     let (uid, gid) = args.share_owner;
     unsafe { k("krun_set_virtiofs_simplified_owner", krun::krun_set_virtiofs_simplified_owner(uid, gid))? };
+    if live {
+        anyhow::ensure!(!shares.iter().any(|s| s.tag.starts_with("underlay-slot-")), "reserved live share tag");
+        for slot in 0..shares::live::SLOTS {
+            let tag = CString::new(format!("underlay-slot-{slot}"))?;
+            // SAFETY: libkrun copies the tag. A null path attaches no host directory.
+            unsafe {
+                k("krun_add_virtiofs4", krun::krun_add_virtiofs4(
+                    ctx, tag.as_ptr(), std::ptr::null(), 0, true, krun::KRUN_SEMANTICS_LINUX_SIMPLIFIED,
+                ))?;
+            }
+        }
+    }
     for shares::Share { tag, path, read_only } in shares {
         let (tag, path) = (CString::new(tag)?, cstr(path)?);
         // The simplified semantics: the guest's users can write where the

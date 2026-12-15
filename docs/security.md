@@ -111,9 +111,17 @@ runs as that user. macOS still asks for consent before the first access
 to Desktop, Documents or Downloads. Read-only shares are enforced by
 `underlayd` and not by the guest.
 
-Changing the saved folder list or making a folder read-only takes effect
-on the next boot. Stop the machine to end access immediately. Retrying
-a mount only covers folders already attached to the running machine.
+The app asks the running VM to apply permission changes and removals.
+The host refuses to switch a share while its filesystem session is
+active or a request is in flight. Open files can therefore keep the
+previous access in effect. Close them and retry, or stop the machine to
+end access. A successful revocation removes the host directory from
+the device. Data already copied into Linux remains there.
+
+New live shares use empty devices with no host path until the Mac
+authorizes a folder. The guest cannot select a Mac path or change
+permissions by reporting that it mounted or unmounted a folder. A
+failed remount leaves the host’s effective permissions in place.
 
 **The first account.** The password entered in the first-run window
 crosses to the guest once. It is held in memory by the app and by

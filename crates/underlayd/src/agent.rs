@@ -187,6 +187,8 @@ impl Agent {
                 }
                 // Only the early-boot key listener may initiate an unlock.
                 Ok(Some(Msg::Bridge(b))) if b.topic == "disk" => {}
+                Ok(Some(Msg::Bridge(b))) if b.topic == crate::shares::live::GUEST => crate::shares::live::answered(&b),
+                Ok(Some(Msg::Bridge(b))) if b.topic.starts_with("share-live") || b.topic.starts_with("share-agent") => {}
                 Ok(Some(Msg::Bridge(b))) => self.to_app(Frame::Bridge(b)),
                 Ok(Some(m)) => log::warn!("agent: ignoring {m:?}"),
                 other => break other,
@@ -255,6 +257,10 @@ impl Agent {
         if *self.version.lock().unwrap() >= 9 {
             self.send(Msg::Bridge(b));
         }
+    }
+
+    pub fn share_change(&self, b: underlay_proto::Bridge) -> bool {
+        *self.version.lock().unwrap() >= 11 && self.send(Msg::Bridge(b))
     }
 
     fn send(&self, m: Msg) -> bool {

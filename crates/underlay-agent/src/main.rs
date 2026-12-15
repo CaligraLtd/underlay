@@ -79,6 +79,7 @@ fn main() {
         Some("touch") => touch::main(),
         // From the initramfs: the Mac's key for an encrypted disk.
         Some("unlock") => unlock::main(&args[2..]),
+        Some("share-change") => println!("{}", shares::change(&args[2..])),
         Some("disk-create") => {
             if let Err(e) = create::create(&args[2..]) {
                 eprintln!("underlay-agent: {e:#}");

@@ -1,0 +1,543 @@
+From 43c935ccc4e4119da3083f3283218e0c82057911 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 15 Dec 2026 21:57:42 +0100
+Subject: [PATCH] fs: replace a drained Mac folder between FUSE sessions
+
+Use one lock per device for request dispatch and backend replacement.
+Refuse a change during active requests and until the guest has unmounted.
+Keep the effective server on device reset. Detached devices carry no path.
+Validate open flags as passed by Linux before translating to Darwin flags.
+---
+ include/libkrun.h                             |   3 +
+ src/devices/src/virtio/fs/device.rs           |  32 +++-
+ .../src/virtio/fs/macos/passthrough.rs        |  17 +-
+ src/devices/src/virtio/fs/mod.rs              |   2 +
+ src/devices/src/virtio/fs/read_only.rs        |  22 +--
+ src/devices/src/virtio/fs/server.rs           |  16 +-
+ src/devices/src/virtio/fs/worker.rs           | 169 +++++++++++++++---
+ src/libkrun/src/lib.rs                        |  28 +++
+ 8 files changed, 241 insertions(+), 48 deletions(-)
+
+diff --git a/include/libkrun.h b/include/libkrun.h
+index 813a9dd..6ca95e3 100644
+--- a/include/libkrun.h
++++ b/include/libkrun.h
+@@ -389,6 +389,9 @@ int32_t krun_add_virtiofs3(uint32_t ctx_id,
+  */
+ int32_t krun_set_virtiofs_simplified_owner(uint32_t uid, uint32_t gid);
+ 
++/** Reconfigure a drained mac- or underlay-slot- share. NULL revokes it. */
++int32_t krun_change_share(const char *tag, const char *path, bool read_only);
++
+ int32_t krun_add_virtiofs4(uint32_t ctx_id, const char *c_tag,
+                            const char *c_path, uint64_t shm_size,
+                            bool read_only, uint32_t semantics);
+diff --git a/src/devices/src/virtio/fs/device.rs b/src/devices/src/virtio/fs/device.rs
+index b1d9ba3..e941c3c 100644
+--- a/src/devices/src/virtio/fs/device.rs
++++ b/src/devices/src/virtio/fs/device.rs
+@@ -58,6 +58,8 @@ pub struct Fs {
+     exit_code: Arc<AtomicI32>,
+     #[cfg(target_os = "macos")]
+     map_sender: Option<Sender<WorkerMessage>>,
++    #[cfg(target_os = "macos")]
++    live: Option<Arc<std::sync::Mutex<super::worker::FsServer>>>,
+ }
+ 
+ impl Fs {
+@@ -118,6 +120,8 @@ impl Fs {
+             exit_code,
+             #[cfg(target_os = "macos")]
+             map_sender: None,
++            #[cfg(target_os = "macos")]
++            live: None,
+         })
+     }
+ 
+@@ -216,14 +220,20 @@ impl VirtioDevice for Fs {
+         }
+ 
+         let virtual_entries = self.virtual_entries.clone();
+-        let worker = FsWorker::new(
++        // On reset do not even reopen the original (possibly revoked)
++        // directory. The retained server already owns the effective policy.
++        let cfg = self.passthrough_cfg.clone();
++        #[cfg(target_os = "macos")]
++        let cfg = cfg.filter(|_| self.live.is_none());
++        #[allow(unused_mut)]
++        let mut worker = FsWorker::new(
+             worker_queues,
+             queue_evts,
+             interrupt.clone(),
+             mem.clone(),
+             self.allow_idmap,
+             self.shm_region.clone(),
+-            self.passthrough_cfg.clone(),
++            cfg,
+             self.read_only,
+             virtual_entries,
+             self.worker_stopfd.try_clone().unwrap(),
+@@ -235,6 +245,20 @@ impl VirtioDevice for Fs {
+             error!("virtio_fs: failed to create worker: {}", e);
+             ActivateError::BadActivate
+         })?;
++        #[cfg(target_os = "macos")]
++        if self.shm_region.is_none() && !self.allow_idmap && self.virtual_entries.is_empty() {
++            let tag = String::from_utf8_lossy(&self.config.tag);
++            let tag = tag.trim_end_matches('\0');
++            if let Some(server) = &self.live {
++                worker.server = server.clone();
++            } else if tag.starts_with("mac-") || tag.starts_with("underlay-slot-") {
++                if self.passthrough_cfg.is_none() {
++                    *worker.server.lock().unwrap() = super::worker::FsServer::Offline;
++                }
++                super::worker::FsServer::register(tag, &worker.server);
++                self.live = Some(worker.server.clone());
++            }
++        }
+         self.worker_thread = Some(worker.run());
+ 
+         self.device_state = DeviceState::Activated(mem, interrupt);
+@@ -256,6 +280,10 @@ impl VirtioDevice for Fs {
+                 error!("error waiting for worker thread: {e:?}");
+             }
+         }
++        #[cfg(target_os = "macos")]
++        if let Some(server) = &self.live {
++            server.lock().unwrap().reset();
++        }
+         self.device_state = DeviceState::Inactive;
+         true
+     }
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index 883f1de..8c2f32d 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -72,6 +72,17 @@ pub fn set_simplified_owner(uid: u32, gid: u32) {
+     SIMPLIFIED_OWNER.store(((uid as u64) << 32) | gid as u64, Ordering::Relaxed);
+ }
+ 
++// DESTROY and device reset also release inodes that never got a FORGET.
++impl Drop for InodeData {
++    fn drop(&mut self) {
++        let fd = *self.unlinked_fd.get_mut();
++        if fd >= 0 {
++            // SAFETY: store_unlinked_fd transfers ownership to this inode.
++            unsafe { libc::close(fd as RawFd) };
++        }
++    }
++}
++
+ /// The owner set with `set_simplified_owner`.
+ pub fn simplified_owner() -> Option<(u32, u32)> {
+     match SIMPLIFIED_OWNER.load(Ordering::Relaxed) {
+@@ -1018,7 +1029,7 @@ impl PassthroughFs {
+             if old_fd >= 0 {
+                 unsafe { libc::close(old_fd as RawFd) };
+             }
+-            // The tracked inode now owns `unlinked_fd` (closed in `forget_one`).
++            // The tracked inode now owns `unlinked_fd` (closed when the inode drops).
+             Ok(true)
+         } else {
+             // No tracked inode for this (dev, ino): the caller keeps ownership
+@@ -1357,10 +1368,6 @@ fn forget_one(
+                 if new_count == 0 {
+                     // If we have unlinked this inode, we have opened a file descriptor to be
+                     // able to operate on it without a path. Close it now.
+-                    let fd = data.unlinked_fd.load(Ordering::Acquire);
+-                    if fd >= 0 {
+-                        unsafe { libc::close(fd as RawFd) };
+-                    }
+                     // We just removed the last refcount for this inode. There's no need for an
+                     // acquire fence here because we hold a write lock on the inode map and any
+                     // thread that is waiting to do a forget on the same inode will have to wait
+diff --git a/src/devices/src/virtio/fs/mod.rs b/src/devices/src/virtio/fs/mod.rs
+index f8ef632..7ea27d6 100644
+--- a/src/devices/src/virtio/fs/mod.rs
++++ b/src/devices/src/virtio/fs/mod.rs
+@@ -11,6 +11,8 @@ mod read_only;
+ mod server;
+ pub mod virtual_entry;
+ mod worker;
++#[cfg(target_os = "macos")]
++pub use worker::change_share;
+ 
+ #[cfg(target_os = "linux")]
+ pub mod linux;
+diff --git a/src/devices/src/virtio/fs/read_only.rs b/src/devices/src/virtio/fs/read_only.rs
+index 5495db1..249ab41 100644
+--- a/src/devices/src/virtio/fs/read_only.rs
++++ b/src/devices/src/virtio/fs/read_only.rs
+@@ -41,7 +41,9 @@ fn read_only_open_flags(flags: u32) -> io::Result<u32> {
+     if f & libc::O_ACCMODE != libc::O_RDONLY {
+         return Err(erofs());
+     }
+-    if f & libc::O_TRUNC != 0 {
++    // FUSE passes Linux flags. The inner macOS implementation translates
++    // them later, after this check. Darwin O_TRUNC is Linux O_APPEND.
++    if f & (bindings::LINUX_O_TRUNC | bindings::LINUX_O_CREAT) != 0 {
+         return Err(erofs());
+     }
+     #[cfg(target_os = "linux")]
+@@ -179,14 +181,7 @@ impl FileSystem for PassthroughFsRo {
+         inode: Inode,
+         flags: u32,
+     ) -> io::Result<(Option<Handle>, OpenOptions)> {
+-        let f = flags as i32;
+-        let accmode = f & libc::O_ACCMODE;
+-        if accmode != libc::O_RDONLY {
+-            return Err(erofs());
+-        }
+-        // Force O_RDONLY on the underlying call.
+-        let ro_flags = (flags & !(libc::O_ACCMODE as u32)) | (libc::O_RDONLY as u32);
+-        self.inner.opendir(ctx, inode, ro_flags)
++        self.inner.opendir(ctx, inode, read_only_open_flags(flags)?)
+     }
+ 
+     fn readdir<F>(
+@@ -474,15 +469,15 @@ impl FileSystem for PassthroughFsRo {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::read_only_open_flags;
++    use super::{bindings, read_only_open_flags};
+ 
+     #[test]
+     fn read_only_open_flags_allow_append() {
+-        let flags = (libc::O_RDONLY | libc::O_APPEND) as u32;
++        let flags = (libc::O_RDONLY | bindings::LINUX_O_APPEND) as u32;
+         let ro_flags = read_only_open_flags(flags).unwrap();
+ 
+         assert_eq!((ro_flags as i32) & libc::O_ACCMODE, libc::O_RDONLY);
+-        assert_ne!((ro_flags as i32) & libc::O_APPEND, 0);
++        assert_ne!((ro_flags as i32) & bindings::LINUX_O_APPEND, 0);
+     }
+ 
+     #[test]
+@@ -494,7 +489,8 @@ mod tests {
+ 
+     #[test]
+     fn read_only_open_flags_reject_truncate() {
+-        let err = read_only_open_flags((libc::O_RDONLY | libc::O_TRUNC) as u32).unwrap_err();
++        let err =
++            read_only_open_flags((libc::O_RDONLY | bindings::LINUX_O_TRUNC) as u32).unwrap_err();
+ 
+         assert_eq!(err.raw_os_error(), Some(libc::EROFS));
+     }
+diff --git a/src/devices/src/virtio/fs/server.rs b/src/devices/src/virtio/fs/server.rs
+index 5b37c0b..6b46649 100644
+--- a/src/devices/src/virtio/fs/server.rs
++++ b/src/devices/src/virtio/fs/server.rs
+@@ -68,6 +68,7 @@ impl io::Write for ZCWriter<'_> {
+ pub struct Server<F: FileSystem + Sync> {
+     fs: F,
+     options: AtomicU64,
++    pub(super) mounted: std::sync::atomic::AtomicBool,
+ }
+ 
+ impl<F: FileSystem + Sync> Server<F> {
+@@ -75,6 +76,7 @@ impl<F: FileSystem + Sync> Server<F> {
+         Server {
+             fs,
+             options: AtomicU64::new(FsOptions::empty().bits()),
++            mounted: Default::default(),
+         }
+     }
+ 
+@@ -922,6 +924,7 @@ impl<F: FileSystem + Sync> Server<F> {
+             Ok(want) => {
+                 let enabled = (capable & (want | supported)).bits();
+                 self.options.store(enabled, Ordering::Relaxed);
++                self.mounted.store(true, Ordering::Relaxed);
+ 
+                 let out = InitOut {
+                     major: KERNEL_VERSION,
+@@ -1182,9 +1185,10 @@ impl<F: FileSystem + Sync> Server<F> {
+         }
+     }
+ 
+-    fn destroy(&self) -> Result<usize> {
++    pub(super) fn destroy(&self) -> Result<usize> {
+         // No reply to this function.
+         self.fs.destroy();
++        self.mounted.store(false, Ordering::Relaxed);
+ 
+         Ok(0)
+     }
+@@ -1476,6 +1480,16 @@ fn reply_ok<T: ByteValued>(
+     Ok(w.bytes_written())
+ }
+ 
++#[cfg(target_os = "macos")]
++pub(super) fn offline(mut r: Reader, w: Writer) -> Result<usize> {
++    let header: InHeader = r.read_obj().map_err(Error::DecodeMessage)?;
++    reply_error(
++        linux_error(io::Error::from_raw_os_error(libc::ENODEV)),
++        header.unique,
++        w,
++    )
++}
++
+ fn reply_error(e: io::Error, unique: u64, mut w: Writer) -> Result<usize> {
+     let header = OutHeader {
+         len: size_of::<OutHeader>() as u32,
+diff --git a/src/devices/src/virtio/fs/worker.rs b/src/devices/src/virtio/fs/worker.rs
+index 9fc288f..307138a 100644
+--- a/src/devices/src/virtio/fs/worker.rs
++++ b/src/devices/src/virtio/fs/worker.rs
+@@ -25,13 +25,46 @@ use super::server::Server;
+ use super::virtual_entry::VirtualDirEntry;
+ use crate::virtio::{InterruptTransport, VirtioShmRegion};
+ 
+-enum FsServer {
++pub(super) enum FsServer {
++    #[cfg(target_os = "macos")]
++    Offline,
+     ReadWrite(Server<AugmentFs<PassthroughFs>>),
+     ReadOnly(Server<AugmentFs<PassthroughFsRo>>),
+     Null(Server<AugmentFs<NullFs>>),
+ }
+ 
+ impl FsServer {
++    fn new(
++        passthrough_cfg: Option<passthrough::Config>,
++        read_only: bool,
++        virtual_entries: Vec<VirtualDirEntry>,
++    ) -> io::Result<Self> {
++        let inode_alloc = Arc::new(InodeAllocator::new());
++        Ok(match passthrough_cfg {
++            Some(cfg) if read_only => {
++                let inner = PassthroughFsRo::new(cfg, inode_alloc.clone())?;
++                FsServer::ReadOnly(Server::new(AugmentFs::new(
++                    inner,
++                    &inode_alloc,
++                    virtual_entries,
++                )))
++            }
++            Some(cfg) => {
++                let inner = PassthroughFs::new(cfg, inode_alloc.clone())?;
++                FsServer::ReadWrite(Server::new(AugmentFs::new(
++                    inner,
++                    &inode_alloc,
++                    virtual_entries,
++                )))
++            }
++            None => FsServer::Null(Server::new(AugmentFs::new(
++                NullFs,
++                &inode_alloc,
++                virtual_entries,
++            ))),
++        })
++    }
++
+     fn handle_message(
+         &self,
+         r: Reader,
+@@ -42,6 +75,8 @@ impl FsServer {
+         #[cfg(target_os = "macos")] map_sender: &Option<Sender<WorkerMessage>>,
+     ) -> super::Result<usize> {
+         match self {
++            #[cfg(target_os = "macos")]
++            FsServer::Offline => super::server::offline(r, w),
+             FsServer::ReadWrite(s) => s.handle_message(
+                 r,
+                 w,
+@@ -80,7 +115,7 @@ pub struct FsWorker {
+     mem: GuestMemoryMmap,
+     allow_idmap: bool,
+     shm_region: Option<VirtioShmRegion>,
+-    server: FsServer,
++    pub(super) server: Arc<std::sync::Mutex<FsServer>>,
+     stop_fd: EventFd,
+     exit_code: Arc<AtomicI32>,
+     #[cfg(target_os = "macos")]
+@@ -103,30 +138,11 @@ impl FsWorker {
+         exit_code: Arc<AtomicI32>,
+         #[cfg(target_os = "macos")] map_sender: Option<Sender<WorkerMessage>>,
+     ) -> Result<Self, io::Error> {
+-        let inode_alloc = Arc::new(InodeAllocator::new());
+-        let server = match passthrough_cfg {
+-            Some(cfg) if read_only => {
+-                let inner = PassthroughFsRo::new(cfg, inode_alloc.clone())?;
+-                FsServer::ReadOnly(Server::new(AugmentFs::new(
+-                    inner,
+-                    &inode_alloc,
+-                    virtual_entries,
+-                )))
+-            }
+-            Some(cfg) => {
+-                let inner = PassthroughFs::new(cfg, inode_alloc.clone())?;
+-                FsServer::ReadWrite(Server::new(AugmentFs::new(
+-                    inner,
+-                    &inode_alloc,
+-                    virtual_entries,
+-                )))
+-            }
+-            None => FsServer::Null(Server::new(AugmentFs::new(
+-                NullFs,
+-                &inode_alloc,
+-                virtual_entries,
+-            ))),
+-        };
++        let server = Arc::new(std::sync::Mutex::new(FsServer::new(
++            passthrough_cfg,
++            read_only,
++            virtual_entries,
++        )?));
+         Ok(Self {
+             queues,
+             queue_evts,
+@@ -238,7 +254,7 @@ impl FsWorker {
+                 .map_err(FsError::QueueWriter)
+                 .unwrap();
+ 
+-            let len = match self.server.handle_message(
++            let len = match self.server.lock().unwrap().handle_message(
+                 reader,
+                 writer,
+                 self.allow_idmap,
+@@ -264,3 +280,102 @@ impl FsWorker {
+         }
+     }
+ }
++
++// A single VMM per process. Keep only weak references to its non-DAX,
++// simplified Mac shares. Device reset must preserve the effective mode.
++#[cfg(target_os = "macos")]
++type Shared = std::sync::Mutex<FsServer>;
++#[cfg(target_os = "macos")]
++static SHARES: std::sync::LazyLock<
++    std::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<Shared>>>,
++> = std::sync::LazyLock::new(Default::default);
++
++#[cfg(target_os = "macos")]
++impl FsServer {
++    pub(super) fn register(tag: &str, server: &Arc<Shared>) {
++        SHARES
++            .lock()
++            .unwrap()
++            .insert(tag.to_owned(), Arc::downgrade(server));
++    }
++
++    pub(super) fn reset(&self) {
++        match self {
++            Self::ReadOnly(s) => {
++                let _ = s.destroy();
++            }
++            Self::ReadWrite(s) => {
++                let _ = s.destroy();
++            }
++            _ => (),
++        }
++    }
++}
++
++/// Replace one backend only between FUSE sessions. A normal unmount
++/// drains the guest kernel. Independently require DESTROY on the host
++/// and exclude request dispatch while dropping all old descriptors.
++/// Never wait indefinitely for an in-flight host syscall.
++#[cfg(target_os = "macos")]
++pub fn change_share(tag: &str, root: Option<&str>, read_only: bool) -> i32 {
++    use std::sync::atomic::Ordering;
++    let Some(server) = SHARES.lock().unwrap().get(tag).and_then(|s| s.upgrade()) else {
++        return -libc::ENOENT;
++    };
++    let Ok(mut server) = server.try_lock() else {
++        return -libc::EBUSY;
++    };
++    let busy = match &*server {
++        FsServer::ReadOnly(s) => s.mounted.load(Ordering::Relaxed),
++        FsServer::ReadWrite(s) => s.mounted.load(Ordering::Relaxed),
++        _ => false,
++    };
++    if busy {
++        return -libc::EBUSY;
++    }
++    *server = match root {
++        None => FsServer::Offline,
++        Some(path) => {
++            let config = passthrough::Config {
++                root_dir: path.to_owned(),
++                semantics: passthrough::PermissionSemantics::LinuxSimplified,
++                attr_timeout: std::time::Duration::from_secs(u64::from(
++                    passthrough::simplified_owner().is_some(),
++                )),
++                ..Default::default()
++            };
++            match FsServer::new(Some(config), read_only, vec![]) {
++                Ok(new) => new,
++                Err(e) => return -e.raw_os_error().unwrap_or(libc::EIO),
++            }
++        }
++    };
++    0
++}
++
++#[test]
++#[cfg(target_os = "macos")]
++fn reconfigure_requires_an_idle_unmounted_server() {
++    use std::sync::atomic::Ordering;
++    let tag = "underlay-slot-test";
++    let server = Arc::new(Shared::new(FsServer::Offline));
++    FsServer::register(tag, &server);
++    let work = server.lock().unwrap();
++    assert_eq!(change_share(tag, None, true), -libc::EBUSY);
++    drop(work);
++    let fixture = std::env::temp_dir().join(format!("krun-fs-test-{}", std::process::id()));
++    std::fs::create_dir(&fixture).unwrap();
++    assert_eq!(change_share(tag, fixture.to_str(), true), 0);
++    std::fs::remove_dir(&fixture).unwrap();
++    {
++        let current = server.lock().unwrap();
++        let FsServer::ReadOnly(s) = &*current else { panic!() };
++        s.mounted.store(true, Ordering::Relaxed);
++    }
++    assert_eq!(change_share(tag, None, true), -libc::EBUSY);
++    server.lock().unwrap().reset();
++    assert_eq!(change_share(tag, None, true), 0);
++    assert!(matches!(*server.lock().unwrap(), FsServer::Offline));
++    drop(server);
++    assert_eq!(change_share(tag, None, true), -libc::ENOENT);
++}
+diff --git a/src/libkrun/src/lib.rs b/src/libkrun/src/lib.rs
+index c972c64..e206caf 100644
+--- a/src/libkrun/src/lib.rs
++++ b/src/libkrun/src/lib.rs
+@@ -676,6 +676,34 @@ pub unsafe extern "C" fn krun_add_virtiofs3(
+     krun_add_virtiofs4(ctx_id, c_tag, c_path, shm_size, read_only, 0)
+ }
+ 
++/// Change an unmounted, non-DAX Mac folder. NULL path revokes access.
++///
++/// # Safety
++/// Both non-null pointers must name valid NUL-terminated strings.
++#[unsafe(no_mangle)]
++#[cfg(all(target_os = "macos", not(any(feature = "tee", feature = "aws-nitro"))))]
++pub unsafe extern "C" fn krun_change_share(
++    tag: *const c_char,
++    path: *const c_char,
++    read_only: bool,
++) -> i32 {
++    if tag.is_null() {
++        return -libc::EINVAL;
++    }
++    let Ok(tag) = CStr::from_ptr(tag).to_str() else {
++        return -libc::EINVAL;
++    };
++    let root = if path.is_null() {
++        None
++    } else {
++        let Ok(path) = CStr::from_ptr(path).to_str() else {
++            return -libc::EINVAL;
++        };
++        Some(path)
++    };
++    devices::virtio::fs::change_share(tag, root, read_only)
++}
++
+ /// Gives every file of a share with the simplified semantics one owner, in place of whoever
+ /// looks at it, which lets the guest cache attributes. Call before adding the shares.
+ #[unsafe(no_mangle)]
+-- 
+2.56.1
+

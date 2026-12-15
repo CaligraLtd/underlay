@@ -103,7 +103,7 @@ impl Desks {
 
     /// From the Mac: current focus and media for the active desktop.
     pub fn mac_said(&self, b: Bridge) {
-        if b.topic == "shares-v1" {
+        if matches!(b.topic.as_str(), "shares-v1" | "share-agent-v1") {
             crate::shares::request(b, self.clone());
             return;
         }

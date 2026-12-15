@@ -24,7 +24,8 @@ pub const PORT: u32 = 1100;
 /// and [`Msg::Suspended`], version 8 [`Msg::Ports`], version 9
 /// [`Msg::Bridge`]. Version 10 creates TCP relays only after a host
 /// explicitly requests localhost forwarding with `forward-v1`.
-pub const VERSION: u32 = 10;
+/// Version 11 supports draining and mounting live shares in PID 1’s namespace.
+pub const VERSION: u32 = 11;
 
 /// The guest's TCP ports that something listens on, for the host to
 /// forward its own localhost to. All of them each time.

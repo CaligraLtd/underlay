@@ -102,10 +102,10 @@ fn shared(path: &Path) -> Result<Open, String> {
         let Some((before, after)) = line.split_once(" - ") else { continue };
         let (Some(at), mut after) = (before.split(' ').nth(4), after.split(' ')) else { continue };
         let (Some("virtiofs"), Some(source)) = (after.next(), after.next()) else { continue };
-        let Some(name) = source.strip_prefix("mac-") else { continue };
+        let Some(name) = source.strip_prefix("mac-").map(str::to_owned).or_else(|| crate::shares::slot_name(source)) else { continue };
         let at = PathBuf::from(unescape(at));
         if path.starts_with(&at) && best.as_ref().is_none_or(|(b, _)| at.as_os_str().len() > b.as_os_str().len()) {
-            best = Some((at, name.to_string()));
+            best = Some((at, name));
         }
     }
     let (at, share) = best.ok_or("not in a folder shared with the Mac (those are in /mnt/mac)")?;

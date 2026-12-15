@@ -163,6 +163,8 @@ impl Control {
                     Frame::Bridge(b) if b.topic == "disk-keys" => crate::diskkey::answered(&b),
                     // Only the daemon can opt this boot into localhost relays.
                     Frame::Bridge(b) if b.topic == "forward-v1" => {}
+                    Frame::Bridge(b) if b.topic == crate::shares::live::APP => crate::shares::live::request(agent, b),
+                    Frame::Bridge(b) if b.topic.starts_with("share-live") || b.topic.starts_with("share-agent") => {}
                     Frame::Bridge(b) => agent.bridge(b),
                     Frame::Suspended | Frame::Stats(_) => log::warn!("control: the app sent a frame that is ours to send"),
                     Frame::Stop => return Ok(()),
