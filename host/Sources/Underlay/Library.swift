@@ -303,7 +303,7 @@ final class LibraryModel: ObservableObject {
         if let window { panel.beginSheetModal(for: window, completionHandler: use) } else { use(panel.runModal()) }
     }
 
-    func create(encryption: DiskCreation? = nil) {
+    func create(encryption: DiskCreation? = nil, resources: (cpus: Int, memoryMiB: Int)? = nil) {
         guard setup == nil, guest == nil, draft.problem == nil else { return }
         let d = draft
         diskCreation = d.image == nil ? encryption : nil
@@ -311,6 +311,10 @@ final class LibraryModel: ObservableObject {
         Machines.use(m.id)
         current = m.id
         Machines.update {
+            if let resources {
+                $0.cpus = resources.cpus
+                $0.memoryMiB = resources.memoryMiB
+            }
             $0.distro = d.image == nil ? d.distro.rawValue : nil
             $0.desktop = d.image == nil ? "\(d.desktop)" : nil
             $0.importing = d.image?.path

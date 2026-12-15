@@ -2,7 +2,7 @@
 // from a script. Off unless UNDERLAY_UI names a FIFO; each line written to
 // it is one act:
 //
-//   onboard NAME PASSWORD [plasma|hyprland|gnome] [arch|fedora|ubuntu|debian|/a/disk.img]
+//   onboard NAME PASSWORD [plasma|hyprland|gnome] [arch|fedora|ubuntu|debian|/a/disk.img] [auto|manual] [CPUS MIB]
 //                           make a new Linux, as the library's sheet does
 //   start                   the library's Start, for the machine chosen
 //   library | settings | linux | mac | suspend | restart | stop | keys | edge
@@ -24,7 +24,7 @@ final class Remote {
                                             desktop: a.count > 2 ? Desktop(name: a[2]) ?? .none : .none,
                                             host: a.count > 3 ? a[3] : "")
         }
-        Thread.detachNewThread {
+        Thread.detachNewThread { [weak app] in
             while true {
                 // Opening blocks until a writer comes; reading ends when it goes.
                 guard let f = FileHandle(forReadingAtPath: path) else { sleep(1); continue }
@@ -50,8 +50,14 @@ final class Remote {
             d.name = w[1]
             d.password = w[2]
             d.again = w[2]
+            d.autologin = w.count < 6 || w[5] != "manual"
+            var resources: (Int, Int)?
+            if w.count >= 8 {
+                guard let cpus = Int(w[6]), let memory = Int(w[7]), cpus > 0, memory >= 1024 else { return }
+                resources = (cpus, memory)
+            }
             model.draft = d
-            model.create()
+            model.create(resources: resources)
         case "start": app.library?.model.start()
         case "library": app.showLibrary()
         case "settings": app.showLibrary(settings: true)

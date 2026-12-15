@@ -119,7 +119,7 @@ extension App: NSMenuDelegate {
     /// At the app's end: a shell that waits for this process to be gone
     /// and opens the bundle again, which then reads the machine to run.
     func openAgainAfterExit() {
-        guard openAgain, options.bundled else { return }
+        guard openAgain, options.bundled, !options.background else { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         // A run on a folder of its own (a test) opens again on the same.
@@ -235,6 +235,7 @@ extension App: NSMenuDelegate {
             }
         }
         installMainMenu(true, guest: options.bundled)
+        guard !options.background else { return }
         NSApp.activate(ignoringOtherApps: true)
         library.show()
     }
@@ -297,7 +298,7 @@ extension App: NSMenuDelegate {
 
     /// The guest in front, from wherever the app is.
     func goToLinux() {
-        guard launched else { return }
+        guard launched, !options.background else { return }
         if away {
             settingsFromLinux = true
             library?.window.close()
