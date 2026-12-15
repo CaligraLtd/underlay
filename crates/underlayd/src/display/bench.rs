@@ -137,3 +137,69 @@ fn mixed_refresh() {
         }
     });
 }
+
+/// Same two guest buffers and 64x64 animation, changing only the damage
+/// metadata. Run separately from mixed_refresh to avoid GPU contention.
+#[test]
+#[ignore = "uses a Metal device for a timed damage workload"]
+fn alternating_damage() {
+    const WIDTH: usize = 3840;
+    const HEIGHT: usize = 2160;
+    const STATIC: u32 = 0xff334455;
+    let mut memory = [0, 1].map(|_| vec![Page([STATIC; 4096]); (WIDTH * HEIGHT).div_ceil(4096)]);
+    objc2::rc::autoreleasepool(|_| {
+        let displays = Box::leak(Box::new(Displays::new(vec![]).unwrap()));
+        let mut display = Display::new(displays, None, None).unwrap();
+        let format = krun::DISPLAY_FORMAT_B8G8R8X8_UNORM;
+        let blobs = [0, 1].map(|i| krun_display_blob {
+            resource_id: i as u32 + 1,
+            format,
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+            stride: (WIDTH * 4) as u32,
+            offset: 0,
+            host_ptr: memory[i].as_mut_ptr().cast(),
+            size: (memory[i].len() * size_of::<Page>()) as u64,
+        });
+        let clip = krun_rect {
+            x: 0,
+            y: 0,
+            width: 64,
+            height: 64,
+        };
+        display.configure(0, WIDTH as u32, HEIGHT as u32, format).unwrap();
+        // Alternate ordering across repetitions. Verify both the updated
+        // area and an untouched row in every destination surface.
+        for partial in [true, false, false, true] {
+            let mut work = Vec::new();
+            for frame in 0..256 {
+                let index = frame % 2;
+                let color = 0xff112200 | frame as u32;
+                for y in 0..64 {
+                    let offset = y * WIDTH;
+                    memory[index][offset / 4096].0[offset % 4096..offset % 4096 + 64].fill(color);
+                }
+                let start = Instant::now();
+                objc2::rc::autoreleasepool(|_| {
+                    display
+                        .present_blob(0, &blobs[index], partial.then_some(&clip))
+                        .unwrap();
+                });
+                if frame >= 16 {
+                    work.push(start.elapsed().as_nanos());
+                }
+                assert_eq!(pixel(&mut display, 0, 0), color);
+                assert_eq!(pixel(&mut display, 0, 63), color);
+                assert_eq!(pixel(&mut display, 0, HEIGHT - 1), STATIC);
+            }
+            eprintln!("partial={partial} work_ns={work:?}");
+            work.sort_unstable();
+            eprintln!(
+                "partial={partial} work_us(p50,p95,p99)={},{},{}",
+                work[119] / 1000,
+                work[227] / 1000,
+                work[237] / 1000
+            );
+        }
+    });
+}

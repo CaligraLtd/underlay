@@ -1,0 +1,175 @@
+"""One-variable Wayland tests on an isolated APFS clone. See README.md."""
+import argparse
+import ctypes as c
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess as sp
+import tempfile
+import threading
+import time
+
+lib = c.CDLL(None)
+lib.clock_gettime_nsec_np.restype = c.c_uint64
+PERIOD = round(1e9 / 60)
+
+
+def now():
+    return lib.clock_gettime_nsec_np(8)  # CLOCK_UPTIME_RAW
+
+
+def packet(kind, data=b''):
+    return struct.pack('<IHH', len(data), kind, 0) + data
+
+
+def present(port, conn, rows, stopped):
+    # Drain Mach messages without displaying or mapping any user-visible
+    # surface. Report the latest completed frame on a fixed synthetic clock.
+    buf = c.create_string_buffer(32768)
+    tick = now() + PERIOD
+    pending = None
+    while not stopped.is_set():
+        rc = lib.mach_msg(buf, 0x102, 0, len(buf), port, 1, 0)
+        t = now()
+        if t >= tick:
+            tick += ((t - tick) // PERIOD) * PERIOD
+            if pending:
+                slot, generation, index, seq = pending
+                conn.sendall(packet(3, struct.pack('<IIIIQQ', slot, generation, index, PERIOD, seq, tick)))
+                rows.append(['vsync', t, generation, seq, tick])
+                pending = None
+            tick += PERIOD
+        if rc == 0x10004003:  # MACH_RCV_TIMED_OUT
+            continue
+        if rc:
+            raise OSError(hex(rc))
+        kind, = struct.unpack_from('<I', buf, 20)
+        if kind == 0x5502:
+            frame = struct.unpack_from('<IIIIQQIIIIQI', buf, 24)
+            rows.append(['frame', t, *frame])
+            pending = frame[0], frame[1], frame[2], frame[4]
+        elif kind == 0x5505:
+            rows.append(['move', t, *struct.unpack_from('<Iii', buf, 24)])
+        elif kind == 0x5504:
+            rows.append(['shape', t, *struct.unpack_from('<IIIII', buf, 24)])
+        elif kind in (0x5501, 0x5503):
+            pending = None
+            if kind == 0x5501:
+                rows.append(['ring', t, *struct.unpack_from('<IIII', buf, 76)])
+        lib.mach_msg_destroy(buf)
+
+
+def workload(vm, args, guest, conn, rows):
+    for _ in range(120):
+        if vm.poll() is not None:
+            raise RuntimeError(vm.returncode)
+        if guest('pgrep -x plasmashell', False).returncode == 0:
+            break
+        time.sleep(.25)
+    else:
+        raise TimeoutError('Plasma did not start')
+    flags = guest('cd /sys/module/virtio_gpu/parameters; cat host_vblank cursor_hotspot').stdout.split()
+    print('host_vblank, cursor_hotspot', flags, flush=True)
+    if flags != ['N' if args.variant == 'guest' else 'Y', 'Y' if args.variant == 'hotspot' else 'N']:
+        raise RuntimeError('Kernel options did not apply')
+    # A non-master client only enumerates planes. No modesets.
+    planes = guest("""python3 - <<'END'
+import fcntl, os, struct
+fd = os.open('/dev/dri/card0', os.O_RDWR)
+for cap in [3, 6]:  # DRM_CLIENT_CAP_ATOMIC, DRM_CLIENT_CAP_CURSOR_PLANE_HOTSPOT
+    try:
+        fcntl.ioctl(fd, 0x4010640d, struct.pack('QQ', cap, 1))
+    except OSError as e:
+        print(cap, e.errno)
+        continue
+    res = fcntl.ioctl(fd, 0xc01064b5, bytes(16))  # DRM_IOCTL_MODE_GETPLANERESOURCES
+    print(cap, 'planes', struct.unpack_from('I', res, 8)[0])
+END""")
+    (args.out / 'planes.txt').write_text(planes.stdout)
+    print(planes.stdout, flush=True)
+    (args.out / 'variant.txt').write_text(f'{args.variant} {flags}\n')
+    time.sleep(3)
+    script = Path(__file__).with_name('animate.py').read_text()
+    rows.append(['animation', now()])
+    result = guest('runuser -u "$(id -nu 1000)" -- env XDG_RUNTIME_DIR=/run/user/1000 '
+                   'WAYLAND_DISPLAY=wayland-0 GDK_BACKEND=wayland python3 - '
+                   + args.variant + " <<'END'\n" + script + "\nEND")
+    (args.out / 'ticks.txt').write_text(result.stdout)
+    rows.append(['pointer', now()])
+    for i in range(120):
+        x = 5000 + i * 120
+        report = struct.pack('<IHHIHHIHHI', 1, 3, 0, x, 3, 1, 10000, 0, 0, 0)
+        conn.sendall(packet(2, report))
+        rows.append(['input', now(), x])
+        time.sleep(.01)
+    time.sleep(.2)
+    rows.append(['done', now()])
+    print('records', len(rows), flush=True)
+
+
+def run(args):
+    with tempfile.TemporaryDirectory(dir='/tmp', prefix='graphics-') as tmp, socket.socket(socket.AF_UNIX) as server:
+        work = Path(tmp)
+        port = c.c_uint()
+        name = f'dev.underlay.test.{os.getpid()}'
+        rc = lib.bootstrap_check_in(c.c_uint.in_dll(lib, 'bootstrap_port'), name.encode(), c.byref(port))
+        if rc:
+            raise OSError(rc)
+        server.bind(str(work / 'control'))
+        server.listen(1)
+        server.settimeout(10)
+        sp.run(['cp', '-c', args.base, work / 'disk'], check=True)
+        cmdline = next(row.split('=', 1)[1] for row in Path(str(args.base) + '.conf').read_text().splitlines()
+                       if row.startswith('arguments='))
+        cmdline += f' virtio_gpu.host_vblank={int(args.variant != "guest")} virtio_gpu.cursor_hotspot={int(args.variant == "hotspot")}'
+        env = dict(os.environ, UNDERLAY_EXEC=str(work / 'exec'), RUST_LOG='warn')
+        args.out.mkdir(parents=True)
+        rows = []
+
+        def guest(script, check=True):
+            result = sp.run([args.cli, '-u', 'root', '--', 'sh', '-ec', script], env=env,
+                            capture_output=True, timeout=30, text=True)
+            if check and result.returncode:
+                raise RuntimeError(result.stdout + result.stderr)
+            return result
+
+        cmd = [args.vmm, '--disk', work / 'disk', '--kernel', args.kernel, '--cmdline',
+               f'console=hvc0 {cmdline} rw quiet systemd.firstboot=off plymouth.enable=0',
+               '--cpus', '4', '--memory', '4096', '--display', '1920x1080@60',
+               '--control', work / 'control', '--exec', work / 'exec', '--console', args.out / 'console',
+               '--share-ro', f'underlay-kit={args.kit}', '--display-service', name]
+        with (args.out / 'vm.log').open('w') as log, sp.Popen(cmd, env=env, stderr=log) as vm:
+            try:
+                with server.accept()[0] as conn:
+                    conn.settimeout(10)
+                    conn.sendall(packet(1, struct.pack('<II', 8, os.getpid())))
+                    stop = threading.Event()
+                    sink = threading.Thread(target=present, args=(port, conn, rows, stop), daemon=True)
+                    sink.start()
+                    try:
+                        workload(vm, args, guest, conn, rows)
+                        if not sink.is_alive():
+                            raise RuntimeError('Frame receiver stopped')
+                    finally:
+                        stop.set()
+                        sink.join(timeout=2)
+                        conn.sendall(packet(4))
+            finally:
+                (args.out / 'trace.json').write_text(json.dumps(rows, indent=None))
+                try:
+                    vm.wait(timeout=20)
+                except sp.TimeoutExpired:
+                    vm.kill()
+                    raise
+                if vm.returncode:
+                    raise RuntimeError(vm.returncode)
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ['base', 'kernel', 'kit', 'vmm', 'cli', 'out']:
+        parser.add_argument('--' + key, type=Path, required=True)
+    parser.add_argument('--variant', choices=['host', 'guest', 'hotspot', 'full'], default='host')
+    run(parser.parse_args())
