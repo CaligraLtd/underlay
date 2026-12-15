@@ -37,7 +37,8 @@ HOSTNAME=
 USERNAME=
 PASSWORD_HASH=
 SSH_KEY=
-TARBALL_URL=http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+arch_url=http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+TARBALL_URL=$arch_url
 EXTRA_PACKAGES=
 ROOT_SSH_KEY=
 
@@ -70,25 +71,74 @@ mkfs.ext4 -F -q -L root "$DISK"
 mkdir -p /mnt
 mount "$DISK" /mnt
 
-log "downloading $TARBALL_URL"
+# Arch Linux ARM's redirector sometimes selects a distant mirror. Sample
+# the first 256 KiB from it and a few hosts in the official mirrorlist.
+# Only complete range responses qualify. Each successful probe prints
+# one URL, giving the caller the candidates in completion order.
+probe_arch() {
+    reply=$(curl -fsSL --range 0-262143 --max-filesize 262144 --max-time 4 \
+        -o /dev/null -w '%{http_code} %{size_download}' "$1" 2>/dev/null) || return 0
+    [ "$reply" = "206 262144" ] && echo "$1"
+    return 0
+}
+
+arch_mirrors() {
+    probe_arch "$arch_url" &
+    for mirror in de3 fr ca.us tw2; do
+        probe_arch "http://$mirror.mirror.archlinuxarm.org/os/${arch_url##*/}" &
+    done
+    wait
+}
+
+fetch_arch() {
+    url=$1
+    shift
+    # Keep the signature and archive together. Start fresh on failover so
+    # two mirrors updating at different times can never mix their bytes.
+    rm -f "$T" "$T.sig" "$T.hdr"
+    curl -fsSL --connect-timeout 8 --max-time 20 "$@" -o "$T.sig" "$url.sig" &&
+        curl -fsSL --connect-timeout 8 --max-time 3600 --speed-limit 65536 --speed-time 30 \
+            "$@" -D "$T.hdr" -o "$T" "$url"
+}
+
+download_arch() {
+    if [ "$TARBALL_URL" = "$arch_url" ]; then
+        attempts=0
+        for candidate in $(arch_mirrors); do
+            log "downloading $candidate"
+            fetch_arch "$candidate" && return 0
+            log "Arch mirror failed or stalled, trying another."
+            attempts=$((attempts + 1))
+            [ "$attempts" -lt 2 ] || break
+        done
+        # The redirector also works on networks that block range requests.
+        fetch_arch "$arch_url"
+    else
+        # Custom URLs include local file:// images. Never contact an
+        # external mirror on their behalf or expose their URLs in logs.
+        fetch_arch "$TARBALL_URL" --retry 2 --retry-max-time 60
+    fi
+}
+
+log "downloading Arch Linux ARM"
 mkdir -p /mnt/var/tmp
 T=/mnt/var/tmp/alarm.tar.gz
-# How far the download is, each second, for whoever shows it. The size
-# is in the headers, the last of them after the redirects; 0 if the mirror
-# does not say.
-size() { grep -i '^content-length:' | tail -1 | grep -o '[0-9]*'; }
-# Only for the progress: a mirror that will not say leaves it unknown.
-total=$(curl -fsSLI --retry 3 "$TARBALL_URL" 2>/dev/null | size) || total=
+# Read the response headers from the transfer itself. There is no separate
+# HEAD request and no assumption that a mirror supplies Content-Length.
 ( while sleep 1; do
       [ -f "$T" ] || continue
-      [ "${total:-0}" -gt 0 ] 2>/dev/null || total=$(size < "$T.hdr" 2>/dev/null)
-      log "downloaded $(( $(stat -c %s "$T") >> 20 )) of $(( ${total:-0} >> 20 )) MiB"
+      bytes=$(stat -c %s "$T" 2>/dev/null) || continue
+      total=$(grep -i '^content-length:' "$T.hdr" 2>/dev/null | tail -1 | grep -o '[0-9]*') || total=
+      log "downloaded $(( bytes >> 20 )) of $(( ${total:-0} >> 20 )) MiB"
   done ) &
 watch=$!
-curl -fsSL --retry 3 -D "$T.hdr" -o "$T" "$TARBALL_URL" || { kill $watch; die "Could not download Arch Linux ARM. Check that the Mac is online, then try again."; }
-kill $watch 2>/dev/null || true
+downloaded=0
+download_arch && downloaded=1
+kill "$watch" 2>/dev/null || true
+wait "$watch" 2>/dev/null || true
 rm -f "$T.hdr"
-curl -fsSL --retry 3 -o "$T.sig" "$TARBALL_URL.sig" || die "Could not download the signature for Arch Linux ARM. Try again."
+[ "$downloaded" = 1 ] || die "Could not download Arch Linux ARM. Check that the Mac is online, then try again."
+log "verifying"
 gpgv --keyring /etc/underlay/archlinuxarm.gpg "$T.sig" "$T" 2>/dev/null || die "The Arch Linux ARM download has a bad signature, so it was not used."
 
 log "extracting"
