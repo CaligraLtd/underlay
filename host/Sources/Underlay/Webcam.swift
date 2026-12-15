@@ -77,7 +77,7 @@ struct WebcamEndpoint: Equatable {
 
 /// A frame is sent only in response to a request. One request at a time
 /// bounds buffering even when the guest stops reading.
-final class Webcam: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+final class Webcam: NSObject, WebcamRouting, AVCaptureVideoDataOutputSampleBufferDelegate {
     static let width = 1280
     static let height = 720
     private let queue = DispatchQueue(label: "underlay.camera", qos: .userInitiated)
@@ -97,12 +97,12 @@ final class Webcam: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var awaitingFrame = false
     private var sendingFrame = false
     private var watchdog: DispatchSourceTimer?
-    var onProblem: ((String?) -> Void)?
+    private var onProblem: ((String?) -> Void)?
     private var problem: String? {
         didSet {
             guard problem != oldValue else { return }
             if let problem { NSLog("Underlay: %@", problem) }
-            DispatchQueue.main.async { [weak self, problem] in self?.onProblem?(problem) }
+            DispatchQueue.main.async { [onProblem, problem] in onProblem?(problem) }
         }
     }
 
@@ -113,9 +113,10 @@ final class Webcam: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         }
     }
 
-    func useEndpoint(_ endpoint: WebcamEndpoint?) {
+    func useEndpoint(_ endpoint: WebcamEndpoint?, onProblem: ((String?) -> Void)?) {
         queue.async { [weak self] in
             guard let self, self.endpoint != endpoint else { return }
+            self.onProblem = onProblem
             self.endpoint = endpoint
             refreshDevice()
         }
@@ -282,6 +283,7 @@ final class Webcam: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         // startRunning can block. Keep the watchdog and disconnects responsive.
         sessionQueue.async { [weak self] in
             guard let self, self.queue.sync(execute: { self.session === session }) else { return }
+            guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
             session.startRunning()
             if !session.isRunning {
                 self.queue.async { [weak self] in
@@ -307,6 +309,7 @@ final class Webcam: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard output === self.output, awaitingFrame, !sendingFrame, demand.active(), let link = self.connection,
+              AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
               let pixelBuffer = CMSampleBufferGetImageBuffer(sample),
               let frame = packer?.pack(pixelBuffer) else { return }
         awaitingFrame = false

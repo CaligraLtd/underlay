@@ -13,7 +13,7 @@ final class WebcamTests: XCTestCase {
         try process.run()
         defer { process.terminate(); process.waitUntilExit() }
         var pending: ((Bool) -> Void)?
-        let sharing = CameraSharing { pending = $0 }
+        let sharing = CameraSharing(ask: { pending = $0 })
         let endpoint = WebcamEndpoint(path: "", process: process)
         sharing.attach(machine: "A", endpoint: endpoint)
         sharing.enable(for: "B")
@@ -27,6 +27,52 @@ final class WebcamTests: XCTestCase {
         await Task.yield()
         XCTAssertFalse(sharing.enabled)
         XCTAssertFalse(sharing.denied)
+    }
+
+    private final class Route: WebcamRouting {
+        var problem: ((String?) -> Void)?
+        var active = false
+        func useEndpoint(_ endpoint: WebcamEndpoint?, onProblem: ((String?) -> Void)?) {
+            active = endpoint != nil
+            problem = onProblem
+        }
+    }
+
+    @MainActor
+    func testRevocationEndsSharingAndInvalidatesPreviousCallbacks() async throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        process.arguments = ["5"]
+        try process.run()
+        defer { if process.isRunning { process.terminate(); process.waitUntilExit() } }
+        let route = Route()
+        var allowed = true
+        let sharing = CameraSharing(webcam: route, authorized: { allowed }, ask: { $0(true) })
+        sharing.attach(machine: "A", endpoint: WebcamEndpoint(path: "", process: process))
+        sharing.enable(for: "A")
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        XCTAssertTrue(route.active)
+        let stale = try XCTUnwrap(route.problem)
+        allowed = false
+        XCTAssertFalse(sharing.refreshAccess())
+        XCTAssertFalse(sharing.enabled)
+        XCTAssertTrue(sharing.denied)
+        XCTAssertFalse(route.active)
+        allowed = true
+        XCTAssertFalse(sharing.refreshAccess())
+        XCTAssertFalse(route.active)
+        sharing.enable(for: "A")
+        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        stale("Stale error")
+        XCTAssertNil(sharing.problem)
+        XCTAssertTrue(route.active)
+        route.problem?("Camera unplugged")
+        XCTAssertEqual(sharing.problem, "Camera unplugged")
+        process.terminate()
+        process.waitUntilExit()
+        XCTAssertFalse(sharing.refreshAccess())
+        XCTAssertNil(sharing.machine)
+        XCTAssertFalse(route.active)
     }
 
     func testCaptureDemandEndsOnStopOrMissingFrameRequests() {
