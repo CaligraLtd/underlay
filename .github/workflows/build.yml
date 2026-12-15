@@ -160,6 +160,12 @@ jobs:
       - name: Nothing in it needs this machine or a newer macOS
         run: |
           hdiutil attach -nobrowse -readonly -mountpoint "$PWD/target/mnt" target/Underlay.dmg
+          trap 'cd "$GITHUB_WORKSPACE"; hdiutil detach target/mnt' EXIT
+          verify=()
+          if [ -n "${SIGN_IDENTITY:-}" ] && [ "$GITHUB_REPOSITORY" = seg6/underlay ]; then
+            verify+=(--release)
+          fi
+          python3 dist/verify-bundle.py target/mnt/Underlay.app "${verify[@]}"
           cd target/mnt/Underlay.app/Contents
           fail=0
           for f in Frameworks/*.dylib Helpers/* MacOS/Underlay; do
@@ -175,7 +181,6 @@ jobs:
           if strings - Helpers/underlayd Helpers/underlay MacOS/Underlay | grep -n "$GITHUB_WORKSPACE/target/vendor/prefix/share"; then
             echo "note: the build tree's driver path is in a binary; the app passes its own"
           fi
-          cd "$GITHUB_WORKSPACE" && hdiutil detach target/mnt
           exit $fail
       - uses: actions/upload-artifact@v7
         with:

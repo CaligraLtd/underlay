@@ -216,4 +216,9 @@ for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay" "$c/
 done
 codesign "${sign[@]}" --entitlements "$root/dist/underlayd.entitlements" "$c/Helpers/underlayd"
 codesign "${sign[@]}" "$app"
+if [ -n "$kernel" ]; then
+    python3 "$root/dist/verify-bundle.py" "$app"
+else
+    python3 "$root/dist/verify-bundle.py" --host-only "$app"
+fi
 echo "built $app"

@@ -220,10 +220,14 @@ releases are signed with a self-signed certificate that exists only as
 those secrets. Its public half is `dist/release-signing.pem`:
 
 ```sh
-codesign -d --extract-certificates /Applications/Underlay.app   # writes codesign0
-openssl x509 -inform der -in codesign0 -noout -fingerprint -sha256
-openssl x509 -in dist/release-signing.pem -noout -fingerprint -sha256
+python3 dist/verify-bundle.py --release /Applications/Underlay.app
 ```
+
+This checks the app, helpers and libraries against the published certificate,
+checks the hypervisor entitlement and verifies the guest kit manifest.
+For a local ad hoc build, omit `--release`. Run `tests/bundle.sh PATH.app`
+to check rejection of a modified bundle and mismatched initramfs modules
+in a disposable copy.
 
 `dist/shaders.tar.zst` is the starter shader log that the workflow passes
 to `dist/bundle.sh -s`.
