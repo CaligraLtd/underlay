@@ -176,7 +176,7 @@ and sets the virtual display mode, so Linux needs no Apple display driver.
 The agent reports no notch in this mode. Clicks and trackpad presses in
 the black strip still reach Linux.
 
-The first-run
+The option appears when a connected display has a notch. The first-run
 sheet suggests **Hide the notch** on; it is off unless chosen. It can also
 be changed in **Settings → Displays**, for the next boot. It applies in
 full screen only; switching to a window restores the full display mode.

@@ -469,6 +469,9 @@ final class LibraryModel: ObservableObject {
 
     // MARK: A new Linux
 
+    var draftHideNotch: Bool {
+        machines.isEmpty && !Screens.notchedDisplays.isEmpty ? Config.hideNotchFirstRun : Config.hideNotch
+    }
 
     var canOpenPicker: Bool {
         practice == nil && !asking && setup == nil && (!machines.isEmpty || pane == .settings)
@@ -503,7 +506,7 @@ final class LibraryModel: ObservableObject {
         d.distro = distro ?? offered.first ?? .arch
         d.image = image
         d.desktop = d.distro.desktops[0]
-        d.hideNotch = machines.isEmpty ? Config.hideNotchFirstRun : Config.hideNotch
+        d.hideNotch = draftHideNotch
         draft = d
         provisioning = .configuration
     }

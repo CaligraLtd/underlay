@@ -430,10 +430,12 @@ struct DefaultDisplaysTab: View {
                 }
                 if model.defaultDisplays.count > 1 { LabeledContent(GuestShortcut.display.title) { GuestShortcut.display.keys } }
             }
-            SettingsGroup("Notch") {
-                Toggle(isOn: $model.hideNotch) {
-                    Text("Hide the notch")
-                    Text("Keep Linux below the camera notch in full screen. Applies the next time Linux starts.")
+            if !Screens.notchedDisplays.isEmpty {
+                SettingsGroup("Notch", note: "Notch detected on \(Screens.notchedDisplays.joined(separator: ", ")).") {
+                    Toggle(isOn: $model.hideNotch) {
+                        Text("Hide the notch")
+                        Text("Keep Linux below the camera notch in full screen. Applies the next time Linux starts.")
+                    }
                 }
             }
         }
