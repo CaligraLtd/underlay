@@ -37,7 +37,14 @@ final class SettingsModel: ObservableObject {
     @Published var cpus: Double { didSet { edit { $0.cpus = Int(cpus) } } }
     @Published var memoryGB: Double { didSet { edit { $0.memoryMiB = Int(memoryGB) * 1024 } } }
     @Published var diskGB: Int { didSet { edit { $0.diskGiB = diskGB } } }
-    @Published var shares: [SharedFolder] { didSet { edit { $0.shares = shares } } }
+    var liveShares: LiveShares?
+    @Published var shares: [SharedFolder] {
+        didSet {
+            guard !restoring else { return }
+            edit { $0.shares = shares }
+            if target.shares == shares { liveShares?.update(shares) }
+        }
+    }
     @Published var clipToLinux: Bool { didSet { Config.clipboardToLinux = clipToLinux } }
     @Published var clipToMac: Bool { didSet { Config.clipboardToMac = clipToMac } }
     @Published var forwardPorts: Bool { didSet { Config.forwardPorts = forwardPorts } }
@@ -340,6 +347,18 @@ struct SharingTab: View {
     @StateObject private var mounts = ShareMounts()
     @ObservedObject var model: SettingsModel
 
+    @ViewBuilder private func changeStatus(_ folder: SharedFolder) -> some View {
+        if let live = model.liveShares, let message = live.messages[folder.name] {
+            HStack {
+                Text(message).font(.callout).foregroundStyle(.secondary)
+                if live.canRetry(folder.name) {
+                    Button("Retry") { live.retry(folder.name) }
+                        .buttonStyle(.borderless).accessibilityLabel("Retry sharing change for \(folder.name)")
+                }
+            }
+        }
+    }
+
     var body: some View {
         Form {
             Section {
@@ -352,9 +371,11 @@ struct SharingTab: View {
                         VStack(alignment: .leading) {
                             Text((share.path as NSString).abbreviatingWithTildeInPath)
                             Text("/mnt/mac/\(share.name)").font(.callout.monospaced()).foregroundStyle(.secondary)
-                            if let text = mounts.description(share, booted: model.booted?.shares) {
+                            if let text = mounts.description(share, booted: model.booted?.shares),
+                               model.liveShares?.messages[share.name] == nil || model.booted?.shares.contains(where: { $0.path == share.path }) == true {
                                 Text(text).font(.callout).foregroundStyle(.secondary)
                             }
+                            changeStatus(share)
                         }
                         Spacer()
                         Picker("Access to \(share.name)", selection: $share.readOnly) {
@@ -367,14 +388,18 @@ struct SharingTab: View {
                             model.shares.removeAll { $0.path == path }
                         } label: { Image(systemName: "minus.circle") }
                         .buttonStyle(.borderless).help("Stop sharing this folder")
+                        .accessibilityLabel("Stop sharing \(share.name)")
                     }
                 }
-                ForEach(model.booted?.shares ?? []) { old in
+                ForEach((model.booted?.shares ?? []) + (model.liveShares?.unconfirmed ?? [])) { old in
                     if !model.shares.contains(where: { $0.path == old.path && $0.name == old.name }) {
                         VStack(alignment: .leading) {
                             Text((old.path as NSString).abbreviatingWithTildeInPath)
-                            Text(old.readOnly ? "Read access ends on restart" : "Read and write access ends on restart")
-                                .font(.callout).foregroundStyle(.secondary)
+                            if model.booted?.shares.contains(old) == true {
+                                Text(old.readOnly ? "Linux still has read access." : "Linux still has read and write access.")
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
+                            changeStatus(old)
                         }
                     }
                 }
@@ -390,7 +415,7 @@ struct SharingTab: View {
             } header: {
                 Text("Shared folders")
             } footer: {
-                Text("Folders appear under /mnt/mac. Changes take effect at the next start. Until then, Linux keeps its current access.")
+                Text("Folders appear under /mnt/mac. Close open files in Linux before changing access. A restart applies any pending changes.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             CameraSection(machineID: model.target.id)

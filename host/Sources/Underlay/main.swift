@@ -431,6 +431,7 @@ final class App: NSObject, NSApplicationDelegate {
                         preparingBoot = false
                         execSocket = sock.deletingLastPathComponent().appendingPathComponent("exec.sock")
                         if let net { watchNetwork(net) }
+                        bootedWith?.shares = Machines.current.shares
                         startVM(Bundled.underlaydArguments(net: sock, bridge: bridge) + vmArgs)
                     }
                 } catch {
@@ -455,6 +456,20 @@ final class App: NSObject, NSApplicationDelegate {
         Ask.failed("Couldn't start \(Machines.current.name)", error)
         openAgain = !quitting
         vmGone()
+    }
+
+    func connectShares() {
+        guard options.bundled, let settings = library?.model.settings, settings.liveShares == nil,
+              let bootedWith, vm?.isRunning == true, !stopping, !restarting else { return }
+        let live = LiveShares(bootedWith.shares)
+        LiveShares.current = live
+        settings.liveShares = live
+        live.changed = { [weak self, weak settings, weak live] in
+            guard let live, LiveShares.current === live else { return }
+            self?.bootedWith?.shares = live.effective
+            settings?.booted = self?.bootedWith
+        }
+        live.update(settings.shares)
     }
 
     private func connectControl(to pid: pid_t) {
@@ -482,6 +497,7 @@ final class App: NSObject, NSApplicationDelegate {
             if kind == Proto.Kind.bridge.rawValue { Bridge.receive(payload, from: bootControl) }
         }) {}
         Bridge.send = { [weak bootControl] data in bootControl?.send(data) }
+        connectShares()
     }
 
     private func finishBoot() {
@@ -489,6 +505,8 @@ final class App: NSObject, NSApplicationDelegate {
         firstBootWatch = nil
         Bridge.setupReply = nil
         clipboard.newBoot(nil)
+        LiveShares.current = nil
+        library?.model.settings?.liveShares = nil
         Bridge.current = nil
         control?.invalidate()
         execSocket = nil

@@ -208,6 +208,7 @@ extension App: NSMenuDelegate {
         }
         guard let library else { return }
         library.model.settings?.booted = vm?.isRunning == true ? bootedWith : nil
+        connectShares()
         NSLog("Underlay: the library shows%@", settings ? ", on the settings" : "")
         if settings { library.model.showSettings() } else {
             library.model.pane = .machine
