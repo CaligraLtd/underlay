@@ -17,13 +17,18 @@ enum Snapshots {
         NSApp.setActivationPolicy(.accessory)
         let library = LibraryWindow()
         let model = library.model
+        let env = ProcessInfo.processInfo.environment
+        library.window.appearance = NSAppearance(named: env["UNDERLAY_PREVIEW_APPEARANCE"] == "light" ? .aqua : .darkAqua)
+        if let frame = env["UNDERLAY_PREVIEW_FRAME"].flatMap({ NSImage(contentsOfFile: $0) }) {
+            model.previews["fedora"] = frame
+        }
         let backdrop = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 760, height: 260),
                                 styleMask: [.borderless], backing: .buffered, defer: false)
         backdrop.backgroundColor = .darkGray
         keep = [library, backdrop]
 
         var fedora = Machine(id: "fedora", name: "Fedora")
-        fedora.distro = "fedora"; fedora.system = "Fedora Linux 45"; fedora.desktop = "gnome"
+        fedora.distro = "fedora"; fedora.system = "Fedora Linux 45"; fedora.desktop = env["UNDERLAY_PREVIEW_FRAME"] == nil ? "gnome" : "plasma"
         fedora.shares = [SharedFolder(path: NSHomeDirectory() + "/Projects", name: "Projects", readOnly: false)]
         var arch = Machine(id: "arch", name: "Arch")
         arch.desktop = "hyprland"
@@ -56,6 +61,9 @@ enum Snapshots {
                 model.draft.name = "alex"
             },
             shot("new-encrypted") {
+                model.stage([], selected: nil)
+                model.new(.fedora)
+                model.draft.name = "alex"
                 model.draft.encrypt = true
             },
             shot("setup-disk") {
@@ -128,6 +136,10 @@ enum Snapshots {
             keep.append(overlay)
             return overlay.windowNumber
         }))
+
+        if let names = env["UNDERLAY_PREVIEW_SCREENS"]?.split(separator: " "), !names.isEmpty {
+            steps = steps.filter { names.contains(Substring($0.0)) }
+        }
 
         func take(_ i: Int) {
             guard i < steps.count else { exit(0) }

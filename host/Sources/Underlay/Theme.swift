@@ -1,9 +1,3 @@
-// The design language of the app's own windows: ink surfaces in four
-// steps, one lit blue that is only ever the way to Linux, green for a
-// Linux that is on, red for what cannot be undone. Spacing goes in steps
-// of four; corners are 6 (small), 8 (a control), 12 (a card), 16 (a sheet).
-// Buttons are primary (one in a window: the next step), secondary, quiet
-// (inside bars and rows) and careful (deleting), at 40, 32 and 26 high.
 import AppKit
 import SwiftUI
 
@@ -13,25 +7,33 @@ extension Color {
     }
 }
 
+// Use the Mac’s appearance in the library and in guest controls.
 enum Theme {
-    static let ink = Color(hex: 0x111317)
-    static let side = Color(hex: 0x16181D)
-    static let surface = Color(hex: 0x1B1E24)
-    static let raised = Color(hex: 0x242830)
-    static let line = Color(hex: 0x2E333C)
-    static let edge = Color(hex: 0x3D434E)
-    static let text = Color(hex: 0xF2F4F7)
-    static let text2 = Color(hex: 0xAEB4BF)
-    static let text3 = Color(hex: 0x8C93A0)
-    static let accent = Color(hex: 0x4CC4FA)
-    static let onAccent = Color(hex: 0x04202F)
-    static let accentSoft = Color(hex: 0x12303F)
-    static let accentLine = Color(hex: 0x1F5670)
-    static let green = Color(hex: 0x46D39A)
-    static let red = Color(hex: 0xFF7A6B)
-    static let redSoft = Color(hex: 0x3A1D1B)
+    private static func adaptive(_ dark: UInt32, _ light: UInt32) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let rgb = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        }
+    }
 
-    static let inkNS = NSColor(red: 0x11 / 255.0, green: 0x13 / 255.0, blue: 0x17 / 255.0, alpha: 1)
+    static let inkNS = adaptive(0x151619, 0xF7F8FA)
+    static let ink = Color(nsColor: inkNS)
+    static let side = Color(nsColor: adaptive(0x1D1F24, 0xEDEFF3))
+    static let surface = Color(nsColor: adaptive(0x202227, 0xFFFFFF))
+    static let raised = Color(nsColor: adaptive(0x2B2E35, 0xFFFFFF))
+    static let line = Color(nsColor: adaptive(0x31343B, 0xDEE1E7))
+    static let edge = Color(nsColor: adaptive(0x40444E, 0xCED2DA))
+    static let text = Color(nsColor: adaptive(0xF5F6F8, 0x191B20))
+    static let text2 = Color(nsColor: adaptive(0xB4BAC5, 0x545C6B))
+    static let text3 = Color(nsColor: adaptive(0x949CAA, 0x656E7B))
+    static let accent = Color(nsColor: adaptive(0x78BAFF, 0x0966CF))
+    static let primary = Color(nsColor: adaptive(0x2682EB, 0x086AD9))
+    static let accentSoft = Color(nsColor: adaptive(0x213B5B, 0xD6E6FA))
+    static let accentLine = Color(nsColor: adaptive(0x335477, 0xBCD7F6))
+    static let green = Color(nsColor: adaptive(0x51D7A5, 0x087956))
+    static let red = Color(nsColor: adaptive(0xFF8F80, 0xBC2E22))
+    static let redSoft = Color(nsColor: adaptive(0x3A1D1B, 0xFFEBE8))
 }
 
 struct UButton: ButtonStyle {
@@ -49,10 +51,10 @@ struct UButton: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let fill: Color, ink: Color, stroke: Color
         switch kind {
-        case .primary: (fill, ink, stroke) = (Theme.accent, Theme.onAccent, Theme.accent)
+        case .primary: (fill, ink, stroke) = (Theme.primary, .white, .clear)
         case .secondary: (fill, ink, stroke) = (Theme.raised, Theme.text, Theme.edge)
         case .quiet: (fill, ink, stroke) = (.clear, Theme.text2, .clear)
-        case .careful: (fill, ink, stroke) = (Theme.redSoft, Theme.red, Color(hex: 0x5A2A26))
+        case .careful: (fill, ink, stroke) = (Theme.redSoft, Theme.red, Theme.red.opacity(0.35))
         }
         return configuration.label
             .font(.system(size: size == .large ? 14 : size == .regular ? 13 : 12, weight: .semibold))
@@ -62,7 +64,7 @@ struct UButton: ButtonStyle {
             .frame(height: height)
             .background(shape.fill(fill))
             .overlay(shape.strokeBorder(stroke, lineWidth: 1))
-            .brightness(configuration.isPressed ? -0.06 : 0)
+            .brightness(configuration.isPressed ? -0.08 : 0)
             .opacity(enabled ? 1 : 0.4)
             .contentShape(shape)
     }
@@ -216,11 +218,11 @@ struct ScreenPreview: View {
                     Image(nsImage: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
                         .frame(width: g.size.width, height: g.size.height).background(Color.black).clipped()
                 } else {
-                    // Nothing seen of it yet: its mark on an empty screen.
-                    Theme.surface
-                    DistroMark(distro: distro, size: 56)
+                    RadialGradient(colors: [DistroMark.look(distro).0.opacity(0.24), Theme.surface],
+                                   center: .center, startRadius: 0, endRadius: g.size.width * 0.62)
+                    DistroMark(distro: distro, size: 64)
                 }
-                if dimmed { Theme.ink.opacity(0.6) }
+                if dimmed { Color.black.opacity(0.32) }
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))

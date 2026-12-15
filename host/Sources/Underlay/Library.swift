@@ -141,7 +141,7 @@ final class LibraryModel: ObservableObject {
     @Published var selected: String?
     @Published var pane = Pane.machine
     @Published var tab = Tab.overview
-    enum SettingsTab: Int, CaseIterable {
+    enum SettingsTab: CaseIterable {
         case general, permissions, integrations, displays, shortcuts
         var title: String {
             switch self {
@@ -150,6 +150,16 @@ final class LibraryModel: ObservableObject {
             case .integrations: "Integrations"
             case .displays: "Display Defaults"
             case .shortcuts: "Shortcuts"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .general: "gearshape"
+            case .permissions: "hand.raised"
+            case .integrations: "arrow.left.arrow.right"
+            case .displays: "display.2"
+            case .shortcuts: "keyboard"
             }
         }
     }
@@ -584,7 +594,8 @@ final class LibraryModel: ObservableObject {
 
 private enum Layout {
     static let size = NSSize(width: 1040, height: 680)
-    static let sidebar: CGFloat = 232
+    static let sidebar: CGFloat = 222
+    static let minimum = NSSize(width: 870, height: 550)
 }
 
 final class LibraryWindow: NSObject, NSWindowDelegate {
@@ -594,21 +605,20 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
 
     override init() {
         window = NSWindow(contentRect: NSRect(origin: .zero, size: Layout.size),
-                          styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init()
         window.title = "Underlay"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = Theme.inkNS
         // Keep the title bar reachable even on a short display.
         let host = NSHostingController(rootView: LibraryView(model: model, window: window))
         host.sizingOptions = []
         window.contentViewController = host
         window.setContentSize(Layout.size)
-        window.contentMaxSize = Layout.size
+        window.contentMinSize = Layout.minimum
         // Wherever it was left, it comes to the Space that is in front.
         window.collectionBehavior = [.moveToActiveSpace]
         window.delegate = self
@@ -629,8 +639,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     private func fitToScreen() {
         guard let screen = window.screen ?? NSScreen.main else { return }
         if !screen.visibleFrame.intersects(window.frame) { window.center() }
-        let ideal = NSRect(origin: window.frame.origin, size: Layout.size)
-        let next = WindowPlacement.fit(ideal, in: screen.visibleFrame)
+        let visible = screen.visibleFrame
+        window.contentMinSize = NSSize(width: min(Layout.minimum.width, visible.width),
+                                      height: min(Layout.minimum.height, visible.height))
+        let next = WindowPlacement.fit(window.frame, in: visible)
         if next != window.frame { window.setFrame(next, display: false) }
     }
 
@@ -645,15 +657,14 @@ private struct LibraryView: View {
 
     var body: some View {
         GeometryReader { area in
-            let width = max(model.machines.isEmpty && model.pane == .machine ? 760 : 960, area.size.width)
-            let height = max(model.machines.isEmpty ? 568 : 628, area.size.height)
+            let width = max(Layout.minimum.width, area.size.width)
+            let height = max(Layout.minimum.height, area.size.height)
             ScrollView([.horizontal, .vertical]) {
                 contents.frame(width: width, height: height, alignment: .top)
             }
         }
         .background(Theme.ink)
         .tint(Theme.accent)
-        .preferredColorScheme(.dark)
         .ignoresSafeArea()
         .onReceive(tick) { _ in if window.isVisible, !window.isMiniaturized { model.refresh() } }
     }
@@ -661,10 +672,8 @@ private struct LibraryView: View {
     private var contents: some View {
         ZStack {
             Group {
-                if model.machines.isEmpty {
-                    if model.pane == .settings, let settings = model.settings {
-                        AppSettings(model: model, settings: settings)
-                    } else if let missing = model.missingAccess {
+                if model.machines.isEmpty && model.pane == .machine {
+                    if let missing = model.missingAccess {
                         AccessSetup(model: model, access: missing)
                     } else {
                         Welcome(model: model, window: window)
@@ -682,7 +691,8 @@ private struct LibraryView: View {
                                 MachinePage(model: model, machine: m)
                             }
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .frame(maxWidth: 980, maxHeight: .infinity, alignment: .topLeading)
+                        .frame(maxWidth: .infinity)
                     }
                 }
             }
@@ -704,54 +714,66 @@ private struct LibraryView: View {
 private struct Sidebar: View {
     @ObservedObject var model: LibraryModel
 
-    private func link(_ title: String, _ symbol: String, on: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 12, weight: .medium)).frame(width: 16)
-                Text(title).font(.system(size: 13, weight: .medium))
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(on ? Theme.text : Theme.text2)
-            .padding(.horizontal, 9).frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(on ? Theme.raised : .clear))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+    private func heading(_ title: String) -> some View {
+        Text(title).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text3)
+            .padding(.horizontal, 10)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            // However many machines, the list scrolls in the sidebar's
-            // full height, under the window's buttons, and fades at its
-            // edges rather than ending on a cut row. The window keeps its
-            // size: a taller sidebar would push every page's top away.
-            ScrollViewReader { scroller in
-                ScrollView(.vertical) {
-                    MachineRows(model: model)
-                        .padding(.horizontal, 10).padding(.top, 50).padding(.bottom, 12)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                heading("Machines")
+                Spacer()
+                Button { model.new() } label: {
+                    Image(systemName: "plus").font(.system(size: 13, weight: .medium))
+                        .frame(width: 26, height: 24).contentShape(Rectangle())
                 }
-                .scrollIndicators(.never)
-                .mask(VStack(spacing: 0) {
-                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 44)
-                    Color.black
-                    LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 18)
-                })
-                .onChange(of: model.selected) { _, id in
-                    guard let id else { return }
-                    withAnimation(.easeOut(duration: 0.2)) { scroller.scrollTo(id) }
+                .buttonStyle(.plain).foregroundStyle(Theme.text2)
+                .help("New Machine").keyboardShortcut("n").disabled(model.setup != nil)
+            }
+            if model.machines.isEmpty {
+                Button { model.showMachine() } label: {
+                    Label("New Machine", systemImage: "plus.square").frame(maxWidth: .infinity, alignment: .leading)
+                }.ubutton(.quiet)
+                Spacer()
+            } else {
+                ScrollViewReader { scroller in
+                    ScrollView {
+                        MachineRows(model: model).padding(.bottom, 6)
+                    }
+                    .onChange(of: model.selected) { _, id in
+                        guard let id else { return }
+                        withAnimation(.easeOut(duration: 0.15)) { scroller.scrollTo(id) }
+                    }
                 }
             }
-            VStack(alignment: .leading, spacing: 3) {
-                if model.missingAccess != nil {
-                    link("Review Permissions", "exclamationmark.triangle") { model.showSettings(.permissions) }
+            Divider().padding(.horizontal, 8)
+            heading("Settings").padding(.top, 6)
+            VStack(spacing: 2) {
+                ForEach(LibraryModel.SettingsTab.allCases, id: \.self) { tab in
+                    let selected = model.pane == .settings && model.settingsTab == tab
+                    Button { model.showSettings(tab) } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: tab.symbol).font(.system(size: 14))
+                                .frame(width: 20).foregroundStyle(selected ? Theme.accent : Theme.text2)
+                            Text(tab.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                            Spacer()
+                            if tab == .permissions, model.missingAccess != nil {
+                                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                    .help("Review Permissions")
+                            }
+                        }
+                        .foregroundStyle(Theme.text)
+                        .padding(.horizontal, 10).frame(height: 34)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Theme.accentSoft : .clear))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                link("New Machine", "plus") { model.new() }.disabled(model.setup != nil)
-                link("Settings", "gearshape", on: model.pane == .settings) { model.showSettings() }
             }
-            .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 10)
         }
-        .frame(width: Layout.sidebar)
-        .frame(maxHeight: .infinity)
+        .padding(.horizontal, 12).padding(.top, 44).padding(.bottom, 16)
+        .frame(width: Layout.sidebar, alignment: .topLeading)
         .background(Theme.side)
     }
 }
@@ -786,7 +808,7 @@ struct MachineRows: View {
     }
 
     /// One row and the gap after it, as the first row measures.
-    @State private var pitch: CGFloat = 43
+    @State private var pitch: CGFloat = 53
     /// Where the dragged row started, and how far it is drawn from the
     /// place the list now gives it, so it stays under the pointer.
     @State private var start = 0
@@ -820,17 +842,17 @@ struct MachineRows: View {
                 // row is also dragged to a new place.
                 Group {
                     HStack(spacing: 10) {
-                        DistroMark(distro: m.distro, size: 28)
-                        VStack(alignment: .leading, spacing: 0) {
+                        DistroMark(distro: m.distro, size: 32)
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(m.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                             Text(word).font(.system(size: 11.5)).foregroundStyle(Theme.text2)
                         }
                         Spacer(minLength: 0)
                         if tone != .off { Circle().fill(tone == .on ? Theme.green : Theme.accent).frame(width: 7, height: 7) }
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(on ? Theme.raised : .clear))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(on ? Theme.edge : .clear, lineWidth: 1))
+                    .padding(.horizontal, 10).padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(on ? Theme.accentSoft : .clear))
+                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(on ? Theme.accentLine : .clear, lineWidth: 1))
                     .contentShape(Rectangle())
                 }
                 .onTapGesture { model.select(m.id) }
@@ -872,7 +894,6 @@ struct PageHead<Actions: View>: View {
     let name: String
     let line: String
     let badge: (String, Badge.Tone)?
-    var rename: (() -> Void)?
     @ViewBuilder var actions: Actions
 
     var body: some View {
@@ -881,11 +902,6 @@ struct PageHead<Actions: View>: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 10) {
                     Text(name).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text).lineLimit(1)
-                    if let rename {
-                        Button(action: rename) { Image(systemName: "pencil").font(.system(size: 12, weight: .semibold)) }
-                            .buttonStyle(.plain).foregroundStyle(Theme.text3).help("Rename").accessibilityLabel("Rename")
-                            .padding(.leading, -4)
-                    }
                     if let badge { Badge(text: badge.0, tone: badge.1) }
                 }
                 Text(line).font(.system(size: 13)).foregroundStyle(Theme.text2).lineLimit(1)
@@ -896,28 +912,41 @@ struct PageHead<Actions: View>: View {
     }
 }
 
-private struct TabBar: View {
-    let titles: [String]
-    @Binding var selection: Int
+extension LibraryModel.Tab {
+    var symbol: String {
+        switch self {
+        case .overview: "rectangle.grid.2x2"
+        case .sharing: "folder"
+        case .resources: "slider.horizontal.3"
+        case .displays: "display"
+        case .snapshots: "clock.arrow.circlepath"
+        }
+    }
+}
+
+private struct MachineTabs: View {
+    @Binding var selection: LibraryModel.Tab
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 22) {
-                ForEach(Array(titles.enumerated()), id: \.offset) { i, title in
-                    Button { selection = i } label: {
-                        Text(title).font(.system(size: 13, weight: i == selection ? .semibold : .medium))
-                            .foregroundStyle(i == selection ? Theme.text : Theme.text2)
-                            .padding(.bottom, 10)
-                            .overlay(alignment: .bottom) { Rectangle().fill(i == selection ? Theme.accent : .clear).frame(height: 2) }
-                            .contentShape(Rectangle())
+        HStack(spacing: 4) {
+            ForEach(LibraryModel.Tab.allCases, id: \.self) { tab in
+                let selected = selection == tab
+                Button { selection = tab } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: tab.symbol).font(.system(size: 12, weight: .medium))
+                        Text(tab.title).font(.system(size: 12.5, weight: selected ? .semibold : .medium))
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(i == selection ? .isSelected : [])
+                    .foregroundStyle(selected ? Theme.text : Theme.text2)
+                    .frame(maxWidth: .infinity).frame(height: 32)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(selected ? Theme.raised : .clear))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(selected ? Theme.edge : .clear))
+                    .contentShape(Rectangle())
                 }
-                Spacer(minLength: 0)
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            Rectangle().fill(Theme.line).frame(height: 1)
         }
+        .padding(3).background(Theme.side, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -939,8 +968,8 @@ private struct MachinePage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            PageHead(distro: machine.distro, name: machine.name, line: machine.summary.replacingOccurrences(of: ", ", with: " with "),
-                     badge: badge, rename: { model.rename() }) {
+            PageHead(distro: machine.distro, name: machine.name, line: machine.summary.replacingOccurrences(of: ", ", with: " · "),
+                     badge: badge) {
                 Menu {
                     Button("Rename…") { model.rename() }
                     Button("Duplicate") { model.duplicate() }.disabled(mine)
@@ -953,11 +982,11 @@ private struct MachinePage: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 32, height: 32)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.raised))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
-                .accessibilityLabel("More")
+                .help("Machine Actions").accessibilityLabel("Machine Actions")
                 if mine {
                     Button { model.powerOff() } label: { Label("Power Off", systemImage: "power") }
                         .ubutton(.secondary).disabled(model.run == .stopping)
-                    Button { model.onGo() } label: { Label("Go to Linux", systemImage: "arrow.right.to.line") }
+                    Button { model.onGo() } label: { Label(model.run == .suspended ? "Resume" : "Open Linux", systemImage: "arrow.up.right") }
                         .ubutton(.primary).keyboardShortcut(.defaultAction).disabled(model.run == .stopping)
                 } else {
                     Button { model.start() } label: { Label(machine.pendingAutologin == nil ? "Start" : "Resume Setup", systemImage: "play.fill") }
@@ -965,11 +994,10 @@ private struct MachinePage: View {
                 }
             }
             if model.editable, let editor = model.editor {
-                TabBar(titles: LibraryModel.Tab.allCases.map(\.title),
-                       selection: Binding(get: { model.tab.rawValue }, set: { model.tab = LibraryModel.Tab(rawValue: $0) ?? .overview }))
+                MachineTabs(selection: $model.tab)
                 RestartNote(model: editor, machineName: machine.name)
             } else {
-                Rectangle().fill(Theme.line).frame(height: 1)
+                Divider()
             }
             switch model.editable ? model.tab : .overview {
             case .overview: Overview(model: model, machine: machine, mine: mine)
@@ -988,82 +1016,135 @@ private struct Overview: View {
     let machine: Machine
     let mine: Bool
 
-    private func stat(_ title: String, _ value: String, _ rest: String = "") -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Rectangle().fill(Theme.line).frame(height: 1).padding(.bottom, 10)
-            Text(title).font(.system(size: 11.5)).foregroundStyle(Theme.text2)
-            Text("\(Text(value).fontWeight(.semibold).foregroundStyle(Theme.text))\(rest)")
-                .font(.system(size: 14)).foregroundStyle(Theme.text2).lineLimit(1).truncationMode(.middle)
+    private var frame: NSImage? { model.previews[machine.id] }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                if let mesa = machine.oldMesa {
+                    let version = Machine.oldestMesa.map(String.init).joined(separator: ".")
+                    CardRow(symbol: "exclamationmark.triangle", title: mesa == "none" ? "Vulkan driver missing" : "Update Mesa \(mesa)",
+                            note: "Install Mesa \(version) or later in Linux for accelerated graphics.", first: true) {}
+                        .background(Theme.redSoft, in: RoundedRectangle(cornerRadius: 10))
+                }
+                if let editor = model.editor, model.editable {
+                    MachineSummary(model: model, editor: editor, machine: machine, mine: mine)
+                } else {
+                    ScreenPreview(image: frame, distro: machine.distro, dimmed: !mine)
+                        .aspectRatio(1.6, contentMode: .fit).frame(maxHeight: 340)
+                    if let running = model.running {
+                        Note("Starting \(machine.name) will shut down \(running.name).")
+                    }
+                }
+                if model.tip, mine {
+                    HStack(spacing: 10) {
+                        Image(systemName: "keyboard").foregroundStyle(Theme.text2)
+                        Text("Switch between Linux and macOS").font(.system(size: 13))
+                        Spacer()
+                        Keys.home
+                        Button { model.tip = false } label: { Image(systemName: "xmark") }
+                            .ubutton(.quiet, .small).help("Dismiss")
+                    }.padding(.leading, 14).padding(.trailing, 4).frame(height: 44)
+                        .background(Theme.side, in: RoundedRectangle(cornerRadius: 10))
+                }
+            }
         }
-        .padding(.bottom, 12)
+    }
+}
+
+private struct MachineSummary: View {
+    @ObservedObject var model: LibraryModel
+    @ObservedObject var editor: SettingsModel
+    let machine: Machine
+    let mine: Bool
+
+    private func title(_ text: String, opens tab: LibraryModel.Tab) -> some View {
+        Button { model.showMachine(tab) } label: {
+            HStack(spacing: 6) {
+                Text(text).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.text3)
+            }
+        }.buttonStyle(.plain)
     }
 
-    private var shared: String {
-        var parts = (model.editor?.shares ?? machine.shares).prefix(2).map { ($0.path as NSString).lastPathComponent }
-        let count = model.editor?.shares.count ?? machine.shares.count
-        if count > 2 { parts.append("\(count - 2) more") }
-        return parts.isEmpty ? "None" : parts.joined(separator: ", ")
+    private func item(_ symbol: String, _ label: String, _ value: String) -> some View {
+        HStack(spacing: 9) {
+            Image(systemName: symbol).frame(width: 17)
+            Text(label)
+            Spacer(minLength: 4)
+            Text(value).fontWeight(.medium).foregroundStyle(Theme.text)
+        }
+        .font(.system(size: 13)).foregroundStyle(Theme.text2)
+        .padding(.horizontal, 14).frame(maxHeight: .infinity).frame(minHeight: 37)
+    }
+
+    private var running: MachineSettings? { mine ? editor.booted : nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(alignment: .top, spacing: 22) {
+                VStack(alignment: .leading, spacing: 10) {
+                    title("Resources", opens: .resources)
+                    Card {
+                        item("cpu", "Processors", "\(running?.cpus ?? Int(editor.cpus))")
+                        Divider()
+                        item("memorychip", "Memory", "\((running?.memoryMiB ?? Int(editor.memoryGB) * 1024) / 1024) GB")
+                        Divider()
+                        item("internaldrive", "Disk", "\(running.map { Int($0.diskBytes >> 30) } ?? editor.diskGB) GB")
+                        Divider()
+                        item("network", "Network", (running == nil ? editor.bridgeInterface : running?.bridgeInterface) ?? "Shared")
+                        Divider()
+                        item("lock", "Encryption", machine.encryptedVolume == nil ? "Off" : "On")
+                    }
+                }
+                .frame(width: 228)
+                .layoutPriority(1)
+                Button { model.start() } label: {
+                    ScreenPreview(image: model.previews[machine.id], distro: machine.distro, dimmed: !mine)
+                        .aspectRatio(1.6, contentMode: .fit)
+                }
+                .buttonStyle(.plain)
+                .disabled(mine ? model.run == .stopping : model.setup != nil)
+                .help(mine ? "Open Linux" : "Start \(machine.name)")
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                title("Sharing", opens: .sharing)
+                SharingSummary(editor: editor)
+                    .onTapGesture { model.showMachine(.sharing) }
+            }
+        }
+    }
+}
+
+private struct SharingSummary: View {
+    @ObservedObject var editor: SettingsModel
+    @ObservedObject var camera = CameraSharing.shared
+
+    private func device(_ symbol: String, _ name: String, _ state: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 17)).frame(width: 22).foregroundStyle(Theme.text2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
+                Text(state).font(.system(size: 12)).foregroundStyle(Theme.text2)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 18)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            if model.tip, mine {
-                Card {
-                    HStack(spacing: 14) {
-                        Text("\(Text(machine.name).fontWeight(.semibold).foregroundStyle(Theme.text)) is ready. To switch back to the Mac, press")
-                            .font(.system(size: 13)).foregroundStyle(Theme.text2)
-                        Keys.home
-                        Spacer(minLength: 0)
-                        Button("OK") { model.tip = false }.ubutton(.quiet, .small)
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                }
+        let count = (editor.booted?.shares ?? editor.shares).count
+        let live = camera.enabled && camera.machine == editor.target.id
+        Card {
+            HStack(spacing: 0) {
+                device("folder", "Shared folders", count == 0 ? "None" : "\(count) \(count == 1 ? "folder" : "folders")")
+                Divider()
+                device("video", "Camera", live ? "Sharing" : "Off")
+                Divider()
+                device("mic", "Microphone", editor.access.microphone == .authorized ? "Allowed" : "No access")
             }
-            if let mesa = machine.oldMesa {
-                Card {
-                    HStack(alignment: .top, spacing: 14) {
-                        Image(systemName: "exclamationmark.triangle").font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Theme.text2)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(mesa == "none" ? "Vulkan driver missing."
-                                 : "Linux needs a newer graphics driver.")
-                                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                            Text(mesa == "none"
-                                 ? "Install Mesa's Vulkan drivers in Linux, version \(Machine.oldestMesa.map(String.init).joined(separator: ".")) or later to enable accelerated graphics."
-                                 : "This machine has Mesa \(mesa), and Underlay needs \(Machine.oldestMesa.map(String.init).joined(separator: ".")) or newer. Some desktops draw nothing and some apps draw wrongly until Mesa is updated in Linux. On Debian 13, a newer Mesa is in trixie-backports.")
-                                .font(.system(size: 13)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                }
-            }
-            HStack(alignment: .top, spacing: 28) {
-                VStack(alignment: .leading, spacing: 9) {
-                    ScreenPreview(image: model.previews[machine.id], distro: machine.distro, dimmed: !mine)
-                        .frame(width: 440, height: 275)
-                    Note(mine ? "Linux is running." : model.previews[machine.id] == nil ? "No preview available." : "Last session")
-                }
-                VStack(alignment: .leading, spacing: 0) {
-                    if let s = model.editor, model.editable {
-                        stat("Processors", "\(Int(s.cpus))", " of \(s.maxCPUs)")
-                        stat("Memory", "\(Int(s.memoryGB)) GB", " of \(s.maxMemoryGB) GB")
-                        stat("Disk", Config.gigabytes(machine.diskUsedBytes), " used of \(s.diskGB) GB")
-                        stat("Shared folders", shared)
-                        Button { model.showMachine(.sharing) } label: {
-                            Label("Sharing", systemImage: "folder")
-                        }.ubutton(.secondary, .small)
-                    } else {
-                        stat("Disk", Config.gigabytes(machine.diskUsedBytes), " on the Mac")
-                        if let r = model.running {
-                            Note("Only one machine runs at a time. Starting \(machine.name) powers off \(r.name).")
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Spacer(minLength: 0)
+            .frame(height: 36).padding(.vertical, 16)
         }
+        .contentShape(Rectangle())
     }
 }
 
@@ -1115,24 +1196,23 @@ private struct AppSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            HStack(spacing: 14) {
-                Mark(size: 44)
+            HStack(spacing: 12) {
+                Image(systemName: model.settingsTab.symbol).font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Theme.accent).frame(width: 44, height: 44)
+                    .background(Theme.accentSoft, in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Settings").font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text)
-                    Text("All machines").font(.system(size: 13)).foregroundStyle(Theme.text2)
+                    Text(model.settingsTab.title).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text)
+                    Text("Underlay settings · All machines").font(.system(size: 13)).foregroundStyle(Theme.text2)
                 }
                 Spacer()
                 Button { model.showMachine() } label: {
                     Label(model.chosen?.name ?? "Library", systemImage: "chevron.left")
                         .lineLimit(1).truncationMode(.tail)
                 }
-                .ubutton(.secondary, .small).frame(maxWidth: 250, alignment: .trailing)
+                .ubutton(.secondary, .small).frame(maxWidth: 205, alignment: .trailing)
                 .keyboardShortcut(.cancelAction)
             }
-            TabBar(titles: LibraryModel.SettingsTab.allCases.map(\.title), selection: Binding(
-                get: { model.settingsTab.rawValue },
-                set: { model.settingsTab = LibraryModel.SettingsTab(rawValue: $0) ?? .general }
-            ))
+            Divider()
             if let running = model.running, running.id == settings.target.id {
                 RestartNote(model: settings, machineName: running.name)
             }
