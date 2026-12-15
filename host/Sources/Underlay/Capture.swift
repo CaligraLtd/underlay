@@ -89,6 +89,16 @@ final class TrackpadInput {
     private var usingRaw = false
     var raw: Bool { lock.lock(); defer { lock.unlock() }; return usingRaw }
 
+    private var reader: Multitouch?
+
+    /// macOS can replace the built-in trackpad during sleep. Stop the
+    /// previous reader outside the input lock so its last frame can drain.
+    func connect(open: (@escaping ([Contact]) -> Void) -> Multitouch? = Multitouch.init) {
+        reader = nil
+        resetAfterWake()
+        reader = open { [weak self] in self?.updateRaw($0) }
+    }
+
     private func expireStaleContacts() {
         guard !synthetic, usingRaw || count > 0, now() - lastContact > Self.staleAfter else { return }
         if count > 0 || pressed {
