@@ -3,9 +3,10 @@
 //
 //   Underlay --ui-snapshots DIR
 //
-// shows each page of the first run, each tab of the settings and the list
-// of keys in turn, has screencapture take the window, and exits. No guest
-// runs. Needs the Screen Recording permission for whatever started it.
+// shows the library in each of its states, the bar at the top of Linux's
+// screen and the list of keys in turn, has screencapture take the window,
+// and exits. Library snapshots use the view directly. No guest runs and nothing is read from the machines on disk.
+// Needs the Screen Recording permission for whatever started it.
 import AppKit
 
 enum Snapshots {
@@ -14,29 +15,86 @@ enum Snapshots {
     static func run(to dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         NSApp.setActivationPolicy(.accessory)
-        let onboarding = Onboarding(prepare: nil) { _ in }
-        let settings = SettingsWindow()
-        settings.model.booted = MachineSettings(cpus: 2)
+        let library = LibraryWindow()
+        let model = library.model
         let backdrop = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 760, height: 260),
                                 styleMask: [.borderless], backing: .buffered, defer: false)
         backdrop.backgroundColor = .darkGray
-        keep = [onboarding, settings, backdrop]
+        keep = [library, backdrop]
 
-        var steps: [(String, () -> Int)] = []
-        for page in 0...6 {
-            steps.append(("onboarding-\(page)", {
-                onboarding.show(page: page)
-                return onboarding.windowNumber
-            }))
+        var fedora = Machine(id: "fedora", name: "Fedora")
+        fedora.distro = "fedora"; fedora.system = "Fedora Linux 45"; fedora.desktop = "gnome"
+        fedora.shares = [SharedFolder(path: NSHomeDirectory() + "/Projects", name: "Projects", readOnly: false)]
+        var arch = Machine(id: "arch", name: "Arch")
+        arch.desktop = "hyprland"
+        var work = Machine(id: "work", name: "Work")
+        work.distro = "ubuntu"; work.system = "Ubuntu 26.04"; work.desktop = "plasma"
+        let all = [fedora, arch, work]
+
+        func shot(_ name: String, _ set: @escaping () -> Void) -> (String, () -> Int) {
+            (name, {
+                set()
+                library.window.orderBack(nil)
+                return library.window.windowNumber
+            })
         }
-        for tab in 0...5 {
-            steps.append(("settings-\(tab)", {
-                settings.model.tab = tab
-                settings.window.orderBack(nil)
-                return settings.window.windowNumber
-            }))
+        var steps: [(String, () -> Int)] = [
+            shot("welcome") { model.stage([], selected: nil) },
+            shot("new") {
+                model.stage([], selected: nil)
+                model.new(.fedora)
+                model.draft.name = "alex"
+            },
+            shot("setup-disk") {
+                var s = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
+                s.progress = 0.31; s.status = "Downloading Fedora 45, 212 of 678 MB"
+                model.stage([fedora], selected: "fedora", setup: s)
+            },
+            shot("setup-first-boot") {
+                var s = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
+                s.phase = .firstBoot; s.progress = 1; s.boot = .installing
+                model.stage([fedora], selected: "fedora", guest: "fedora", run: .starting, setup: s)
+            },
+            shot("retry") {
+                var s = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
+                s.phase = .firstBoot; s.boot = .interrupted
+                model.stage([fedora], selected: "fedora", guest: "fedora", run: .running, setup: s)
+            },
+            shot("ready") {
+                model.stage(all, selected: "fedora", guest: "fedora", run: .running)
+                model.tip = true
+                model.tab = .overview
+            },
+            shot("off") {
+                model.tip = false
+                model.stage(all, selected: "arch")
+            },
+            shot("other") { model.stage(all, selected: "work", guest: "fedora", run: .running) },
+            shot("many") {
+                // More machines than the sidebar has room for: it scrolls.
+                let many = (1...14).map { i -> Machine in
+                    var m = all[i % all.count]
+                    m.id = "\(m.id)-\(i)"; m.name = "\(m.name) \(i)"
+                    return m
+                }
+                model.stage(many, selected: many[0].id, guest: many[0].id, run: .running)
+            },
+        ]
+        for tab in [LibraryModel.Tab.sharing, .resources, .snapshots] {
+            steps.append(shot("tab-\(tab.title.lowercased())") {
+                model.stage(all, selected: "fedora", guest: "fedora", run: .running)
+                model.tab = tab
+            })
+        }
+        for (i, name) in ["general", "displays", "keys", "advanced", "integrations"].enumerated() {
+            steps.append(shot("settings-\(name)") {
+                model.stage(all, selected: "fedora", guest: "fedora", run: .running)
+                model.pane = .settings
+                model.settingsTab = i
+            })
         }
         steps.append(("keys", {
+            library.window.orderOut(nil)
             backdrop.orderFront(nil)
             let overlay = EscapeOverlay(over: backdrop, stopping: false)
             keep.append(overlay)
@@ -49,6 +107,13 @@ enum Snapshots {
             // Off every screen: nothing shows while the pictures are taken.
             NSApp.windows.forEach { $0.setFrameOrigin(NSPoint(x: -20000, y: -20000)) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                if let view = NSApp.window(withWindowNumber: window)?.contentView,
+                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(steps[i].0 + ".png"))
+                    take(i + 1)
+                    return
+                }
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
                 p.arguments = ["-x", "-o", "-l", String(window), dir.appendingPathComponent(steps[i].0 + ".png").path]

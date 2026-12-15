@@ -27,7 +27,11 @@ mod linux;
 #[cfg(target_os = "linux")]
 mod macapps;
 #[cfg(target_os = "linux")]
+mod mesa;
+#[cfg(target_os = "linux")]
 mod open;
+#[cfg(target_os = "linux")]
+mod panels;
 #[cfg(target_os = "linux")]
 mod ports;
 #[cfg(target_os = "linux")]
@@ -39,9 +43,17 @@ mod scroll;
 #[cfg(target_os = "linux")]
 mod sessions;
 #[cfg(target_os = "linux")]
+mod setup;
+#[cfg(any(target_os = "linux", test))]
+mod shares;
+#[cfg(target_os = "linux")]
 mod touch;
 #[cfg(target_os = "linux")]
 mod unlock;
+#[cfg(target_os = "linux")]
+mod usb;
+#[cfg(target_os = "linux")]
+mod xselection;
 #[cfg(target_os = "linux")]
 mod suspend;
 
@@ -75,6 +87,8 @@ fn main() {
         },
         // One session's scrolling direction, as that session's user.
         Some("scroll") => scroll::main(),
+        // One session's Plasma panels, after the outputs changed.
+        Some("panels") => panels::main(),
         // In place of the sleep systemd-suspend.service would do.
         Some("suspend") => suspend::main(),
         _ => linux::main(),

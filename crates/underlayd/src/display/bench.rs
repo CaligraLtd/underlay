@@ -1,0 +1,139 @@
+//! cargo test --release -p underlayd mixed_refresh -- --ignored --nocapture
+//!
+//! Offscreen replay of co-phased 60 and 120 Hz full-frame requests on
+//! the VMM's single worker. Real Metal conversion, blits and IOSurface
+//! ownership, synthetic request times. This excludes guest rendering,
+//! Mach messaging, Core Animation, and the panel's own refresh policy.
+use super::*;
+
+const MODES: [(u32, u32, u32, u32); 2] = [
+    (3840, 2160, 60, krun::DISPLAY_FORMAT_R8G8B8X8_UNORM),
+    (2560, 1440, 120, krun::DISPLAY_FORMAT_B8G8R8X8_UNORM),
+];
+const SECONDS: u32 = 3;
+
+#[derive(Clone)]
+#[repr(C, align(16384))]
+struct Page([u32; 4096]);
+
+#[derive(Default)]
+struct Samples {
+    work: Vec<Duration>,
+    latency: Vec<Duration>,
+    late: usize,
+}
+
+fn print_stats(id: usize, mut samples: Samples, s: &Scanout, initial: (u64, u64)) {
+    let (width, height, hz, _) = MODES[id];
+    let (frames, drops) = (s.seq - initial.0, s.dropped - initial.1);
+    let count = samples.work.len();
+    assert_eq!(frames + drops, count as u64);
+    assert_eq!(count as u32, hz * SECONDS);
+    samples.work.sort_unstable();
+    samples.latency.sort_unstable();
+    let at = |v: &[Duration], percentile: usize| v[(count * percentile).div_ceil(100) - 1].as_micros();
+    eprintln!(
+        "{width}x{height}@{hz} copied={frames} dropped={drops} late={}/{} work_us(p50,p95,p99)={},{},{} scheduled_to_done_us(p95,p99)={},{}",
+        samples.late,
+        count,
+        at(&samples.work, 50),
+        at(&samples.work, 95),
+        at(&samples.work, 99),
+        at(&samples.latency, 95),
+        at(&samples.latency, 99)
+    );
+}
+
+#[test]
+#[ignore = "uses a Metal device for a timed two-screen workload"]
+fn mixed_refresh() {
+    // Mappings outlive the display and all its autoreleased Metal objects.
+    let mut memory = MODES.map(|(w, h, _, _)| vec![Page([0xff334455; 4096]); (w * h).div_ceil(4096) as usize]);
+    objc2::rc::autoreleasepool(|_| {
+        let displays = Box::leak(Box::new(Displays::new(vec![]).unwrap()));
+        let mut display = Display::new(displays, None, None).unwrap();
+        let blobs = [0, 1].map(|i| {
+            let (width, height, _, format) = MODES[i];
+            let blob = krun_display_blob {
+                resource_id: i as u32 + 1,
+                format,
+                width,
+                height,
+                stride: width * 4,
+                offset: 0,
+                host_ptr: memory[i].as_mut_ptr().cast(),
+                size: (memory[i].len() * size_of::<Page>()) as u64,
+            };
+            display.configure(i as u32, width, height, format).unwrap();
+            for _ in 0..RING {
+                display.present_blob(i as u32, &blob, None).unwrap();
+            }
+            blob
+        });
+        for (blocked, wait) in [
+            (None, BLOB_SURFACE_WAIT),
+            (Some(0), Duration::from_millis(12)), // Previous blob wait budget.
+            (Some(0), BLOB_SURFACE_WAIT),
+            (Some(1), BLOB_SURFACE_WAIT),
+        ] {
+            eprintln!("blocked={blocked:?} wait_us={}", wait.as_micros());
+            let mut stats = [Samples::default(), Samples::default()];
+            let initial = [0, 1].map(|id| {
+                let s = display.scanout(id).unwrap();
+                if blocked == Some(id as usize) {
+                    for slot in &s.ring {
+                        slot.surface.increment_use_count();
+                    }
+                }
+                (s.seq, s.dropped)
+            });
+            let start = Instant::now();
+            for tick in 0..120 * SECONDS {
+                let scheduled = start + Duration::from_nanos(u64::from(tick) * 1_000_000_000 / 120);
+                std::thread::sleep(scheduled.saturating_duration_since(Instant::now()));
+                // Worst ordering: a stalled output gets the worker first.
+                let first = blocked.unwrap_or(0);
+                for i in [first, 1 - first] {
+                    let hz = MODES[i].2;
+                    if tick % (120 / hz) != 0 {
+                        continue;
+                    }
+                    // Change a source row each frame; guest damage unknown,
+                    // so the entire source is read even when mostly static.
+                    memory[i][0].0[..MODES[i].0 as usize].fill(0xff000000 | tick);
+                    let begin = Instant::now();
+                    objc2::rc::autoreleasepool(|_| {
+                        display.present_blob_with_wait(i as u32, &blobs[i], None, wait).unwrap();
+                    });
+                    let done = Instant::now();
+                    stats[i].work.push(done - begin);
+                    stats[i].latency.push(done - scheduled);
+                    if done - scheduled > Duration::from_secs_f64(1.0 / hz as f64) {
+                        stats[i].late += 1;
+                    }
+                }
+            }
+            for (i, samples) in stats.into_iter().enumerate() {
+                let s = display.scanout(i as u32).unwrap();
+                if blocked == Some(i) {
+                    for slot in &s.ring {
+                        slot.surface.decrement_use_count();
+                    }
+                    assert_eq!(s.seq, initial[i].0);
+                } else {
+                    assert_eq!(s.dropped, initial[i].1);
+                }
+                print_stats(i, samples, s, initial[i]);
+                if blocked != Some(i) {
+                    let tick = 120 * SECONDS - 120 / MODES[i].2;
+                    let expected = if i == 0 {
+                        (tick & 255) << 16 | (tick & 0xff00)
+                    } else {
+                        tick
+                    };
+                    assert_eq!(pixel(&mut display, i as u32, 0), 0xff000000 | expected);
+                }
+            }
+        }
+    });
+}

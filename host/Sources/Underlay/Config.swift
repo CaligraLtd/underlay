@@ -16,6 +16,17 @@ struct SharedFolder: Codable, Equatable, Identifiable {
     /// The virtio-fs tag the guest's mount-shares looks for.
     var tag: String { "mac-" + name }
 
+    /// Keep a folder's mount point and permissions when it is picked again.
+    static func adding(_ urls: [URL], to existing: [SharedFolder]) -> [SharedFolder] {
+        var result = existing
+        for url in urls {
+            let path = url.standardizedFileURL.path
+            guard !result.contains(where: { $0.path == path }) else { continue }
+            result.append(SharedFolder(path: path, name: name(for: path, taken: result.map(\.name)), readOnly: false))
+        }
+        return result
+    }
+
     /// A name for the guest's mount point from the folder's own: what a
     /// path takes without quoting, short enough for a virtio-fs tag (36
     /// bytes with the prefix), and not one of `taken`.
@@ -44,25 +55,9 @@ enum Config {
         d.object(forKey: key) as? Bool ?? value
     }
 
-    /// The running machine's.
-    static var shares: [SharedFolder] {
-        get { Machines.current.shares }
-        set { Machines.update { $0.shares = newValue } }
-    }
-
-    /// Adds a folder unless it is shared already.
-    static func share(_ url: URL, readOnly: Bool) {
-        var all = shares
-        let path = url.standardizedFileURL.path
-        guard !all.contains(where: { $0.path == path }) else { return }
-        all.append(SharedFolder(path: path, name: SharedFolder.name(for: path, taken: all.map(\.name)),
-                                readOnly: readOnly))
-        shares = all
-    }
-
     /// underlayd's arguments for the shared folders that still exist.
     static var shareArguments: [String] {
-        shares.flatMap { s -> [String] in
+        Machines.current.shares.flatMap { s -> [String] in
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: s.path, isDirectory: &isDir), isDir.boolValue else {
                 NSLog("Underlay: shared folder %@ is gone; not shared", s.path)
@@ -90,11 +85,6 @@ enum Config {
         get { flag("forwardPorts", default: true) }
         set { d.set(newValue, forKey: "forwardPorts") }
     }
-
-    /// Memory that Linux frees goes back to the Mac (underlayd,
-    /// --reclaim-memory). No switch in the settings; off with
-    /// `defaults write` of `reclaimMemory`. Read at each start.
-    static var reclaimMemory: Bool { flag("reclaimMemory", default: true) }
 
     /// Linux may have the Mac open a web address or show a shared file in
     /// the Finder (`mac-open` there; underlayd, hostopen.rs). Likewise.

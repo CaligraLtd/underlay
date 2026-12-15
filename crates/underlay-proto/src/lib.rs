@@ -20,6 +20,7 @@ pub mod agent;
 pub mod clip;
 pub mod display;
 pub mod exec;
+pub mod usb;
 
 pub use clip::Clip;
 

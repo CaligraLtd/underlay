@@ -1,627 +1,330 @@
-// The first run: before the guest's first boot, a window that says what
-// Underlay is, asks for the Linux account (which the agent hands to the
-// guest's first-boot service, so nothing is typed on a console), walks
-// through the two permissions the app can use, asks what of the Mac's to
-// share, names the keys that stay with the app, and then makes the disk
-// where its progress can be seen. Shown when there is no disk yet;
-// `--onboarding` shows it in a development run.
-import AppKit
-import AVFoundation
 import SwiftUI
 
-struct FirstAccount {
-    let name: String
-    let password: String
-    let autologin: Bool
-    let desktop: Desktop
-    /// The guest's host name; empty leaves the image's.
-    var host = ""
+// MARK: The first time, and a new Linux
 
-    /// The rules useradd and the guest's firstboot hold a name to.
-    static func nameProblem(_ n: String) -> String? {
-        if n.isEmpty { return "" }
-        guard n.count <= 32, let first = n.unicodeScalars.first,
-              CharacterSet.lowercaseLetters.contains(first) || first == "_",
-              n.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" || $0 == "_" })
-        else { return "Lower-case letters, digits, - and _, starting with a letter." }
-        let taken = ["root", "bin", "daemon", "mail", "ftp", "http", "nobody", "dbus", "polkitd", "alpm", "git", "avahi"]
-        if taken.contains(n) || n.hasPrefix("systemd-") { return "\(n) is one of the system's own." }
-        return nil
-    }
-}
-
-/// What the guest sets itself up with on its first boot (setup-desktop in
-/// the guest package); the raw values are the protocol's.
-enum Desktop: UInt8, CaseIterable {
-    case plasma = 2, hyprland = 1, gnome = 3, none = 0
-
-    var title: String {
-        switch self {
-        case .plasma: "KDE Plasma"
-        case .hyprland: "Hyprland"
-        case .gnome: "GNOME"
-        case .none: "None"
-        }
-    }
-
-    var line: String {
-        switch self {
-        case .plasma: "A full desktop: panel, windows, settings for everything."
-        case .hyprland: "Tiling and keyboard first, with a bar, a launcher and a terminal."
-        case .gnome: "Quiet and simple, made around the trackpad."
-        case .none: "The console, as Arch installs. Add what you like with pacman."
-        }
-    }
-
-    init?(name: String) {
-        guard let d = Desktop.allCases.first(where: { "\($0)" == name }) else { return nil }
-        self = d
-    }
-}
-
-final class OnboardingModel: ObservableObject {
-    static let steps = ["Welcome", "Account", "Desktop", "Permissions", "Sharing", "Keys"]
-    static let setup = 6
-
-    @Published var page = 0
-    @Published var name = FirstAccount.nameProblem(NSUserName()) == nil ? NSUserName() : ""
-    @Published var password = ""
-    @Published var again = ""
-    @Published var autologin = true
-    @Published var desktop = Desktop.plasma
-
-    @Published var keysAllowed = Permissions.keys
-    @Published var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
-    /// The Accessibility list was opened from here: say what to do there,
-    /// and come forward again when it is done.
-    @Published var askedKeys = false
-
-    @Published var shareHome = false
-    @Published var folders: [URL] = []
-    @Published var readOnly = false
-    @Published var clipboard = true
-
-    @Published var progress = 0.0
-    @Published var status = "Getting ready"
-    @Published var failure: String?
-    /// Sets up again after a failure.
-    var retry: (() -> Void)?
-    /// Whether the system comes from the network (ImageBuild) and not from
-    /// the bundle.
-    let downloads = !FileManager.default.fileExists(atPath: Bundled.packedImage.path) && ImageBuild.available
-
-    var onStart: () -> Void = {}
-    var onReturn: () -> Void = {}
-
-    /// Why the account will not do; "" when it is only unfinished.
-    var accountProblem: String? {
-        if let why = FirstAccount.nameProblem(name) { return why }
-        if password.isEmpty { return "" }
-        if password.contains(where: \.isNewline) { return "The password cannot have a line break." }
-        if password != again { return again.isEmpty ? "" : "The passwords differ." }
-        return nil
-    }
-
-    /// The way back to macOS was pressed on its page: Linux does not start
-    /// for someone who has not found the key that leaves it.
-    @Published var pressedBack = false
-
-    var canContinue: Bool {
-        switch page {
-        case 1: accountProblem == nil
-        case Self.setup - 1: pressedBack
-        default: true
-        }
-    }
-
-    var shared: [(path: String, mount: String)] {
-        var taken: [String] = []
-        let urls = (shareHome ? [FileManager.default.homeDirectoryForCurrentUser] : []) + folders
-        return urls.map { url in
-            let n = SharedFolder.name(for: url.path, taken: taken)
-            taken.append(n)
-            return ((url.path as NSString).abbreviatingWithTildeInPath, "/mnt/mac/\(n)")
-        }
-    }
-
-    func next() {
-        guard canContinue else { return }
-        page += 1
-        if page == Self.setup { onStart() }
-    }
-
-    func refresh() {
-        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
-        if mic != microphone { microphone = mic }
-        let keys = Permissions.keys
-        guard keys != keysAllowed else { return }
-        keysAllowed = keys
-        if keys, askedKeys {
-            // Back from System Settings with the switch on.
-            askedKeys = false
-            onReturn()
-        }
-    }
-}
-
-final class Onboarding: NSObject, NSWindowDelegate {
-    /// Makes the disk, reporting how far it is (0 to 1) and what it is
-    /// doing, off the main thread.
-    typealias Prepare = (@escaping (Double, String) -> Void) throws -> Void
-
-    private let window: NSWindow
-    private let prepare: Prepare?
-    private let done: (FirstAccount) -> Void
-    private let model = OnboardingModel()
-
-    init(prepare: Prepare?, done: @escaping (FirstAccount) -> Void) {
-        self.prepare = prepare
-        self.done = done
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 500),
-                          styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-        super.init()
-        window.title = "Underlay"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
-        window.isReleasedWhenClosed = false
-        window.delegate = self
-        // The window keeps its size; the view fills it, title bar included.
-        let host = NSHostingController(rootView: OnboardingView(model: model, window: window))
-        host.sizingOptions = []
-        window.contentViewController = host
-        window.setContentSize(NSSize(width: 620, height: 500))
-        model.onStart = { [weak self] in self?.setUp() }
-        model.onReturn = { [weak self] in
-            NSApp.activate()
-            self?.window.makeKeyAndOrderFront(nil)
-        }
-        if prepare == nil { model.status = "Starting Linux" }
-    }
-
-    /// For Snapshots.swift: one page, as it first shows.
-    var windowNumber: Int { window.windowNumber }
-    func show(page n: Int) {
-        model.page = n
-        if !window.isVisible { window.orderBack(nil) }
-    }
-
-    /// For Remote.swift: the account given, every other page as it comes.
-    func fill(name n: String, password p: String, desktop d: Desktop) {
-        model.pressedBack = true
-        model.desktop = d
-        model.name = n
-        model.password = p
-        model.again = p
-        model.page = OnboardingModel.setup
-        setUp()
-    }
-
-    func start() {
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
-    }
-
-    /// Closing the window rather than starting quits: there is nothing to
-    /// run yet.
-    func windowWillClose(_ notification: Notification) {
-        NSApp.terminate(nil)
-    }
-
-    /// Keeps what was chosen, unpacks the disk, and hands over to the guest.
-    private func setUp() {
-        if model.shareHome {
-            Config.share(FileManager.default.homeDirectoryForCurrentUser, readOnly: model.readOnly)
-        }
-        for f in model.folders { Config.share(f, readOnly: model.readOnly) }
-        Config.clipboardToLinux = model.clipboard
-        Config.clipboardToMac = model.clipboard
-
-        let account = FirstAccount(name: model.name, password: model.password, autologin: model.autologin,
-                                   desktop: model.desktop)
-        model.password = ""
-        model.again = ""
-        let finish = { [self] in
-            model.progress = 1
-            model.status = "Starting Linux"
-            window.delegate = nil
-            window.close()
-            done(account)
-        }
-        guard let prepare else { return finish() }
-        model.failure = nil
-        model.retry = { [weak self] in self?.setUp() }
-        var shown = ""
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
-            do {
-                try prepare { fraction, status in
-                    // A report per megabyte; the window needs one per change.
-                    let text = "\(Int(fraction * 100)) \(status)"
-                    guard text != shown else { return }
-                    shown = text
-                    DispatchQueue.main.async { [self] in
-                        model.progress = fraction
-                        model.status = status
-                    }
-                }
-                DispatchQueue.main.async(execute: finish)
-            } catch {
-                DispatchQueue.main.async { [self] in model.failure = error.localizedDescription }
-            }
-        }
-    }
-}
-
-// MARK: The window
-//
-// One quiet column: a title, a line under it, what the page asks, and one
-// button that matters. The system's own controls and colours; the accent
-// only where something is on or done.
-
-private struct OnboardingView: View {
-    @ObservedObject var model: OnboardingModel
+struct Welcome: View {
+    @ObservedObject var model: LibraryModel
     let window: NSWindow
-    private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+    @State private var hover: Distro?
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 0) {
-                switch model.page {
-                case 0: Welcome()
-                case 1: Account(model: model)
-                case 2: DesktopPage(model: model)
-                case 3: PermissionsPage(model: model)
-                case 4: Sharing(model: model, window: window)
-                case 5: Keys(model: model)
-                default: SetUp(model: model)
+            Mark(size: 88)
+            Text("Choose your Linux").font(.system(size: 32, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 12)
+            Text("Pick a distribution, then choose a desktop and create your Linux account.")
+                .font(.system(size: 15)).foregroundStyle(Theme.text2).padding(.top, 8)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(356), spacing: 14), count: model.offered.count == 1 ? 1 : 2), spacing: 14) {
+                ForEach(model.offered) { d in
+                    Button { model.new(d) } label: {
+                        HStack(spacing: 16) {
+                            DistroMark(distro: d.rawValue, size: 46)
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(alignment: .firstTextBaseline, spacing: 7) {
+                                    Text(d.title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
+                                    Text(d.release).font(.system(size: 13)).foregroundStyle(Theme.text2)
+                                }
+                                Text(d.line).font(.system(size: 13)).foregroundStyle(Theme.text2)
+                                    .multilineTextAlignment(.leading).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text3)
+                        }
+                        .padding(.horizontal, 20).frame(height: 106)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(hover == d ? Theme.raised : Theme.surface))
+                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(hover == d ? Theme.accent : Theme.edge))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { inside in hover = inside ? d : nil }
                 }
             }
-            .frame(width: 420, alignment: .leading)
-            .frame(maxHeight: .infinity, alignment: model.page == 0 || model.page == OnboardingModel.setup ? .center : .top)
-            .padding(.top, model.page == 0 || model.page == OnboardingModel.setup ? 0 : 56)
-            if model.page < OnboardingModel.setup {
-                ZStack {
-                    HStack(spacing: 7) {
-                        ForEach(0..<OnboardingModel.steps.count, id: \.self) { i in
-                            Circle().fill(i == model.page ? Color.primary.opacity(0.55) : Color.primary.opacity(0.14))
-                                .frame(width: 6, height: 6)
-                        }
-                    }
-                    HStack {
-                        if model.page > 0 {
-                            Button("Back") { model.page -= 1 }.buttonStyle(.plain).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button(model.page == OnboardingModel.setup - 1 ? "Start Linux" : "Continue") { model.next() }
-                            .buttonStyle(.borderedProminent).controlSize(.large)
-                            .keyboardShortcut(.defaultAction)
-                            .disabled(!model.canContinue)
-                    }
-                }
-                .padding(.horizontal, 28).padding(.bottom, 24)
-            }
+            .padding(.top, 34)
+            Button("Use a Disk Image…") { model.chooseImage(in: window) }
+                .buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent).padding(.top, 22)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background)
-        .tint(Brand.accent)
-        .ignoresSafeArea()
-        .onReceive(tick) { _ in model.refresh() }
     }
 }
 
-private struct Heading: View {
-    let title: String
-    let lead: String
-
-    init(_ title: String, _ lead: String) {
-        self.title = title
-        self.lead = lead
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.system(size: 22, weight: .semibold))
-            Text(lead).font(.system(size: 13)).foregroundStyle(.secondary).lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.bottom, 26)
-    }
-}
-
-/// Rows that belong together, with hairlines between them and nothing
-/// around them.
-private struct Rows<Content: View>: View {
+private struct Field<Content: View>: View {
+    let label: String
     @ViewBuilder var content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) { content }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
-    }
-}
-
-private struct Hairline: View {
-    var body: some View { Divider().opacity(0.6).padding(.leading, 14) }
-}
-
-private struct Welcome: View {
-    var body: some View {
-        VStack(spacing: 0) {
-            Mark(size: 112)
-            Text("Underlay").font(.system(size: 28, weight: .semibold)).padding(.top, 18)
-            Text("Arch Linux on your Mac, full screen,\nas if it were installed on it.")
-                .font(.system(size: 14)).foregroundStyle(.secondary).multilineTextAlignment(.center).lineSpacing(3)
-                .padding(.top, 8)
-            Text("A few questions first. Nothing of your Mac's is shared unless you say so.")
-                .font(.system(size: 12)).foregroundStyle(.tertiary).multilineTextAlignment(.center)
-                .padding(.top, 28)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text2)
+            content.accessibilityLabel(label).textFieldStyle(.plain).font(.system(size: 13.5)).foregroundStyle(Theme.text)
+                .padding(.horizontal, 11).frame(height: 34)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.ink))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
         }
-        .frame(maxWidth: .infinity)
     }
 }
 
-private struct Account: View {
-    @ObservedObject var model: OnboardingModel
+struct NewLinux: View {
+    @ObservedObject var model: LibraryModel
     @FocusState private var focus: Int?
 
-    private func field(_ label: String, @ViewBuilder _ control: () -> some View) -> some View {
-        HStack {
-            Text(label).font(.system(size: 13)).foregroundStyle(.secondary).frame(width: 92, alignment: .leading)
-            control().textFieldStyle(.plain).font(.system(size: 13))
-        }
-        .padding(.horizontal, 14).padding(.vertical, 11)
+    private func label(_ text: String) -> some View {
+        Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text2)
     }
 
     var body: some View {
-        Heading("Your Linux account", "It can use sudo. Root has no password of its own.")
-        Rows {
-            field("Name") { TextField("", text: $model.name).focused($focus, equals: 0) }
-            Hairline()
-            field("Password") { SecureField("", text: $model.password).focused($focus, equals: 1) }
-            Hairline()
-            field("Once more") { SecureField("", text: $model.again).focused($focus, equals: 2) }
-        }
-        Text(model.accountProblem ?? "").font(.system(size: 12)).foregroundStyle(.red).frame(height: 16).padding(.top, 6)
-        Toggle(isOn: $model.autologin) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Log in automatically").font(.system(size: 13))
-                Text("Your Mac asked for your password already. sudo still asks.")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .toggleStyle(.switch).controlSize(.small).padding(.top, 10)
-        .onAppear { focus = model.name.isEmpty ? 0 : 1 }
-    }
-}
-
-private struct DesktopPage: View {
-    @ObservedObject var model: OnboardingModel
-
-    var body: some View {
-        Heading("Your desktop", "Set up for you with sound, network and a browser, and a starting configuration that is yours to change.")
-        Rows {
-            ForEach(Array(Desktop.allCases.enumerated()), id: \.element) { i, d in
-                if i > 0 { Hairline() }
-                Button { model.desktop = d } label: {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(d.title).font(.system(size: 13, weight: .medium))
-                            Text(d.line).font(.system(size: 12)).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Brand.accent).opacity(model.desktop == d ? 1 : 0)
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        Text(model.desktop == .none
-             ? "Nothing more is downloaded."
-             : "Downloaded from Arch's repositories when Linux first starts: a gigabyte or two, a few minutes.")
-            .font(.system(size: 12)).foregroundStyle(.tertiary).padding(.top, 12)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-}
-
-private struct PermissionsPage: View {
-    @ObservedObject var model: OnboardingModel
-
-    private func row(_ title: String, _ text: String, allowed: Bool, button: String,
-                     action: @escaping () -> Void) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.system(size: 13, weight: .medium))
-                Text(text).font(.system(size: 12)).foregroundStyle(.secondary).lineSpacing(1)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 8)
-            if allowed {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 17)).foregroundStyle(Brand.accent)
-            } else {
-                Button(button, action: action).controlSize(.small)
-            }
-        }
-        .padding(14)
-    }
-
-    var body: some View {
-        Heading("Permissions", "macOS asks before an app may do these. Both are optional.")
-        Rows {
-            row("System shortcuts",
-                "⌘Tab, ⌘Space and Mission Control's keys go to Linux. macOS calls this Accessibility.",
-                allowed: model.keysAllowed, button: "Allow") {
-                model.askedKeys = true
-                Permissions.askKeys()
-            }
-            if model.askedKeys && !model.keysAllowed {
-                VStack(alignment: .leading, spacing: 5) {
-                    step(1, "In the question macOS shows, choose Open System Settings.")
-                    step(2, "Turn on the switch beside Underlay. It is off, even if it was on for an earlier copy.")
-                    step(3, "Come back. This page notices by itself.")
-                }
-                .padding(.horizontal, 14).padding(.bottom, 14)
-            }
-            Hairline()
-            row("Microphone", "For Linux apps that record.",
-                allowed: model.microphone == .authorized,
-                button: model.microphone == .notDetermined ? "Allow" : "Open Settings") {
-                if model.microphone == .notDetermined {
-                    AVCaptureDevice.requestAccess(for: .audio) { _ in DispatchQueue.main.async { model.refresh() } }
+        let d = model.draft
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 18) {
+                if let image = d.image {
+                    Text("Import a Linux disk").font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text)
+                    Text((image.path as NSString).abbreviatingWithTildeInPath)
+                        .font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
+                    Note("Underlay makes a copy with the existing accounts and desktop. The original stays unchanged.")
                 } else {
-                    Permissions.openMicrophoneSettings()
+                    HStack(spacing: 14) {
+                        DistroMark(distro: d.distro.rawValue, size: 46)
+                        Text("Set up \(d.distro.title)").font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.text)
+                        Spacer()
+                        if model.offered.count > 1 {
+                            Menu("Change distribution") {
+                                ForEach(model.offered) { k in
+                                    Button("\(k.title) · \(k.release)") {
+                                        model.draft.distro = k
+                                        model.draft.desktop = k.desktops[0]
+                                    }
+                                }
+                            }.fixedSize()
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 6) {
+                        label("Desktop")
+                        HStack(spacing: 2) {
+                            ForEach(d.distro.desktops, id: \.self) { k in
+                                Button { model.draft.desktop = k } label: {
+                                    Text(k == .none ? "No desktop" : k.title)
+                                        .font(.system(size: 12.5, weight: k == d.desktop ? .semibold : .medium))
+                                        .foregroundStyle(k == d.desktop ? Theme.text : Theme.text2)
+                                        .frame(maxWidth: .infinity).frame(height: 28)
+                                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(k == d.desktop ? Theme.edge : .clear))
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(k == d.desktop ? .isSelected : [])
+                            }
+                        }
+                        .padding(2)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Theme.ink))
+                        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.line, lineWidth: 1))
+                        Note(d.distro.line(for: d.desktop))
+                    }
+                    Divider()
+                    Text("Linux account").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                    HStack(alignment: .top, spacing: 14) {
+                        Field(label: "User name") { TextField("", text: $model.draft.name).focused($focus, equals: 0) }
+                        Field(label: "Password") { SecureField("", text: $model.draft.password).focused($focus, equals: 1) }
+                        Field(label: "Confirm password") { SecureField("", text: $model.draft.again).focused($focus, equals: 2) }
+                    }
+                    HStack(spacing: 10) {
+                        Toggle("Log in automatically", isOn: $model.draft.autologin).toggleStyle(.switch).controlSize(.small).labelsHidden()
+                        Text("Log in automatically").font(.system(size: 13)).foregroundStyle(Theme.text)
+                        Text("You’ll still need your password for sudo.").font(.system(size: 12.5)).foregroundStyle(Theme.text2)
+                        Spacer(minLength: 0)
+                    }
+                    if let why = d.problem, !why.isEmpty {
+                        Text(why).font(.system(size: 13)).foregroundStyle(Theme.red)
+                    }
                 }
             }
+            .padding(.horizontal, 26).padding(.top, 22).padding(.bottom, 20)
+            Rectangle().fill(Theme.line).frame(height: 1)
+            HStack(spacing: 10) {
+                Note(d.image != nil ? "The copy can take a few minutes." : "Allow a few minutes and up to 3 GB of downloads.")
+                Spacer(minLength: 0)
+                Button("Cancel") { model.asking = false; model.draft = LibraryModel.Draft() }
+                    .ubutton(.secondary).keyboardShortcut(.cancelAction)
+                Button(d.image == nil ? "Create Machine" : "Import Disk") { model.create() }
+                    .ubutton(.primary).keyboardShortcut(.defaultAction).disabled(d.problem != nil)
+            }
+            .padding(.horizontal, 26).padding(.vertical, 14)
+            .background(Theme.side)
         }
-        Text("macOS may ask later about devices on your local network, and before Linux first reads Desktop, Documents or Downloads in a folder you share.")
-            .font(.system(size: 11)).foregroundStyle(.tertiary).lineSpacing(2).fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 14)
+        .frame(width: 700)
+        .background(Theme.surface)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
+        .shadow(color: .black.opacity(0.6), radius: 40, y: 20)
+        .onAppear { focus = d.name.isEmpty ? 0 : 1 }
+    }
+}
+
+extension LibraryModel.Setup {
+    var needsAttention: Bool {
+        if case .failed = phase { return true }
+        return phase == .firstBoot && boot.needsAttention
     }
 
-    private func step(_ n: Int, _ text: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("\(n)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).frame(width: 12)
-            Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+    var message: (title: String, detail: String) {
+        switch boot {
+        case .booting: return ("Starting Linux", "Underlay is preparing your account.")
+        case .account: return ("Create your account in Linux", "Open Linux and follow the prompts on the console.")
+        case .installing: return ("Installing \(desktop.title)", "Linux is downloading and configuring packages. You can keep using your Mac.")
+        case .starting: return ("Starting \(desktop == .none ? "the console" : desktop.title)", "Waiting for \(automatic ? "your session" : "the login screen").")
+        case .interrupted: return ("\(desktop.title) didn’t finish installing", "Your account and disk are safe. Check your connection, then restart Linux to retry.")
+        case .failed: return ("Linux couldn’t finish setup", "Open Linux to check the console. Your disk has been kept.")
+        case .unreachable: return ("Waiting for a response from Linux", "Underlay will keep checking. Open Linux to see what’s happening.")
+        case .delayed: return ("Startup is taking longer than usual", "Open Linux to check for a prompt or error. Underlay will keep checking.")
+        case .ready: return ("Ready", "")
         }
     }
 }
 
-private struct Sharing: View {
-    @ObservedObject var model: OnboardingModel
-    let window: NSWindow
+struct SetupPage: View {
+    @ObservedObject var model: LibraryModel
+    let setup: LibraryModel.Setup
 
-    var body: some View {
-        Heading("Sharing", "Linux sees none of your Mac's files unless you share a folder.")
-        Rows {
-            Toggle(isOn: $model.shareHome) {
-                Text("Home folder").font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .toggleStyle(.switch).controlSize(.small).padding(.horizontal, 14).padding(.vertical, 11)
-            ForEach(model.shared, id: \.path) { s in
-                Hairline()
-                HStack {
-                    Text(s.path).font(.system(size: 12))
-                    Spacer()
-                    Text(s.mount).font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 14).padding(.vertical, 9)
-            }
-            Hairline()
-            HStack {
-                Button("Add a folder…") { choose() }.buttonStyle(.plain).foregroundStyle(Brand.accent)
-                    .font(.system(size: 13))
-                Spacer()
-                if !model.shared.isEmpty {
-                    Toggle("Read only", isOn: $model.readOnly).toggleStyle(.checkbox).controlSize(.small)
-                }
-            }
-            .padding(.horizontal, 14).padding(.vertical, 11)
-        }
-        Rows {
-            Toggle(isOn: $model.clipboard) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Clipboard").font(.system(size: 13))
-                    Text("Copy on one side, paste on the other.").font(.system(size: 12)).foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .toggleStyle(.switch).controlSize(.small).padding(.horizontal, 14).padding(.vertical, 11)
-        }
-        .padding(.top, 12)
+    /// "Downloading Fedora 45, 212 of 678 MB": what, and how far.
+    private var said: (what: String, detail: String) {
+        let parts = setup.status.components(separatedBy: ", ")
+        return (parts[0], parts.dropFirst().joined(separator: ", "))
     }
 
-    private func choose() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Share"
-        panel.beginSheetModal(for: window) { r in
-            guard r == .OK else { return }
-            for url in panel.urls where !model.folders.contains(url) { model.folders.append(url) }
-        }
-    }
-}
-
-private struct Keys: View {
-    @ObservedObject var model: OnboardingModel
-    @State private var monitor: Any?
-
-    private func row(_ key: String, _ what: String) -> some View {
-        HStack {
-            Text(what).font(.system(size: 13))
-            Spacer()
-            Chord(key: key)
-        }
-        .padding(.horizontal, 14).padding(.vertical, 8)
-    }
-
-    var body: some View {
-        Heading("Getting back to macOS",
-                "Linux takes the whole screen and every key, ⌘Q too. These stay with Underlay. Hold ⌃⌥⌘ in Linux and it shows them.")
-        Rows {
-            HStack {
-                Text("Back to macOS, and to Linux again").font(.system(size: 13))
-                if model.pressedBack { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
-                Spacer()
-                Chord(key: "H")
-            }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(model.pressedBack ? Color.clear : Brand.accent.opacity(0.12))
-            Hairline()
-            row(",", "Settings")
-            Hairline()
-            row("S", "Suspend")
-            Hairline()
-            row("R", "Restart")
-            Hairline()
-            row("Q", "Shut down and quit")
-        }
-        Text(model.pressedBack ? "That is the way back. Linux can start."
-             : "Press ⌃⌥⌘H now to go on. It is the key that brings macOS back.")
-            .font(.system(size: 12)).foregroundStyle(model.pressedBack ? .secondary : .primary).padding(.top, 14)
-            .onAppear {
-                // The hot key itself is registered when Linux starts; here
-                // the chord is an ordinary key press to the window.
-                monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
-                    guard e.keyCode == 4, e.modifierFlags.isSuperset(of: [.control, .option, .command]) else { return e }
-                    model.pressedBack = true
-                    return nil
+    private var steps: some View {
+        let desktop = setup.desktop != .none
+        let titles = desktop ? ["Prepare disk", "Create account", "Install desktop", "Start session"]
+                             : ["Prepare disk", "Create account", "Start console"]
+        let current = setup.phase != .firstBoot ? 0 :
+            setup.boot == .starting ? titles.count - 1 :
+            (setup.boot == .installing || setup.boot == .interrupted) && desktop ? 2 : 1
+        return HStack(spacing: 10) {
+            ForEach(titles.indices, id: \.self) { i in
+                if i > 0 { Rectangle().fill(Theme.edge).frame(maxWidth: 42, maxHeight: 1) }
+                HStack(spacing: 6) {
+                    Image(systemName: i < current ? "checkmark.circle.fill" : i == current ? "circle.inset.filled" : "circle")
+                        .foregroundStyle(i < current ? Theme.green : i == current ? Theme.accent : Theme.text3)
+                    Text(titles[i]).foregroundStyle(i == current ? Theme.text : Theme.text2)
                 }
-            }
-            .onDisappear {
-                monitor.map(NSEvent.removeMonitor)
-                monitor = nil
-            }
-    }
-}
-
-private struct SetUp: View {
-    @ObservedObject var model: OnboardingModel
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Mark(size: 72)
-            Text("Setting up Linux").font(.system(size: 20, weight: .semibold)).padding(.top, 16)
-            if let failure = model.failure {
-                Text("Linux could not be set up: \(failure)").font(.system(size: 13)).foregroundStyle(.red)
-                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
-                HStack(spacing: 10) {
-                    Button("Quit") { NSApp.terminate(nil) }.controlSize(.large)
-                    Button("Try Again") { model.retry?() }.controlSize(.large).keyboardShortcut(.defaultAction)
-                }.padding(.top, 18)
-            } else {
-                ProgressView(value: model.progress).progressViewStyle(.linear).frame(width: 260).padding(.top, 22)
-                Text(model.status).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit().padding(.top, 10)
-                Text(model.downloads ? "Arch Linux is downloaded and installed: a few minutes, once. Then the screen goes to Linux."
-                    : "About a minute, once. Then the screen goes to Linux.")
-                    .font(.system(size: 11)).foregroundStyle(.tertiary).padding(.top, 4)
+                .font(.system(size: 12.5, weight: i == current ? .semibold : .regular))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(titles[i])
+                .accessibilityValue(i < current ? "Complete" : i == current ? "Current" : "Upcoming")
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func bar(_ fraction: Double) -> some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.raised)
+                Capsule().fill(Theme.accent)
+                    .frame(width: max(8, g.size.width * min(1, max(0, fraction))))
+                    .shadow(color: Theme.accent.opacity(0.5), radius: 6)
+                    .animation(.easeOut(duration: 0.5), value: fraction)
+            }
+        }
+        .frame(height: 6)
+    }
+
+    var body: some View {
+        let m = model.machines.first { $0.id == setup.machine }
+        let name = m?.name ?? "Linux"
+        let first = setup.phase == .firstBoot
+        let showConsole = setup.showConsole
+        VStack(alignment: .leading, spacing: 20) {
+            PageHead(distro: m?.distro, name: name,
+                     line: setup.imported ? "From a disk image" : setup.desktop == .none ? setup.source : "\(setup.source) with \(setup.desktop.title)",
+                     badge: setup.needsAttention ? ("Check setup", .off) : ("Setting up", .busy)) {
+                if first {
+                    if setup.boot == .interrupted {
+                        Button("Open Linux") { model.onGo() }.ubutton(.secondary)
+                        Button("Restart and Retry") {
+                            guard Ask.text("Restart Linux?", "Save any open work first. Setup will continue on this disk.", button: "Restart") != nil else { return }
+                            model.setup?.boot = .booting
+                            model.onRestart()
+                        }.ubutton(.primary)
+                    } else {
+                        Button { model.onGo() } label: { Label("Open Linux", systemImage: "arrow.right.to.line") }
+                            .ubutton(.primary).keyboardShortcut(.defaultAction)
+                    }
+                } else {
+                    Button("Cancel") { model.cancelSetup() }.ubutton(.secondary).disabled(setup.phase == .cancelling)
+                }
+            }
+            Rectangle().fill(Theme.line).frame(height: 1)
+            if !setup.imported && !setup.needsAttention && setup.phase != .cancelling { steps }
+            Group {
+                if first {
+                    VStack(spacing: 12) {
+                        HStack(spacing: 10) {
+                            if setup.needsAttention {
+                                Image(systemName: "exclamationmark.circle").foregroundStyle(Theme.red)
+                            } else {
+                                ProgressView().controlSize(.small)
+                            }
+                            Text(setup.message.title).font(.system(size: 19, weight: .semibold)).foregroundStyle(Theme.text)
+                        }
+                        Note(setup.message.detail)
+                        if showConsole || setup.needsAttention || setup.boot == .starting {
+                            ScreenPreview(image: model.previews[setup.machine], distro: m?.distro, fit: true)
+                                .frame(maxWidth: 608, maxHeight: 320)
+                        } else {
+                            DistroMark(distro: m?.distro, size: 76).padding(.vertical, 28)
+                        }
+                        if !setup.needsAttention && setup.boot != .starting {
+                            Button(showConsole ? "Hide Live Console" : "Show Live Console") { model.setup?.showConsole.toggle() }
+                                .ubutton(.secondary, .small)
+                        }
+                        HStack(spacing: 8) {
+                            Text("To return to macOS, press")
+                            Keys.home.accessibilityLabel("Control Option Command H")
+                        }
+                        .font(.system(size: 13)).foregroundStyle(Theme.text2)
+                    }
+                } else if setup.phase == .cancelling {
+                    ProgressView("Cancelling setup…")
+                } else if case .failed(let why) = setup.phase {
+                    VStack(spacing: 14) {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 30)).foregroundStyle(Theme.red)
+                        Text("Couldn't set up \(name)").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.text)
+                        Text(why).font(.system(size: 13.5)).foregroundStyle(Theme.text2).multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 460)
+                        HStack(spacing: 10) {
+                            Button("Show Log") { NSWorkspace.shared.activateFileViewerSelecting([ImageBuild.log]) }
+                                .ubutton(.secondary, .large)
+                            Button("Try Again") { model.prepare() }.ubutton(.primary, .large).keyboardShortcut(.defaultAction)
+                        }
+                        .padding(.top, 6)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        DistroMark(distro: m?.distro, size: 76)
+                        Text(said.what).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 22)
+                        Text(setup.imported ? "Linux will start from the copy." : "Next, Linux will start and set up your account.")
+                            .font(.system(size: 13.5)).foregroundStyle(Theme.text2).padding(.top, 6)
+                        bar(setup.progress).frame(width: 440).padding(.top, 28)
+                        HStack {
+                            Text(said.detail)
+                            Spacer()
+                            Text("\(Int(setup.progress * 100))%")
+                        }
+                        .font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text2).monospacedDigit()
+                        .frame(width: 440).padding(.top, 10)
+                    }
+                    .padding(.bottom, 30)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if !model.keysAllowed && !setup.needsAttention {
+                Card {
+                    HStack(spacing: 12) {
+                        Image(systemName: "keyboard").font(.system(size: 14)).foregroundStyle(Theme.accent)
+                        Text("Optional · Allow Linux to use Mac shortcuts like ⌘Tab and ⌘Space.")
+                            .foregroundStyle(Theme.text2).font(.system(size: 13))
+                        Spacer(minLength: 0)
+                        Button("Allow…") { Permissions.askKeys() }.ubutton(.secondary, .small)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                }
+            }
+        }
+        .padding(.horizontal, 32).padding(.top, 26).padding(.bottom, 24)
     }
 }

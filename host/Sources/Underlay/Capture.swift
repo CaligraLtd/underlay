@@ -81,10 +81,22 @@ final class TrackpadInput {
     /// touches, which have none, are then ignored.
     private(set) var raw = false
 
+    /// A sleep can end a contact without a lift, or silence the raw
+    /// callback altogether. Release the old slots and accept AppKit again
+    /// until a new contact proves the raw feed is live.
+    func resetAfterWake() {
+        lock.lock(); defer { lock.unlock() }
+        releaseAll()
+        raw = false
+        synthetic = false
+        lifted = .distantPast
+        lastReal = .distantPast
+    }
+
     /// Takes AppKit's touches on the trackpad now, unless raw contacts come.
     func update(_ touches: Set<NSTouch>) {
         lock.lock(); defer { lock.unlock() }
-        guard !raw else { return }
+        guard enabled, !raw else { return }
         update(touches.map {
             Contact(id: AnyHashable($0.identity as! NSObject), x: $0.normalizedPosition.x, y: $0.normalizedPosition.y,
                     major: Self.fingerSize, minor: Self.fingerSize)
@@ -94,10 +106,10 @@ final class TrackpadInput {
     /// Takes MultitouchSupport's contacts on the trackpad now; any thread.
     func updateRaw(_ contacts: [Contact]) {
         lock.lock(); defer { lock.unlock() }
-        guard enabled else { return }
+        guard enabled, raw || !contacts.isEmpty else { return }
         if !raw { NSLog("Underlay: trackpad contacts from MultitouchSupport") }
         raw = true
-        if !contacts.isEmpty { lastReal = Date() }
+        if !contacts.isEmpty { lastReal = Date(); Touch.shared.presence() }
         if synthetic { synthetic = false; update([]) }
         update(contacts)
     }
@@ -239,10 +251,12 @@ final class MouseInput {
 
     init(send: @escaping ([Proto.Event]) -> Void) { self.send = send }
 
-    /// Motion in points, which the guest takes as pixels at `scale`.
-    func move(dx: Double, dy: Double, scale: Double) {
-        remainder.x += dx * scale
-        remainder.y += dy * scale
+    /// Motion in points. The guest's desktops are scaled as the Mac's
+    /// screens are and move the pointer in their scaled pixels, so a point
+    /// is one of those: the pointer goes as far as on macOS.
+    func move(dx: Double, dy: Double) {
+        remainder.x += dx
+        remainder.y += dy
         let x = remainder.x.rounded(.towardZero), y = remainder.y.rounded(.towardZero)
         remainder.x -= x
         remainder.y -= y
@@ -252,9 +266,8 @@ final class MouseInput {
         if !events.isEmpty { send(events + [Evdev.report]) }
     }
 
-    func button(_ e: NSEvent, down: Bool) {
-        guard let code = Evdev.button(e.buttonNumber) else { return }
-        if down { pressed.insert(code) } else { pressed.remove(code) }
+    func button(_ code: UInt16, down: Bool) {
+        if down { pressed.insert(code) } else if pressed.remove(code) == nil { return }
         send([.init(type: Evdev.key, code: code, value: down ? 1 : 0), Evdev.report])
     }
 
@@ -380,21 +393,24 @@ final class PointerCapture {
         return e.subtype == .touch || trackpad.active || trackpad.lifted(within: 0.3)
     }
 
-    func moved(_ e: NSEvent, scale: Double) {
+    func moved(_ e: NSEvent) {
         if fromTrackpad(e) { return }
-        mouse.move(dx: e.deltaX, dy: e.deltaY, scale: scale)
+        mouse.move(dx: e.deltaX, dy: e.deltaY)
     }
 
     func button(_ e: NSEvent, down: Bool) {
         let trackpad = fromTrackpad(e)
         if log { NSLog("Underlay: button %d %@ from %@ (stage %d)", e.buttonNumber, down ? "down" : "up", trackpad ? "trackpad" : "mouse", e.stage) }
+        // A finger can land between a mouse down and up. Always release
+        // a held mouse button even if the trackpad is now active.
+        if let code = Evdev.button(e.buttonNumber), !trackpad || !down {
+            mouse.button(code, down: down)
+        }
         if trackpad {
             // The pressure stage is the trackpad's button; a release always
             // lets it go, in case its stage 0 never came.
             if !down { self.trackpad?.pressure(stage: 0) }
-            return
         }
-        mouse.button(e, down: down)
     }
 
     func scroll(_ e: NSEvent) {

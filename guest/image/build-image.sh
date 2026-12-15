@@ -8,6 +8,8 @@
 #   /share/image.conf         optional: settings below, as shell variables
 #   /share/customize.sh       optional: run last, chrooted in the new system,
 #                             with the share at /share (development images)
+#   /share/import-image.sh    takes over when image.conf has DISTRO= set to
+#                             anything but arch (import-image.sh here)
 #
 # The ALARM build system's key, which signs the tarball, is in the
 # initramfs at /etc/underlay/archlinuxarm.gpg (archlinuxarm.asc here).
@@ -29,7 +31,7 @@ log() { echo "underlay-image: $*" > /dev/console; }
 die() { trap - EXIT; log "FAILED: $*"; sleep 2; poweroff -f; }
 # A command that fails ends the script (set -e): say so on the console,
 # where whoever started the build reads how it went, and power off.
-trap 'rc=$?; [ "$rc" = 0 ] || die "a step failed (status $rc)"' EXIT
+trap 'rc=$?; [ "$rc" = 0 ] || die "The installer stopped unexpectedly (status $rc)."' EXIT
 
 DISK=/dev/vda
 HOSTNAME=
@@ -42,7 +44,7 @@ EXTRA_PACKAGES=
 ROOT_SSH_KEY=
 
 mkdir -p /share
-grep -q " /share " /proc/mounts || mount -t virtiofs image /share || die "no share tagged image"
+grep -q " /share " /proc/mounts || mount -t virtiofs image /share || die "The installer could not reach the app's files."
 # The builder's own copy of this script hands over to the checkout's, which
 # dist/build-image.sh puts in the share, so a change here needs no new
 # builder.
@@ -50,6 +52,8 @@ if [ -z "${UNDERLAY_IMAGE_SCRIPT:-}" ] && [ -f /share/build-image.sh ]; then
     UNDERLAY_IMAGE_SCRIPT=1 exec /bin/sh /share/build-image.sh
 fi
 [ -f /share/image.conf ] && . /share/image.conf
+# Another distribution, or a disk image of the user's: see there.
+[ "${DISTRO:-arch}" = arch ] || exec /bin/sh /share/import-image.sh
 
 # Network: the VMM's network answers DHCP.
 for i in /sys/class/net/*; do
@@ -83,18 +87,19 @@ T=/mnt/var/tmp/alarm.tar.gz
 # is in the headers, the last of them after the redirects; 0 if the mirror
 # does not say.
 size() { grep -i '^content-length:' | tail -1 | grep -o '[0-9]*'; }
-total=$(curl -fsSLI "$TARBALL_URL" 2>/dev/null | size)
+# Only for the progress: a mirror that will not say leaves it unknown.
+total=$(curl -fsSLI --retry 3 "$TARBALL_URL" 2>/dev/null | size) || total=
 ( while sleep 1; do
       [ -f "$T" ] || continue
       [ "${total:-0}" -gt 0 ] 2>/dev/null || total=$(size < "$T.hdr" 2>/dev/null)
       log "downloaded $(( $(stat -c %s "$T") >> 20 )) of $(( ${total:-0} >> 20 )) MiB"
   done ) &
 watch=$!
-curl -fsSL --retry 3 -D "$T.hdr" -o "$T" "$TARBALL_URL" || { kill $watch; die "Arch Linux ARM could not be downloaded; is the Mac online?"; }
+curl -fsSL --retry 3 -D "$T.hdr" -o "$T" "$TARBALL_URL" || { kill $watch; die "Could not download Arch Linux ARM. Check that the Mac is online, then try again."; }
 kill $watch 2>/dev/null || true
 rm -f "$T.hdr"
-curl -fsSL --retry 3 -o "$T.sig" "$TARBALL_URL.sig" || die "the download's signature could not be fetched"
-gpgv --keyring /etc/underlay/archlinuxarm.gpg "$T.sig" "$T" 2>/dev/null || die "bad signature on the tarball"
+curl -fsSL --retry 3 -o "$T.sig" "$TARBALL_URL.sig" || die "Could not download the signature for Arch Linux ARM. Try again."
+gpgv --keyring /etc/underlay/archlinuxarm.gpg "$T.sig" "$T" 2>/dev/null || die "The Arch Linux ARM download has a bad signature, so it was not used."
 
 log "extracting"
 # The stock kernel's files in /boot are left out; its package is dropped
@@ -128,7 +133,7 @@ fi
 # back for whoever passes a device through.
 fw=$(chr pacman -Qq | grep '^linux-firmware' || true)
 [ -n "$fw" ] && chr pacman -Rdd --noconfirm $fw >/dev/null
-chr pacman -Syu --noconfirm || die "the system could not be updated from Arch's mirrors"
+chr pacman -Syu --noconfirm || die "Could not update the system from Arch's mirrors. Try again."
 log "installing our packages"
 chr sh -c 'pacman -U --noconfirm /share/pkgs/*.pkg.tar.*'
 [ -n "$EXTRA_PACKAGES" ] && chr pacman -S --noconfirm --needed $EXTRA_PACKAGES

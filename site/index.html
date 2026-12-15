@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Underlay</title>
-<meta name="description" content="Underlay is one Mac app that runs stock Arch Linux ARM full screen, at 120 Hz on the Mac's GPU. Drag it to Applications and open it.">
+<meta name="description" content="Underlay is one Mac app that runs Arch Linux, Fedora, Ubuntu or Debian full screen, at 120 Hz on the Mac's GPU. Drag it to Applications and open it.">
 <meta property="og:title" content="Underlay">
 <meta property="og:description" content="Linux on your Mac, as one app.">
 <meta property="og:image" content="media/poster.jpg">
@@ -169,7 +169,7 @@ footer a:hover { color: var(--ink); }
       <a class="pill light" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 1.5v8M3.5 6.5 7 10l3.5-3.5M2 12.5h10"/></svg>Download</a>
       <a class="pill" href="#how">How it works</a>
     </div>
-    <div class="mono runs">Boots <b id="runs">Hyprland</b><br>Apple silicon, macOS 26<br>Free, GPL-3.0</div>
+    <div class="mono runs">Runs <b id="runs">Arch Linux</b><br>Apple silicon, macOS 26<br>Free, GPL-3.0</div>
   </div>
   <div class="panel show">
     <div class="display">
@@ -181,10 +181,10 @@ footer a:hover { color: var(--ink); }
 <main>
   <section class="row a">
     <div class="panel pad app">
-      <p class="two lede">Underlay is an app that runs Arch Linux on your Mac. <span>Drag it to Applications and open it. The first time, it downloads Arch and installs it for you. After that, Linux starts in under a second.</span></p>
+      <p class="two lede">Underlay is an app that runs Linux on your Mac. <span>Drag it to Applications and open it. The first time, it downloads the Linux you pick and installs it for you. After that, Linux starts in under a second.</span></p>
       <ol>
-        <li><b>Open it</b>Pick a username, a desktop and the Mac folders you want in Linux.</li>
-        <li><b>Wait a few minutes</b>It downloads Arch Linux ARM from Arch's servers and installs it. This happens once.</li>
+        <li><b>Open it</b>Pick Arch Linux, Fedora, Ubuntu or Debian, then a username, a desktop and the Mac folders you want in Linux.</li>
+        <li><b>Wait a few minutes</b>It downloads the distribution from its own servers and installs it. This happens once.</li>
         <li><b>Use Linux</b>You land in your desktop. ⌃⌥⌘H takes you back to macOS, and Linux keeps running.</li>
       </ol>
     </div>
@@ -223,7 +223,7 @@ footer a:hover { color: var(--ink); }
         <div><dt>&lt;1<i>ms</i></dt><dd><b>Added input lag.</b> A trackpad touch reaches Linux in under a millisecond.</dd></div>
         <div><dt>2<i>%</i></dt><dd><b>Idle CPU.</b> An open Linux desktop doing nothing uses 2% of one core.</dd></div>
         <div><dt>78<i>×</i></dt><dd><b>Faster shared folders.</b> <code>git status</code> on a project in a Mac folder takes 1 ms from Linux. It used to take 78.</dd></div>
-        <div><dt>33</dt><dd><b>Patches.</b> Fixes and speed-ups to the Linux kernel, the GPU driver and the VM library. They are <a href="https://github.com/seg6/underlay/blob/main/docs/patches.md">all written up</a>.</dd></div>
+        <div><dt>34</dt><dd><b>Patches.</b> Fixes and speed-ups to the Linux kernel, the GPU driver and the VM library. They are <a href="https://github.com/seg6/underlay/blob/main/docs/patches.md">all written up</a>.</dd></div>
       </dl>
     </div>
   </section>
@@ -259,9 +259,9 @@ footer a:hover { color: var(--ink); }
         <li><code>underlay make</code><span>Run a Linux command from the Mac's Terminal.</span></li>
         <li><code>mac-open</code><span>Open links, files and Mac apps from the Linux shell.</span></li>
         <li><code>sudo</code><span>Touch ID works for sudo.</span></li>
-        <li><code>Encryption</code><span>The Linux disk can be encrypted and unlocked with Touch ID.</span></li>
+        <li><code>Encryption</code><span>On Arch, the Linux disk can be encrypted and unlocked with Touch ID.</span></li>
         <li><code>Media keys</code><span>Play, pause and skip control Spotify and Music on the Mac.</span></li>
-        <li><code>pacman -Syu</code><span>It's standard Arch. Install and update packages the usual way.</span></li>
+        <li><code>pacman, dnf, apt</code><span>It's the standard distribution. Install and update packages the usual way.</span></li>
         <li><code>⌃⌥⌘H</code><span>Jump back to macOS. Linux keeps running.</span></li>
       </ul>
     </div>
@@ -274,7 +274,7 @@ footer a:hover { color: var(--ink); }
         <p class="two">What's inside. <span>Everything involved, from your desktop down to macOS.</span></p>
         <ul class="parts">
           <li style="--c:#f6f5ef"><b>Your desktop</b><span class="mono">yours</span><span>Hyprland, Plasma, GNOME or whatever you set up.</span></li>
-          <li style="--c:#62c6f6"><b>Arch Linux ARM</b><span class="mono">unmodified packages</span><span>The official packages, from Arch's own servers.</span></li>
+          <li style="--c:#62c6f6"><b>Your Linux</b><span class="mono">unmodified packages</span><span>Arch Linux, Fedora, Ubuntu or Debian, from the distribution's own servers.</span></li>
           <li style="--c:#3b78e7"><b>underlayd</b><span class="mono">Rust, libkrun, virtio</span><span>The virtual machine: GPU, disk, network, sound and input.</span></li>
           <li style="--c:#7257d6"><b>The app</b><span class="mono">Swift, Metal</span><span>Puts Linux on the display and sends it your keys and touches.</span></li>
           <li style="--c:#4a4a43"><b>macOS</b><span class="mono">drivers, GPU, power</span><span>Runs underneath and manages the hardware.</span></li>
@@ -308,9 +308,9 @@ footer a:hover { color: var(--ink); }
 </footer>
 
 <script>
-// The desktops the first run offers, one after another.
+// The distributions the first run offers, one after another.
 (() => {
-  const el = document.getElementById('runs'), names = ['Hyprland', 'KDE Plasma', 'GNOME', 'a bare console', 'your own setup'];
+  const el = document.getElementById('runs'), names = ['Arch Linux', 'Fedora', 'Ubuntu', 'Debian', 'your own disk image'];
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   let i = 0;
   setInterval(() => {

@@ -38,7 +38,7 @@ final class FrameTrace {
 
     private let lock = NSLock()
     private var rows: [Row] = []
-    private var links: [CADisplayLink] = []
+    private var links: [Int: CADisplayLink] = [:]
     private var recording = false
 
     var path: URL {
@@ -50,20 +50,30 @@ final class FrameTrace {
         return recording
     }
 
+    /// Trace the same display and cadence as the pacer, including
+    /// screens connected or moved while recording.
+    func attach(_ scanout: Int, to view: ScreenView) {
+        guard isOn else { return }
+        detach(scanout)
+        let link = view.displayLink(target: Tick(UInt32(scanout), self), selector: #selector(Tick.tick))
+        link.preferredFrameRateRange = view.preferredRate
+        link.add(to: .main, forMode: .common)
+        links[scanout] = link
+    }
+
+    func detach(_ scanout: Int) {
+        links.removeValue(forKey: scanout)?.invalidate()
+    }
+
     /// Main thread. `views` are the screens' views, by scanout.
-    func toggle(views: [Int: NSView]) {
-        if links.isEmpty {
+    func toggle(views: [Int: ScreenView]) {
+        if !isOn {
             lock.lock(); rows = []; rows.reserveCapacity(1 << 16); recording = true; lock.unlock()
-            for (scanout, view) in views {
-                let link = view.displayLink(target: Tick(UInt32(scanout), self), selector: #selector(Tick.tick))
-                link.preferredFrameRateRange = CAFrameRateRange(minimum: 120, maximum: 120, preferred: 120)
-                link.add(to: .main, forMode: .common)
-                links.append(link)
-            }
+            for (scanout, view) in views { attach(scanout, to: view) }
             NSLog("Underlay: frame trace on")
         } else {
-            links.forEach { $0.invalidate() }
-            links = []
+            links.values.forEach { $0.invalidate() }
+            links.removeAll()
             lock.lock(); recording = false; let taken = rows; rows = []; lock.unlock()
             var out = ""
             out.reserveCapacity(taken.count * 48)

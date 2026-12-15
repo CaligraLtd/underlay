@@ -176,7 +176,7 @@ impl Sessions {
 }
 
 /// `/run/user/UID/wayland-N` sockets, with their owners.
-fn wayland_sockets() -> Vec<(PathBuf, u32)> {
+pub(crate) fn wayland_sockets() -> Vec<(PathBuf, u32)> {
     let mut found = Vec::new();
     let Ok(users) = std::fs::read_dir("/run/user") else { return found };
     for user in users.flatten() {

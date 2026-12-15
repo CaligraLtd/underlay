@@ -10,30 +10,73 @@ use std::io::{Read, Write};
 use std::net::Ipv4Addr;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use underlay_proto::agent::Ports;
 
+// Keep HTTP work off the agent and display control threads. Only the
+// latest guest snapshot matters, even if the proxy is slow to answer.
 pub struct Forward {
-    api: PathBuf,
-    /// What gvproxy forwards now: the Mac's port, and where to.
-    exposed: Mutex<BTreeMap<u16, (Ipv4Addr, u16)>>,
-    /// Ports the Mac would not give (something of its own listens there),
-    /// so each is tried and said once, not every time the guest's change.
-    refused: Mutex<BTreeSet<u16>>,
+    desired: Arc<Mutex<Desired>>,
+    wake: mpsc::SyncSender<()>,
+}
+
+#[derive(Default)]
+struct Desired {
+    ports: Option<Ports>,
+    restarted: bool,
 }
 
 impl Forward {
     pub fn new(api: PathBuf) -> Forward {
-        Forward {
-            api,
-            exposed: Mutex::new(BTreeMap::new()),
-            refused: Mutex::new(BTreeSet::new()),
-        }
+        let desired = Arc::new(Mutex::new(Desired::default()));
+        let latest = desired.clone();
+        let (wake, rx) = mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name("forward".into())
+            .spawn(move || {
+                let mut proxy = Proxy {
+                    api,
+                    exposed: BTreeMap::new(),
+                    refused: BTreeSet::new(),
+                };
+                while rx.recv().is_ok() {
+                    let ports = {
+                        let mut state = latest.lock().unwrap();
+                        if std::mem::take(&mut state.restarted) {
+                            proxy.exposed.clear();
+                            proxy.refused.clear();
+                        }
+                        state.ports.clone()
+                    };
+                    if let Some(ports) = ports {
+                        proxy.apply(&ports);
+                    }
+                }
+            })
+            .expect("starting forwarding worker");
+        Forward { desired, wake }
     }
 
-    /// Makes the forwards those the guest now wants.
     pub fn update(&self, p: &Ports) {
+        self.desired.lock().unwrap().ports = Some(p.clone());
+        let _ = self.wake.try_send(());
+    }
+
+    pub fn restarted(&self) {
+        self.desired.lock().unwrap().restarted = true;
+        let _ = self.wake.try_send(());
+    }
+}
+
+struct Proxy {
+    api: PathBuf,
+    exposed: BTreeMap<u16, (Ipv4Addr, u16)>,
+    refused: BTreeSet<u16>,
+}
+
+impl Proxy {
+    fn apply(&mut self, p: &Ports) {
         let addr = Ipv4Addr::from(p.addr);
         // The guest says where to; only to itself, on gvproxy's network,
         // and only ports a program without privileges could have.
@@ -44,34 +87,33 @@ impl Forward {
             .filter(|&&(port, target)| ok && port >= 1024 && target >= 1024)
             .map(|&(port, target)| (port, (addr, target)))
             .collect();
-        let mut exposed = self.exposed.lock().unwrap();
-        let mut refused = self.refused.lock().unwrap();
-        refused.retain(|port| wanted.contains_key(port));
-        let gone: Vec<u16> = exposed
+        self.refused.retain(|port| wanted.contains_key(port));
+        let gone: Vec<u16> = self
+            .exposed
             .iter()
             .filter(|(port, to)| wanted.get(port) != Some(to))
             .map(|(&port, _)| port)
             .collect();
         for port in gone {
-            exposed.remove(&port);
+            self.exposed.remove(&port);
             match self.post("unexpose", &format!(r#"{{"local":"127.0.0.1:{port}"}}"#)) {
                 Ok(()) => log::info!("forward: localhost:{port} closed"),
                 Err(e) => log::warn!("forward: closing localhost:{port}: {e:#}"),
             }
         }
         for (&port, &(addr, target)) in &wanted {
-            if exposed.contains_key(&port) || refused.contains(&port) {
+            if self.exposed.contains_key(&port) || self.refused.contains(&port) {
                 continue;
             }
             let body = format!(r#"{{"local":"127.0.0.1:{port}","remote":"{addr}:{target}"}}"#);
             match self.post("expose", &body) {
                 Ok(()) => {
                     log::info!("forward: localhost:{port} goes to the guest");
-                    exposed.insert(port, (addr, target));
+                    self.exposed.insert(port, (addr, target));
                 }
                 Err(e) => {
                     log::warn!("forward: localhost:{port} is not forwarded: {e:#}");
-                    refused.insert(port);
+                    self.refused.insert(port);
                 }
             }
         }

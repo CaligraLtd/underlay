@@ -13,6 +13,9 @@
 //                                         (ImageBuild.swift)
 //   Contents/Resources/repo/              our guest packages, shared read-only
 //                                         as underlay-repo (dist/repo.py)
+//   Contents/Resources/kit/               the same for a guest that is not
+//                                         Arch, with the kernel's modules,
+//                                         shared as underlay-kit (guest/kit)
 //   Contents/Resources/shaders/           Metal shader sources compiled at
 //                                         start, so a new install's first
 //                                         frames find them cached
@@ -34,11 +37,36 @@ enum Bundled {
 
     static var underlayd: URL { contents.appendingPathComponent("Helpers/underlayd") }
     static var gvproxy: URL { contents.appendingPathComponent("Helpers/gvproxy") }
+    // A copied USB command must not work after switching machines.
+    private(set) static var usbSocket: URL?
+    static var usbHelper: URL { contents.appendingPathComponent("Helpers/underlay-usb") }
     static var command: URL { contents.appendingPathComponent("Helpers/underlay") }
     static var icd: URL { contents.appendingPathComponent("Resources/vulkan/kosmickrisp_icd.json") }
     static var packedImage: URL { contents.appendingPathComponent("Resources/disk.img.lzfse") }
     static var repo: URL { contents.appendingPathComponent("Resources/repo") }
     static var shaderSeeds: URL { contents.appendingPathComponent("Resources/shaders") }
+    static var kit: URL { contents.appendingPathComponent("Resources/kit") }
+    static var packedKernel: URL { contents.appendingPathComponent("Resources/builder/Image.lzfse") }
+
+    /// The app's kernel, unpacked: what a machine that is not Arch boots.
+    static var kernel: URL { support.appendingPathComponent("kernel/Image") }
+
+    /// Unpacks the bundle's kernel beside the machines, once for each
+    /// kernel a bundle has brought.
+    static func prepareKernel() throws {
+        let fm = FileManager.default
+        let attributes = try fm.attributesOfItem(atPath: packedKernel.path)
+        let mark = "\(attributes[.size] ?? 0) \((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+        let stamp = kernel.appendingPathExtension("from")
+        if fm.fileExists(atPath: kernel.path), (try? String(contentsOf: stamp, encoding: .utf8)) == mark { return }
+        try fm.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let partial = kernel.appendingPathExtension("partial")
+        try? fm.removeItem(at: partial)
+        try ImagePack.unpack(packedKernel, to: partial)
+        try? fm.removeItem(at: kernel)
+        try fm.moveItem(at: partial, to: kernel)
+        try mark.write(to: stamp, atomically: true, encoding: .utf8)
+    }
 
     static var support: URL {
         // For trying a bundle beside an installed one.
@@ -51,6 +79,9 @@ enum Bundled {
 
     /// The guest's serial console, for when the screen shows nothing useful.
     static var consoleLog: URL {
+        if ProcessInfo.processInfo.environment["UNDERLAY_SUPPORT"] != nil {
+            return support.appendingPathComponent("Logs/console.log")
+        }
         let base = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("Logs/Underlay/console.log")
     }
@@ -58,21 +89,9 @@ enum Bundled {
     /// What underlayd logged in its last run.
     static var underlaydLog: URL { consoleLog.deletingLastPathComponent().appendingPathComponent("underlayd.log") }
 
-    static var cpus: Int {
-        let n = Machines.current.cpus
-        // Leave two cores to macOS and the app.
-        return n > 0 ? n : max(2, ProcessInfo.processInfo.activeProcessorCount - 2)
-    }
-
-    static var memoryMiB: Int {
-        let n = Machines.current.memoryMiB
-        return n > 0 ? n : Int(ProcessInfo.processInfo.physicalMemory / 2 / (1 << 20))
-    }
-
-    static var diskBytes: UInt64 {
-        let n = Machines.current.diskGiB
-        return UInt64(n > 0 ? n : 128) << 30
-    }
+    static var cpus: Int { Machines.current.effectiveCPUs }
+    static var memoryMiB: Int { Machines.current.effectiveMemoryMiB }
+    static var diskBytes: UInt64 { UInt64(Machines.current.effectiveDiskGB) << 30 }
 
     /// Makes the disk on first run, from the bundle's image or, where the
     /// bundle has the builder instead, from the network, and grows it to
@@ -87,17 +106,33 @@ enum Bundled {
             if fm.fileExists(atPath: packedImage.path) {
                 NSLog("Underlay: unpacking the image to %@", disk.path)
                 try ImagePack.unpack(packedImage, to: partial) { f in
-                    progress?(f, "Unpacking the disk · \(Int(f * 100))%")
+                    progress?(f, "Unpacking the disk, \(Int(f * 100))%")
+                }
+            } else if let image = Machines.current.importing {
+                NSLog("Underlay: importing %@ as %@", image, disk.path)
+                let found = try ImageBuild.adopt(URL(fileURLWithPath: image), as: partial, progress: progress)
+                Machines.update {
+                    $0.distro = found.distro
+                    $0.system = found.name
+                    $0.kernelArguments = found.arguments
+                    $0.importing = nil
                 }
             } else if ImageBuild.available {
-                NSLog("Underlay: building the system for %@", disk.path)
-                try ImageBuild.make(partial, progress: progress)
+                let distro = Machines.current.kind ?? .arch
+                NSLog("Underlay: building %@ for %@", distro.title, disk.path)
+                if let found = try ImageBuild.make(partial, distro: distro, progress: progress) {
+                    Machines.update {
+                        $0.system = found.name
+                        $0.kernelArguments = found.arguments
+                    }
+                }
             } else {
                 throw NSError(domain: "Underlay", code: 5,
                               userInfo: [NSLocalizedDescriptionKey: "the app has neither a disk image nor its builder"])
             }
             try fm.moveItem(at: partial, to: disk)
         }
+        if Machines.current.direct { try prepareKernel() }
         let size = (try fm.attributesOfItem(atPath: disk.path)[.size] as? NSNumber)?.uint64Value ?? 0
         if size < diskBytes {
             let h = try FileHandle(forWritingTo: disk)
@@ -106,16 +141,20 @@ enum Bundled {
         }
     }
 
-    /// Starts gvproxy listening at `net.sock` in a directory of the app's
-    /// own. The same path each time, so a restarted gvproxy is found by the
-    /// VM's network device again. No port forwards unless asked for: nothing
-    /// on the Mac reaches into the guest.
-    static func startNetwork() throws -> (Process, URL) {
+    static func networkPath() throws -> URL {
         sweepStale()
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("underlay-\(getpid())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        let sock = dir.appendingPathComponent("net.sock")
+        return dir.appendingPathComponent("net.sock")
+    }
+
+    /// The socket stays at the same path across proxy restarts.
+    static func startNetwork() throws -> (Process, URL) {
+        let sock = try networkPath()
+        let dir = sock.deletingLastPathComponent()
+        let api = dir.appendingPathComponent("api.sock")
+        unlink(api.path)
         unlink(sock.path)
         let p = Process()
         p.executableURL = gvproxy
@@ -123,16 +162,20 @@ enum Bundled {
         // Its API socket is for underlayd, which forwards the Mac's
         // localhost to the guest's ports through it.
         p.arguments = ["-listen-vfkit", "unixgram://\(sock.path)", "-ssh-port", ssh,
-                       "-listen", "unix://\(dir.appendingPathComponent("api.sock").path)",
+                       "-listen", "unix://\(api.path)",
                        "-pid-file", dir.appendingPathComponent("gvproxy.pid").path]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try p.run()
-        for _ in 0..<100 where !FileManager.default.fileExists(atPath: sock.path) {
+        func ready() -> Bool {
+            FileManager.default.fileExists(atPath: sock.path) && FileManager.default.fileExists(atPath: api.path)
+        }
+        for _ in 0..<100 where !ready() {
             guard p.isRunning else { break }
             usleep(20_000)
         }
-        guard p.isRunning, FileManager.default.fileExists(atPath: sock.path) else {
+        guard p.isRunning, ready() else {
+            if p.isRunning { p.terminate() }
             throw NSError(domain: "Underlay", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "gvproxy did not start"])
         }
@@ -197,13 +240,22 @@ enum Bundled {
         return (String(cString: buf) as NSString).lastPathComponent == "gvproxy"
     }
 
-    static func underlaydArguments(net: URL) -> [String] {
+    static func underlaydArguments(net: URL, bridge: String? = nil) -> [String] {
         try? FileManager.default.createDirectory(at: consoleLog.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
-        var args = ["--disk", disk.path, "--net", net.path, "--icd", icd.path, "--console", consoleLog.path,
+        var args = ["--disk", disk.path, bridge == nil ? "--net" : "--bridge-socket", bridge ?? net.path, "--icd", icd.path, "--console", consoleLog.path,
                     "--cpus", String(cpus), "--memory", String(memoryMiB)]
-        if Config.reclaimMemory { args.append("--reclaim-memory") }
-        if FileManager.default.fileExists(atPath: repo.appendingPathComponent("underlay.db").path) {
+        let machine = Machines.current
+        if machine.direct {
+            // Not Arch: the app's kernel, told where this system's root
+            // is, and the kit that goes with the kernel. The console's
+            // font is the kernel's own large one, systemd does not stop
+            // to ask a console nobody reads for a time zone, and no boot
+            // splash holds the end of a boot that takes a second.
+            args += ["--kernel", kernel.path,
+                     "--cmdline", "console=hvc0 \(machine.kernelArguments ?? "") rw quiet TERM=dumb fbcon=font:TER16x32 systemd.firstboot=off plymouth.enable=0",
+                     "--share-ro", "underlay-kit=\(kit.path)"]
+        } else if FileManager.default.fileExists(atPath: repo.appendingPathComponent("underlay.db").path) {
             args += ["--share-ro", "underlay-repo=\(repo.path)"]
         }
         // The Mac's folders the settings share, for /mnt/mac in the guest.
@@ -212,7 +264,11 @@ enum Bundled {
         // `underlay` command finds the machine, and gvproxy's API.
         let dir = net.deletingLastPathComponent()
         args += ["--exec", dir.appendingPathComponent("exec.sock").path]
-        if Config.forwardPorts { args += ["--forward", dir.appendingPathComponent("api.sock").path] }
+        let socket = dir.appendingPathComponent("usb-" + UUID().uuidString.prefix(12))
+        // Preserve the existing boot path even under a long custom TMPDIR.
+        usbSocket = socket.path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) ? socket : nil
+        if let usbSocket { args += ["--usb", usbSocket.path] }
+        if bridge == nil, Config.forwardPorts { args += ["--forward", dir.appendingPathComponent("api.sock").path] }
         if Config.openOnMac {
             args += ["--host-open"]
             if let apps = MacApps.write(to: dir.appendingPathComponent("apps")) { args += ["--mac-apps", apps.path] }

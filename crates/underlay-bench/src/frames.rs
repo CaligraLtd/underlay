@@ -214,7 +214,19 @@ fn analyse(id: u32, mut frames: Vec<Frame>, mut vsyncs: Vec<u64>) -> Option<Scan
         .filter(|(k, _)| frames[**k].flush > 0)
         .map(|(k, v)| v.saturating_sub(frames[*k].flush) as f64 / MS)
         .collect();
-    let window_s = (end - start) as f64 / 1e9;
+    if new_at.len() < 2 {
+        return None;
+    }
+    let window_s = (new_at.last()? - new_at.first()?) as f64 / 1e9;
+    // Both counters can restart when a display is reconfigured.
+    let mut dropped = 0;
+    let mut lost = 0;
+    for pair in frames.windows(2) {
+        if pair[1].seq > pair[0].seq {
+            lost += pair[1].seq - pair[0].seq - 1;
+            dropped += u64::from(pair[1].dropped.saturating_sub(pair[0].dropped));
+        }
+    }
     Some(Scanout {
         scanout: id,
         refresh_hz: 1e9 / period,
@@ -222,21 +234,21 @@ fn analyse(id: u32, mut frames: Vec<Frame>, mut vsyncs: Vec<u64>) -> Option<Scan
         frames: frames.len(),
         shown: first_shown.len(),
         superseded: frames.len() - first_shown.len(),
-        dropped: u64::from(frames.last().unwrap().dropped.wrapping_sub(frames[0].dropped)),
-        lost: {
-            let (lo, hi) = frames
-                .iter()
-                .fold((u64::MAX, 0), |(lo, hi), f| (lo.min(f.seq), hi.max(f.seq)));
-            (hi - lo + 1).saturating_sub(frames.len() as u64)
-        },
+        dropped,
+        lost,
         repeats,
         vsyncs: window.len(),
-        shown_fps: first_shown.len() as f64 / window_s,
+        shown_fps: (new_at.len() - 1) as f64 / window_s,
         frame_time_ms: summarize(&frame_times),
         delivery_interval_ms: summarize(&delivery),
         flush_to_app_ms: summarize(&to_app),
         flush_to_vsync_ms: summarize(&to_vsync),
     })
+}
+
+// Preserve the 120 Hz budget as a fraction of each display's interval.
+fn frame_budget_ms(refresh_hz: f64) -> f64 {
+    9.5 * 120.0 / refresh_hz
 }
 
 pub fn run(o: Options) -> Result<(Result_, PathBuf)> {
@@ -263,11 +275,12 @@ pub fn run(o: Options) -> Result<(Result_, PathBuf)> {
             value: Some(s.shown_fps),
             pass: Some(s.shown_fps >= fps_target),
         });
+        let budget = frame_budget_ms(s.refresh_hz);
         checks.push(Check {
             name: "frame time p99",
-            target: format!("scanout {}: < 9.5 ms", s.scanout),
+            target: format!("scanout {}: < {budget:.2} ms", s.scanout),
             value: Some(s.frame_time_ms.p99),
-            pass: Some(s.frame_time_ms.p99 < 9.5),
+            pass: Some(s.frame_time_ms.p99 < budget),
         });
     }
     if scanouts.is_empty() {
@@ -310,6 +323,24 @@ mod tests {
             recv: t,
             applied: t,
         }
+    }
+
+    #[test]
+    fn sixty_hz_and_counter_reset() {
+        let p = 1000.0 / 60.0;
+        let mut frames: Vec<_> = [498, 500, 1, 2]
+            .into_iter()
+            .enumerate()
+            .map(|(i, seq)| frame(seq, 10.0 + i as f64 * p))
+            .collect();
+        frames[0].dropped = 7;
+        frames[1].dropped = 8;
+        let vsyncs = (1..=4).map(|i| (i as f64 * p * MS) as u64).collect();
+        let s = analyse(1, frames, vsyncs).unwrap();
+        assert_eq!((s.lost, s.dropped), (1, 1));
+        assert!((s.shown_fps - 60.0).abs() < 0.001);
+        assert!(s.frame_time_ms.p99 < frame_budget_ms(s.refresh_hz));
+        assert_eq!(frame_budget_ms(120.0), 9.5);
     }
 
     #[test]

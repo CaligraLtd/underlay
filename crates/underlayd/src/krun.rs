@@ -10,6 +10,8 @@ pub const VIRGLRENDERER_NO_VIRGL: u32 = 1 << 7;
 pub const VIRGLRENDERER_USE_ASYNC_FENCE_CB: u32 = 1 << 8;
 pub const VIRGLRENDERER_RENDER_SERVER: u32 = 1 << 9;
 
+pub const KRUN_FREE_PAGE_REPORTING_MODE_REPLACE: u32 = 1;
+
 pub const KERNEL_FORMAT_RAW: u32 = 0;
 
 pub const NET_FLAG_VFKIT: u32 = 1 << 0;
@@ -65,7 +67,7 @@ pub struct krun_display_cursor {
 }
 
 #[repr(C)]
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct krun_display_blob {
     pub resource_id: u32,
     pub format: u32,
@@ -184,6 +186,7 @@ unsafe extern "C" {
     pub fn krun_set_gpu_options2(ctx: u32, virgl_flags: u32, shm_size: u64) -> i32;
     pub fn krun_add_display(ctx: u32, width: u32, height: u32) -> i32;
     pub fn krun_display_set_refresh_rate(ctx: u32, display: u32, hz: u32) -> i32;
+    pub fn krun_display_set_physical_size(ctx: u32, display: u32, width_mm: u16, height_mm: u16) -> i32;
     pub fn krun_set_display_backend(ctx: u32, backend: *const c_void, size: usize) -> i32;
     pub fn krun_add_input_device(
         ctx: u32,
@@ -245,11 +248,6 @@ pub unsafe fn write_name(s: &CStr, buf: *mut u8, len: usize) -> i32 {
     unsafe { std::ptr::copy_nonoverlapping(b.as_ptr(), buf, n) };
     n as i32
 }
-
-/// libkrun.h: the pages of a free page report are replaced with fresh
-/// memory, which is what gives them back to macOS; `madvise`, the default,
-/// does not release pages the guest has written to.
-pub const KRUN_FREE_PAGE_REPORTING_MODE_REPLACE: u32 = 1;
 
 /// libkrun.h: ownership is whoever asks, permissions the host's.
 pub const KRUN_SEMANTICS_LINUX_SIMPLIFIED: u32 = 1;

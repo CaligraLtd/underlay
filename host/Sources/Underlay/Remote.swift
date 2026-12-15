@@ -2,15 +2,17 @@
 // from a script. Off unless UNDERLAY_UI names a FIFO; each line written to
 // it is one act:
 //
-//   onboard NAME PASSWORD [plasma|hyprland|gnome]
-//                           fill in the first run's window and start
-//   settings | linux | mac | suspend | restart | stop | keys
+//   onboard NAME PASSWORD [plasma|hyprland|gnome] [arch|fedora|ubuntu|debian|/a/disk.img]
+//                           make a new Linux, as the library's sheet does
+//   start                   the library's Start, for the machine chosen
+//   library | settings | linux | mac | suspend | restart | stop | keys | edge
+//   state                   how the guest and its set-up are, in the log
 //   blink [fix]             the guest's windows away for three seconds
 //   shot FILE               a picture of the main screen (screencapture)
 //   snap DIR                each screen's newest frame and the guest's cursor, as PNGs
 //
-// UNDERLAY_ACCOUNT="NAME PASSWORD [DESKTOP]" beside it is the first run's
-// answer without its window: the account a new disk's first boot makes.
+// UNDERLAY_ACCOUNT="NAME PASSWORD [DESKTOP]" beside it is the account a
+// new disk's first boot makes, for a run that has no library.
 import AppKit
 
 final class Remote {
@@ -39,8 +41,25 @@ final class Remote {
         NSLog("Underlay: remote: %@", w.first ?? "")
         switch w.first {
         case "onboard" where w.count >= 3:
-            app.onboarding?.fill(name: w[1], password: w[2], desktop: w.count > 3 ? Desktop(name: w[3]) ?? .none : .none)
-        case "settings": app.showSettings(tab: w.count > 1 ? Int(w[1]) : nil)
+            // A new Linux, as the library's sheet makes one.
+            guard let model = app.library?.model else { break }
+            var d = LibraryModel.Draft()
+            if w.count > 4, w[4].hasPrefix("/") { d.image = URL(fileURLWithPath: w[4]) }
+            d.distro = (w.count > 4 ? Distro(rawValue: w[4]) : nil) ?? .arch
+            d.desktop = w.count > 3 ? Desktop(name: w[3]) ?? .none : .none
+            d.name = w[1]
+            d.password = w[2]
+            d.again = w[2]
+            model.draft = d
+            model.create()
+        case "start": app.library?.model.start()
+        case "library": app.showLibrary()
+        case "settings": app.showLibrary(settings: true)
+        case "edge": app.edgeBar == nil ? app.windows.values.first.map { app.showEdgeBar(over: $0) } : app.hideEdgeBar()
+        case "state":
+            let m = app.library?.model
+            NSLog("Underlay: state: run %@, setup %@, boot %@, tip %d", String(describing: app.guestState.run),
+                  String(describing: m?.setup?.phase), m?.setup?.boot.rawValue ?? "-", m?.tip == true ? 1 : 0)
         case "linux": app.goToLinux()
         case "displays":
             for d in Screens.connected() {
@@ -64,10 +83,10 @@ final class Remote {
             app.windows.values.forEach { $0.orderOut(nil) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                 app.windows.values.forEach { $0.orderFront(nil) }
-                if w.count > 1 { app.pacers.forEach { slot, p in app.windows[slot].map { p.attach(to: $0.view) } } }
+                if w.count > 1 { app.windows.keys.forEach(app.reattachLinks) }
             }
         case "keys": app.escape == nil ? app.showEscape() : app.hideEscape()
-        case "snap" where w.count == 2: app.display.snapshot(to: URL(fileURLWithPath: w[1]))
+        case "snap" where w.count == 2: app.display?.snapshot(to: URL(fileURLWithPath: w[1]))
         case "hud": app.toggleHUD()
         case "focus":
             // Whether keys typed now would reach the guest.
