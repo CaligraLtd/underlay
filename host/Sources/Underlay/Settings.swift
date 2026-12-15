@@ -111,7 +111,7 @@ final class SettingsModel: ObservableObject {
         func same(_ a: [ConnectedDisplay], _ b: [ConnectedDisplay]) -> Bool {
             a.map(\.id) == b.map(\.id) && a.map(\.owner) == b.map(\.owner) && a.map(\.screen.frame) == b.map(\.screen.frame)
         }
-        let now = Screens.connected(machine: target.id == Machines.current.id ? Machines.current : target)
+        let now = Screens.connected(machine: booted != nil && target.id == Machines.current.id ? Machines.current : target)
         if !same(now, displays) { displays = now }
         let all = Screens.connected(defaults: true)
         if !same(all, defaultDisplays) { defaultDisplays = all }
@@ -177,13 +177,24 @@ final class SettingsModel: ObservableObject {
                         openOnMac: openOnMac, appIDs: MacApps.ids)
     }
 
-    var needsRestart: Bool {
-        guard var running = booted else { return false }
-        // A live edit is usually acknowledged within a few hundred ms.
-        // Show restart only if something else changed or the edit failed.
-        if liveShares?.pending != nil { running.shares = shares }
-        return running != machine
+    var pendingSections: [String] {
+        guard let running = booted else { return [] }
+        let next = machine
+        var sections = [String]()
+        if running.cpus != next.cpus || running.memoryMiB != next.memoryMiB || running.diskBytes != next.diskBytes
+            || running.nested != next.nested || running.bridgeInterface != next.bridgeInterface {
+            sections.append(LibraryModel.Tab.resources.title)
+        }
+        if running.shares != next.shares, liveShares?.pending == nil {
+            sections.append(LibraryModel.Tab.sharing.title)
+        }
+        if running.forwardPorts != next.forwardPorts || running.openOnMac != next.openOnMac || running.appIDs != next.appIDs {
+            sections.append(LibraryModel.SettingsTab.integrations.title)
+        }
+        return sections
     }
+
+    var needsRestart: Bool { !pendingSections.isEmpty }
 
     /// Once a second while the window shows. Only what changed is set:
     /// setting a published value redraws the window whether or not it
@@ -240,16 +251,19 @@ final class SettingsModel: ObservableObject {
 
 struct RestartNote: View {
     @ObservedObject var model: SettingsModel
+    let machineName: String
 
     var body: some View {
-        if model.needsRestart {
+        let sections = model.pendingSections
+        if !sections.isEmpty {
             Card {
                 HStack(spacing: 12) {
                     Image(systemName: "arrow.clockwise").foregroundStyle(Theme.accent)
-                    Text("Restart to apply pending changes.").font(.system(size: 13))
+                    Text("Restart \(machineName) to apply changes in \(sections.formatted(.list(type: .and))).")
+                        .font(.system(size: 13)).lineLimit(2)
                     Spacer()
-                    Button("Restart Linux…") {
-                        if Ask.text("Restart Linux?", "Save any open work in Linux first.", button: "Restart") != nil {
+                    Button("Restart…") {
+                        if Ask.text("Restart \(machineName)?", "Save your work in \(machineName) first.", button: "Restart") != nil {
                             model.onRestart()
                         }
                     }.ubutton(.secondary, .small)
@@ -463,7 +477,7 @@ struct IntegrationsTab: View {
             } header: {
                 Text("Network and Finder")
             } footer: {
-                Text("Forwarding uses ports 1024 and above on the shared network. Changes apply at startup.")
+                Text("Port forwarding requires shared networking and ports 1024 or higher.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             if model.openOnMac {
@@ -488,7 +502,7 @@ struct IntegrationsTab: View {
                 } header: {
                     Text("Mac apps")
                 } footer: {
-                    Text("Selected apps appear in the Linux launcher after restart.")
+                    Text("Apps appear in Linux at next startup.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -533,7 +547,7 @@ struct GeneralTab: View {
         Form {
             Section("Underlay") {
                 Toggle("Open at login", isOn: $model.startAtLogin)
-                Toggle("Show controls at the top of the full-screen desktop", isOn: $model.edgeBar)
+                Toggle("Show toolbar in full screen", isOn: $model.edgeBar)
             }
             Section("Linux") {
                 Toggle("Use the Mac’s time zone", isOn: $model.followTimeZone)
@@ -541,7 +555,7 @@ struct GeneralTab: View {
                 Toggle("Put the Mac to sleep when Linux suspends", isOn: $model.guestSleepsMac)
             }
             Section("Diagnostics") {
-                Toggle("Show frame rate and dropped frames", isOn: $model.hud)
+                Toggle("Show frame statistics", isOn: $model.hud)
                 LabeledContent("Logs") {
                     Button("Show in Finder") { model.onLogs() }
                 }
@@ -557,8 +571,9 @@ struct GeneralTab: View {
 /// display is given over by a click on it or by its row.
 struct DisplaysTab: View {
     @ObservedObject var model: SettingsModel
-    /// The machine's page, not the app's.
-    var machine = false
+    /// Only a machine page links back to the app-wide defaults.
+    var openDefaults: (() -> Void)? = nil
+    private var machine: Bool { openDefaults != nil }
 
     private var displays: [ConnectedDisplay] { machine ? model.displays : model.defaultDisplays }
     /// The machine's page while the machine follows the app's settings.
@@ -614,15 +629,15 @@ struct DisplaysTab: View {
 
     var body: some View {
         Form {
-            if machine {
+            if let openDefaults {
                 Section {
-                    Toggle("Use default display assignments", isOn: Binding(get: { !model.ownDisplays },
-                                                                       set: { model.setOwnDisplays(!$0) }))
+                    Toggle("Use display defaults", isOn: Binding(get: { !model.ownDisplays },
+                                                                  set: { model.setOwnDisplays(!$0) }))
+                    Button("Edit Display Defaults", action: openDefaults)
                 } footer: {
-                    Text(model.ownDisplays
-                         ? "Unassigned displays use the default."
-                         : "Change defaults in Settings → Displays.")
-                        .font(.callout).foregroundStyle(.secondary)
+                    if model.ownDisplays {
+                        Text("New displays still use the defaults.").font(.callout).foregroundStyle(.secondary)
+                    }
                 }
             }
             Section {

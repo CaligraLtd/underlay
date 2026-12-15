@@ -35,7 +35,8 @@ struct MediaPermission: View {
 
 struct PermissionsTab: View {
     @ObservedObject var model: SettingsModel
-    let openSharing: (() -> Void)?
+    let machineName: String?
+    let openSharing: () -> Void
 
     var body: some View {
         Form {
@@ -54,9 +55,9 @@ struct PermissionsTab: View {
                     Text("Send system shortcuts such as ⌘Tab and ⌘Space to Linux.")
                 }
             }
-            if let openSharing {
+            if let machineName {
                 Button(action: openSharing) {
-                    Label("Sharing for \(model.target.name)…", systemImage: "video")
+                    Label("Sharing for \(machineName)", systemImage: "folder")
                 }
             }
             Section("Authentication") {

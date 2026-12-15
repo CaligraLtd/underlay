@@ -215,13 +215,8 @@ extension App: NSMenuDelegate {
         library.model.settings?.booted = vm?.isRunning == true ? bootedWith : nil
         connectShares()
         NSLog("Underlay: the library shows%@", settings ? ", on the settings" : "")
-        if settings { library.model.showSettings() } else {
-            library.model.pane = .machine
-            if let tab {
-                if let guest = library.model.guest { library.model.select(guest) }
-                if library.model.editable { library.model.tab = tab }
-            }
-        }
+        if settings { library.model.showSettings() }
+        else { library.model.showMachine(tab, fromGuest: tab != nil) }
         hideEscape()
         hideEdgeBar()
         if launched, !away, !options.windowed {

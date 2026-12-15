@@ -10,8 +10,8 @@ struct Welcome: View {
     var body: some View {
         VStack(spacing: 0) {
             Mark(size: 88)
-            Text("Choose your Linux").accessibilityAddTraits(.isHeader).font(.system(size: 32, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 12)
-            Text("Pick a distribution, then choose a desktop and create your Linux account.")
+            Text("Choose a distribution").accessibilityAddTraits(.isHeader).font(.system(size: 32, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 12)
+            Text("Next, choose a desktop and create a Linux account.")
                 .font(.system(size: 15)).foregroundStyle(Theme.text2).padding(.top, 8)
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(356), spacing: 14), count: model.offered.count == 1 ? 1 : 2), spacing: 14) {
                 ForEach(model.offered) { d in
@@ -41,8 +41,11 @@ struct Welcome: View {
                 }
             }
             .padding(.top, 34)
-            Button("Use a Disk Image…") { model.chooseImage(in: window) }
-                .buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent).padding(.top, 22)
+            HStack(spacing: 24) {
+                Button("Use a Disk Image…") { model.chooseImage(in: window) }
+                Button("Settings") { model.showSettings() }
+            }
+            .buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent).padding(.top, 22)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

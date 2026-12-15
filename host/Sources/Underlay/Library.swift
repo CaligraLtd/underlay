@@ -133,7 +133,7 @@ final class LibraryModel: ObservableObject {
             case .general: "General"
             case .permissions: "Permissions"
             case .integrations: "Integrations"
-            case .displays: "Displays"
+            case .displays: "Display Defaults"
             case .shortcuts: "Shortcuts"
             }
         }
@@ -266,16 +266,32 @@ final class LibraryModel: ObservableObject {
         snapshots = chosen?.snapshots ?? []
     }
 
-    /// The app's settings page, whatever the window was showing.
-    func showSettings() {
-        asking = false
-        if settings == nil, !staged, let id = guest ?? selected ?? machines.first?.id {
-            if guest == nil { Machines.use(id) }
-            current = id
-            makeSettings()
+    /// Settings never retarget the machine being inspected. Only an
+    /// explicit action from a guest window should select the running VM.
+    func showSettings(_ section: SettingsTab? = nil) {
+        guard !asking else { return }
+        if settings == nil {
+            if let id = guest ?? selected ?? machines.first?.id {
+                if guest == nil { Machines.use(id) }
+                current = id
+                makeSettings()
+            } else {
+                // Machines.current creates a machine in an empty library.
+                // Keep the preferences editor in memory until first setup.
+                let prefs = SettingsModel(target: Machine(id: UUID().uuidString, name: "Underlay"))
+                wire(prefs)
+                settings = prefs
+            }
         }
-        if let guest, guest != selected { select(guest) }
-        if settings != nil { pane = .settings }
+        if let section { settingsTab = section }
+        pane = .settings
+    }
+
+    func showMachine(_ destination: Tab? = nil, fromGuest: Bool = false) {
+        guard !asking else { return }
+        if fromGuest, let guest { select(guest) }
+        if let destination, editable { tab = destination }
+        pane = .machine
     }
 
     private func makeSettings() {
@@ -297,7 +313,7 @@ final class LibraryModel: ObservableObject {
         if now.run != run { run = now.run }
         reload()
         settings?.refresh()
-        otherSettings?.refreshDisplays()
+        otherSettings?.refresh()
         // Avoid copying full-resolution frames while the console is collapsed.
         if let setup, !setup.showConsole, !setup.needsAttention, setup.boot != .starting { return }
         // The running one is shown live.
@@ -608,7 +624,7 @@ private struct LibraryView: View {
 
     var body: some View {
         GeometryReader { area in
-            let width = max(model.machines.isEmpty ? 760 : 960, area.size.width)
+            let width = max(model.machines.isEmpty && model.pane == .machine ? 760 : 960, area.size.width)
             let height = max(model.machines.isEmpty ? 568 : 628, area.size.height)
             ScrollView([.horizontal, .vertical]) {
                 contents.frame(width: width, height: height, alignment: .top)
@@ -625,7 +641,11 @@ private struct LibraryView: View {
         ZStack {
             Group {
                 if model.machines.isEmpty {
-                    Welcome(model: model, window: window)
+                    if model.pane == .settings, let settings = model.settings {
+                        AppSettings(model: model, settings: settings)
+                    } else {
+                        Welcome(model: model, window: window)
+                    }
                 } else {
                     HStack(spacing: 0) {
                         Sidebar(model: model)
@@ -696,8 +716,7 @@ private struct Sidebar: View {
             }
             VStack(alignment: .leading, spacing: 3) {
                 link("New Machine", "plus") { model.new() }.disabled(model.setup != nil)
-                link("Settings", "gearshape", on: model.pane == .settings) { model.pane = .settings }
-                    .disabled(model.settings == nil)
+                link("Settings", "gearshape", on: model.pane == .settings) { model.showSettings() }
             }
             .padding(.horizontal, 10).padding(.top, 6).padding(.bottom, 10)
         }
@@ -918,7 +937,7 @@ private struct MachinePage: View {
             if model.editable, let editor = model.editor {
                 TabBar(titles: LibraryModel.Tab.allCases.map(\.title),
                        selection: Binding(get: { model.tab.rawValue }, set: { model.tab = LibraryModel.Tab(rawValue: $0) ?? .overview }))
-                RestartNote(model: editor)
+                RestartNote(model: editor, machineName: machine.name)
             } else {
                 Rectangle().fill(Theme.line).frame(height: 1)
             }
@@ -926,7 +945,7 @@ private struct MachinePage: View {
             case .overview: Overview(model: model, machine: machine, mine: mine)
             case .sharing: model.editor.map { SharingTab(model: $0).padding(.horizontal, -40).padding(.top, -18) }
             case .resources: model.editor.map { MachineTab(model: $0).padding(.horizontal, -40).padding(.top, -18) }
-            case .displays: model.editor.map { DisplaysTab(model: $0, machine: true).padding(.horizontal, -40).padding(.top, -18) }
+            case .displays: model.editor.map { DisplaysTab(model: $0, openDefaults: { model.showSettings(.displays) }).padding(.horizontal, -40).padding(.top, -18) }
             case .snapshots: SnapshotsPage(model: model, machine: machine, mine: mine)
             }
         }
@@ -994,8 +1013,7 @@ private struct Overview: View {
                 VStack(alignment: .leading, spacing: 9) {
                     ScreenPreview(image: model.previews[machine.id], distro: machine.distro, dimmed: !mine)
                         .frame(width: 440, height: 275)
-                    Note(mine ? "Linux keeps running while you use the Mac."
-                         : model.previews[machine.id] == nil ? "Not started yet." : "As it looked when it last ran.")
+                    Note(mine ? "Linux is running." : model.previews[machine.id] == nil ? "No preview available." : "Last session")
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     if let s = model.editor, model.editable {
@@ -1003,8 +1021,8 @@ private struct Overview: View {
                         stat("Memory", "\(Int(s.memoryGB)) GB", " of \(s.maxMemoryGB) GB")
                         stat("Disk", Config.gigabytes(machine.diskUsedBytes), " used of \(s.diskGB) GB")
                         stat("Shared folders", shared)
-                        Button { model.tab = .sharing } label: {
-                            Label("Folders and Devices", systemImage: "folder")
+                        Button { model.showMachine(.sharing) } label: {
+                            Label("Sharing", systemImage: "folder")
                         }.ubutton(.secondary, .small)
                     } else {
                         stat("Disk", Config.gigabytes(machine.diskUsedBytes), " on the Mac")
@@ -1035,10 +1053,10 @@ private struct SnapshotsPage: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Snapshots").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                    Note(mine ? "Power off \(machine.name) to take or restore a snapshot." : "A snapshot saves the disk as it is, so you can return to it later.")
+                    Note(mine ? "Power off \(machine.name) to take or restore a snapshot." : "Save the current disk state for later recovery.")
                 }
                 Spacer()
-                Button { model.takeSnapshot() } label: { Label("Take a snapshot", systemImage: "camera") }
+                Button { model.takeSnapshot() } label: { Label("Take Snapshot", systemImage: "camera") }
                     .ubutton(.secondary).disabled(mine)
             }
             if model.snapshots.isEmpty {
@@ -1054,17 +1072,8 @@ private struct SnapshotsPage: View {
                         }
                     }
                 }
-                .frame(maxHeight: 290)
             }
             Spacer(minLength: 0)
-            Card {
-                CardRow(title: "Rename", note: "Changes the name in Underlay only.", first: true) {
-                    Button("Rename") { model.rename() }.ubutton(.secondary, .small)
-                }
-                CardRow(title: "Delete \(machine.name)", note: mine ? "Power it off first." : "Deletes its disk and snapshots from this Mac.") {
-                    Button { model.delete() } label: { Label("Delete", systemImage: "trash") }.ubutton(.careful, .small).disabled(mine)
-                }
-            }
         }
     }
 }
@@ -1084,29 +1093,27 @@ private struct AppSettings: View {
                     Text("All machines").font(.system(size: 13)).foregroundStyle(Theme.text2)
                 }
                 Spacer()
-                if let m = model.chosen, model.editable {
-                    Menu {
-                        Button("Sharing…") { model.pane = .machine; model.tab = .sharing }
-                        Button("Resources…") { model.pane = .machine; model.tab = .resources }
-                        Button("Displays…") { model.pane = .machine; model.tab = .displays }
-                    } label: {
-                        Label("Configure \(m.name)", systemImage: "slider.horizontal.3")
-                    }.frame(maxWidth: 250).lineLimit(1)
+                Button { model.showMachine() } label: {
+                    Label(model.chosen?.name ?? "Library", systemImage: "chevron.left")
+                        .lineLimit(1).truncationMode(.tail)
                 }
+                .ubutton(.secondary, .small).frame(maxWidth: 250, alignment: .trailing)
+                .keyboardShortcut(.cancelAction)
             }
             TabBar(titles: LibraryModel.SettingsTab.allCases.map(\.title), selection: Binding(
                 get: { model.settingsTab.rawValue },
                 set: { model.settingsTab = LibraryModel.SettingsTab(rawValue: $0) ?? .general }
             ))
-            RestartNote(model: settings)
+            if let running = model.running, running.id == settings.target.id {
+                RestartNote(model: settings, machineName: running.name)
+            }
             Group {
                 switch model.settingsTab {
                 case .general: GeneralTab(model: settings)
                 case .permissions:
-                    PermissionsTab(model: settings, openSharing: model.setup != nil ? nil : {
-                        model.select(settings.target.id)
-                        model.tab = .sharing
-                    })
+                    PermissionsTab(model: settings, machineName: model.editable ? model.chosen?.name : nil) {
+                        model.showMachine(.sharing)
+                    }
                 case .integrations: IntegrationsTab(model: settings)
                 case .displays: DisplaysTab(model: settings)
                 case .shortcuts: KeysTab(model: settings)

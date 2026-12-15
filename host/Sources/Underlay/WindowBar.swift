@@ -10,8 +10,8 @@ final class WindowBar: NSObject, NSToolbarDelegate {
             switch self {
             case .library: "Machine Library"
             case .sharing: "Sharing"
-            case .resources: "Machine Resources"
-            case .performance: "Toggle Performance Monitor"
+            case .resources: "Resources"
+            case .performance: "Toggle Frame Statistics"
             }
         }
 

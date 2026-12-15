@@ -40,6 +40,7 @@ enum Snapshots {
         }
         var steps: [(String, () -> Int)] = [
             shot("welcome") { model.stage([], selected: nil) },
+            shot("empty-settings") { model.showSettings(.general) },
             shot("new") {
                 model.stage([], selected: nil)
                 model.new(.fedora)
@@ -88,7 +89,7 @@ enum Snapshots {
                 model.stage(many, selected: many[0].id, guest: many[0].id, run: .running)
             },
         ]
-        for tab in [LibraryModel.Tab.sharing, .resources, .snapshots] {
+        for tab in [LibraryModel.Tab.sharing, .resources, .displays, .snapshots] {
             steps.append(shot("tab-\(tab.title.lowercased())") {
                 if tab == .sharing { model.stage(all, selected: "fedora") }
                 else { model.stage(all, selected: "fedora", guest: "fedora", run: .running) }
@@ -96,7 +97,7 @@ enum Snapshots {
             })
         }
         for tab in LibraryModel.SettingsTab.allCases {
-            let name = tab.title.lowercased()
+            let name = tab.title.lowercased().replacingOccurrences(of: " ", with: "-")
             steps.append(shot("settings-\(name)") {
                 model.stage(all, selected: "fedora", guest: "fedora", run: .running)
                 model.pane = .settings

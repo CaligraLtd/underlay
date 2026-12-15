@@ -105,3 +105,55 @@ import Testing
         #expect(ImageBuild.Found(path)?.arguments == args)
     }
 }
+
+@MainActor @Test func settingsReturnToTheSelectedMachineAndGuestActionsTargetTheGuest() {
+    let model = LibraryModel()
+    let active = Machine(id: "test-active", name: "Arch")
+    let other = Machine(id: "test-inactive", name: "Debian")
+    model.stage([active, other], selected: active.id, guest: active.id, run: .running)
+    model.staged = false
+    model.select(other.id)
+    model.tab = .displays
+    model.showSettings(.displays)
+    #expect(model.pane == .settings)
+    #expect(model.settingsTab == .displays)
+    #expect(model.selected == other.id)
+    #expect(model.settings?.target.id == active.id)
+    model.showMachine()
+    #expect(model.editor?.target.id == other.id)
+    #expect(model.tab == .displays)
+    model.showSettings(.permissions)
+    model.showMachine(.sharing)
+    #expect(model.editor?.target.id == other.id)
+    #expect(model.tab == .sharing)
+    model.showMachine(.resources, fromGuest: true)
+    #expect(model.editor?.target.id == active.id)
+    #expect(model.tab == .resources)
+}
+
+@MainActor @Test func settingsBeforeSetupDoNotSelectAMachineOrDiscardTheDraft() {
+    let model = LibraryModel()
+    model.stage([], selected: nil)
+    model.showSettings()
+    #expect(model.pane == .settings)
+    #expect(model.settings != nil)
+    #expect(model.current == nil && model.selected == nil && !model.editable)
+    model.showMachine()
+    model.new(.debian)
+    model.draft.name = "alice"
+    model.showSettings()
+    #expect(model.pane == .machine && model.asking && model.draft.name == "alice")
+}
+
+@MainActor @Test func restartNoteIdentifiesChangedSections() {
+    let model = SettingsModel(target: Machine(id: "test-sections", name: "Debian"))
+    model.booted = model.machine
+    model.booted?.cpus += 1
+    model.booted?.memoryMiB += 1024
+    model.booted?.openOnMac.toggle()
+    #expect(model.pendingSections == ["Resources", "Integrations"])
+    model.booted?.shares.append(SharedFolder(path: "/tmp/example", name: "example", readOnly: true))
+    #expect(model.pendingSections == ["Resources", "Sharing", "Integrations"])
+    model.booted = model.machine
+    #expect(model.pendingSections.isEmpty)
+}
