@@ -9,6 +9,8 @@ final class Control {
     // Serialise frames separately so a stuck writer cannot exclude stop.
     private let writer = NSLock()
     private var stopping = false
+    private var invalidated = false
+    private var serving = false
 
     private static var boots = 0
 
@@ -17,7 +19,6 @@ final class Control {
         Control.boots += 1
         path = (NSTemporaryDirectory() as NSString).appendingPathComponent("underlay-\(getpid())-\(Control.boots).sock")
         unlink(path)
-        listenFD = socket(AF_UNIX, SOCK_STREAM, 0)
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
@@ -29,30 +30,85 @@ final class Control {
             raw[bytes.count] = 0
         }
         let len = socklen_t(MemoryLayout<sockaddr_un>.size)
-        let ok = withUnsafePointer(to: &addr) {
+        listenFD = socket(AF_UNIX, SOCK_STREAM, 0)
+        let ok = listenFD >= 0 && fcntl(listenFD, F_SETFD, FD_CLOEXEC) == 0 &&
+            fcntl(listenFD, F_SETFL, O_NONBLOCK) == 0 && withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(listenFD, $0, len) == 0 && listen(listenFD, 1) == 0 }
         }
         if !ok {
-            throw NSError(domain: "Underlay", code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "listening on \(path): \(String(cString: strerror(errno)))"])
+            let error = errno
+            if listenFD >= 0 { close(listenFD); listenFD = -1 }
+            unlink(path)
+            throw NSError(domain: "Underlay", code: Int(error), userInfo: [NSLocalizedDescriptionKey: "listening on \(path): \(String(cString: strerror(error)))"])
         }
     }
 
-    deinit { unlink(path) }
+    deinit {
+        if listenFD >= 0 { close(listenFD) }
+        unlink(path)
+    }
+
+    /// The helper exited or failed to start. The reader owns both closes,
+    /// so invalidation can never race with reuse of a descriptor.
+    func invalidate() {
+        lock.lock()
+        defer { lock.unlock() }
+        invalidated = true
+        stopping = true
+        unlink(path)
+        if !serving, listenFD >= 0 {
+            close(listenFD)
+            listenFD = -1
+        }
+        if fd >= 0 { shutdown(fd, SHUT_RDWR) }
+    }
+
+    // Darwin may leave accept asleep across a close on another thread.
+    // Wait with a bounded poll only until the initial connection.
+    private func acceptHelper(peer: pid_t?) -> Int32 {
+        var p = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
+        while !lock.withLock({ invalidated }) {
+            let ready = poll(&p, 1, 100)
+            if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+            guard ready > 0 else { break }
+            let c = accept(listenFD, nil, nil)
+            if c < 0 && (errno == EAGAIN || errno == EINTR) { continue }
+            guard c >= 0 else { break }
+            if let peer, !matches(c, peer) {
+                close(c)
+                continue
+            }
+            if fcntl(c, F_SETFD, FD_CLOEXEC) == 0 && fcntl(c, F_SETFL, 0) == 0 { return c }
+            close(c)
+            break
+        }
+        return -1
+    }
 
     /// Accepts underlayd and reads until it goes away, on a thread of its own.
     /// `onOpen` runs on the main queue once underlayd is connected; `onFrame`
     /// gets each frame underlayd sends (kind and payload) on the reading
     /// thread.
-    func serve(onOpen: @escaping () -> Void = {}, onFrame: @escaping (UInt16, Data) -> Void = { _, _ in },
+    func serve(peer: pid_t? = nil, onOpen: @escaping () -> Void = {}, onFrame: @escaping (UInt16, Data) -> Void = { _, _ in },
                onClose: @escaping () -> Void) {
+        lock.lock()
+        guard !invalidated, !serving else { lock.unlock(); onClose(); return }
+        serving = true
+        lock.unlock()
         Thread.detachNewThread { [self] in
-            let c = accept(listenFD, nil, nil)
+            let c = acceptHelper(peer: peer)
+            lock.lock()
             close(listenFD)
+            listenFD = -1
             unlink(path)
-            guard c >= 0 else { onClose(); return }
+            guard c >= 0, !invalidated else {
+                if c >= 0 { close(c) }
+                lock.unlock()
+                onClose()
+                return
+            }
             var one: Int32 = 1
             setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
-            lock.lock()
             fd = c
             writeFrame(Proto.hello(), to: c, waitForSpace: false)
             if stopping {
@@ -90,6 +146,20 @@ final class Control {
             writer.unlock()
             onClose()
         }
+    }
+
+    /// Disk credentials may go only to the helper launched for this boot.
+    func connected(to pid: pid_t) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !stopping && fd >= 0 && matches(fd, pid)
+    }
+
+    private func matches(_ fd: Int32, _ pid: pid_t) -> Bool {
+        var peer: pid_t = 0
+        var size = socklen_t(MemoryLayout.size(ofValue: peer))
+        return getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &peer, &size) == 0 &&
+            size == MemoryLayout.size(ofValue: peer) && peer == pid
     }
 
     /// Remember a stop before accept. Once sent, the daemon no longer

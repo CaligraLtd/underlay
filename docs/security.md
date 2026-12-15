@@ -147,15 +147,23 @@ Mac's login keychain when the user chooses Touch ID. The first boot
 uses the freshly generated key once. Later starts require a successful
 LocalAuthentication biometric check in the app before it reads that
 key, or the disk passphrase. The biometric check is enforced by the app.
+Selecting **Use Disk Passphrase**, unavailable biometrics, or a missing
+key leads to recovery. Cancelling either prompt ends the boot. There
+are five unlock attempts per boot, including any rejected saved key.
+
 Forgetting the saved key affects every copy with the same volume UUID.
-The passphrase slot remains usable.
+The passphrase slot remains usable. Deleting a machine removes the saved
+key only after the last known copy in the library is gone. If another
+disk has unreadable metadata, Underlay keeps the key as a precaution.
+Backups outside the library still require the recovery passphrase.
 
 Only the installer and encrypted boots get a key port. The Mac listener
-checks that the Unix peer is the local VMM process. The bundled app
-answers only for the current volume, process and attempt. The host
+checks that the Unix peer is the local VMM process. The app checks the
+control socket peer against the process it launched before exchanging
+frames. It answers only for the current volume, process and attempt. The host
 supplies the kernel and initramfs. The guest agent cannot forward an
 unlock request over its desktop bridge. Disk messages are excluded from
-bridge tracing. Cancelling an unlock ends that boot.
+bridge tracing.
 
 The encrypted disk protects guest files at rest. The host remains
 trusted. VM settings, saved display previews, installer logs, shared

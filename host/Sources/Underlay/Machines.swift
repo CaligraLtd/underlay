@@ -298,26 +298,52 @@ enum Machines {
         m.id = freeID(m.name)
         m.created = Date()
         try fm.createDirectory(at: m.folder, withIntermediateDirectories: true)
-        if src.installed {
-            // copyItem clones on APFS.
-            do { try fm.copyItem(at: src.disk, to: m.disk) } catch {
-                try? fm.removeItem(at: m.folder)
-                throw error
-            }
+        do {
+            // The clone needs its boot arguments and volume UUID, too.
+            if src.installed { try fm.copyItem(at: src.disk, to: m.disk) }
+            try encoder.encode(m).write(to: file(m.id), options: .atomic)
+        } catch {
+            try? fm.removeItem(at: m.folder)
+            throw error
         }
-        save(m)
         return m
     }
 
-    /// Removes a machine and its disk for good. Not the running one.
+    /// The library has checked that this machine is off. Its settings
+    /// may still be cached if it was the last machine selected.
     static func delete(_ id: String) throws {
-        guard id != cached?.id else { return }
-        let volume = load(id)?.encryptedVolume
-        try fm.removeItem(at: root.appendingPathComponent(id))
-        if let volume, !all.contains(where: { $0.encryptedVolume == volume }) { DiskLock.forget(volume) }
+        guard kept else { return }
+        try remove(id, in: root) { volume in
+            do { try DiskLock.forget(volume) } catch {
+                Ask.failed("Disk deleted, but its saved key remains in Keychain", error)
+            }
+        }
+        if cached?.id == id { cached = nil }
         if UserDefaults.standard.string(forKey: "machine") == id {
             UserDefaults.standard.removeObject(forKey: "machine")
         }
+    }
+
+    /// APFS copies share their LUKS UUID and both key slots. If a
+    /// sibling's metadata is unreadable, keep the key to avoid lockout.
+    static func remove(_ id: String, in directory: URL, forget: (String) -> Void) throws {
+        func metadata(_ folder: URL) -> Machine? {
+            guard let data = try? Data(contentsOf: folder.appendingPathComponent("machine.json")) else { return nil }
+            return try? decoder.decode(Machine.self, from: data)
+        }
+        let folder = directory.appendingPathComponent(id)
+        let volume = metadata(folder)?.encryptedVolume
+        try fm.removeItem(at: folder)
+        guard let volume, let uuid = UUID(uuidString: volume),
+              let siblings = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else { return }
+        for sibling in siblings {
+            if let copy = metadata(sibling) {
+                if copy.encryptedVolume.flatMap(UUID.init(uuidString:)) == uuid { return }
+            } else if fm.fileExists(atPath: sibling.appendingPathComponent("disk.img").path) {
+                return
+            }
+        }
+        forget(volume)
     }
 
     /// An install from before machines: its disk and its settings become

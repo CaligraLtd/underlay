@@ -4,7 +4,7 @@ import XCTest
 @testable import Underlay
 
 final class ShutdownTests: XCTestCase {
-    private func connect(_ control: Control) -> Int32 {
+    private func connect(_ control: Control, hello: Bool = true) -> Int32 {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         XCTAssertGreaterThanOrEqual(fd, 0)
         var timeout = timeval(tv_sec: 1, tv_usec: 0)
@@ -18,7 +18,7 @@ final class ShutdownTests: XCTestCase {
             }
         }
         XCTAssertEqual(status, 0)
-        receive(Proto.hello(), from: fd)
+        if hello { receive(Proto.hello(), from: fd) }
         return fd
     }
 
@@ -28,15 +28,60 @@ final class ShutdownTests: XCTestCase {
         XCTAssertEqual(Data(bytes), expected)
     }
 
+    func testWrongProcessReceivesNoGreeting() throws {
+        let control = try Control()
+        let closed = expectation(description: "control closed")
+        control.serve(peer: getppid(), onOpen: { XCTFail("unexpected client accepted") },
+                      onFrame: { _, _ in XCTFail("unexpected frame") }, onClose: { closed.fulfill() })
+        let fd = connect(control, hello: false)
+        defer { close(fd) }
+        var byte: UInt8 = 0
+        XCTAssertEqual(recv(fd, &byte, 1, 0), 0)
+        XCTAssertFalse(control.connected(to: getpid()))
+        control.invalidate()
+        wait(for: [closed], timeout: 1)
+    }
+
+    func testStartupFailureBeforeServe() throws {
+        let control = try Control()
+        control.invalidate()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: control.path))
+        let closed = expectation(description: "control closed")
+        control.serve(peer: getpid(), onClose: { closed.fulfill() })
+        wait(for: [closed], timeout: 1)
+    }
+
+    func testInvalidatingAbandonedBootClosesListenerAndConnection() throws {
+        for connected in [false, true] {
+            let control = try Control()
+            let closed = expectation(description: "control reader released")
+            control.serve(peer: getpid(), onClose: { closed.fulfill() })
+            let fd = connected ? connect(control) : -1
+            defer { if fd >= 0 { close(fd) } }
+            control.invalidate()
+            control.invalidate()
+            wait(for: [closed], timeout: 1)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: control.path))
+            XCTAssertFalse(control.connected(to: getpid()))
+            if fd >= 0 {
+                var byte: UInt8 = 0
+                XCTAssertEqual(recv(fd, &byte, 1, 0), 0)
+            }
+        }
+    }
+
     func testStopBeforeAndAfterControlConnects() throws {
         for early in [true, false] {
             let control = try Control()
             let closed = expectation(description: "control closed")
             if early { control.requestStop() }
-            control.serve(onClose: { closed.fulfill() })
+            control.serve(peer: getpid(), onClose: { closed.fulfill() })
             let fd = connect(control)
             defer { close(fd) }
+            XCTAssertEqual(control.connected(to: getpid()), !early)
+            XCTAssertFalse(control.connected(to: getppid()))
             control.requestStop()
+            XCTAssertFalse(control.connected(to: getpid()))
             control.requestStop()
             control.send(Proto.wake())
             receive(Proto.stop(), from: fd)

@@ -9,6 +9,7 @@ import UserNotifications
 
 enum Bridge {
     /// Set by the app to the control socket's send.
+    static weak var current: Control?
     static var send: (Data) -> Void = { _ in }
 
     // A replacement agent can answer on the same VM control socket.
@@ -27,7 +28,7 @@ enum Bridge {
     }
 
     /// A bridge frame's payload, on the control socket's thread.
-    static func receive(_ payload: Data) {
+    static func receive(_ payload: Data, from control: Control) {
         guard let n = payload.first.map(Int.init), n > 0, payload.count >= 1 + n,
               let topic = String(data: payload.dropFirst().prefix(n), encoding: .utf8),
               let text = String(data: payload.dropFirst(1 + n), encoding: .utf8) else { return }
@@ -36,6 +37,7 @@ enum Bridge {
             NSLog("Underlay: bridge: %@ %@", topic, fields.joined(separator: " | "))
         }
         DispatchQueue.main.async {
+            guard control === current else { return }
             switch topic {
             case "shares-v1": ShareMounts.current?.receive(fields)
             case "setup-v1": setupReply?(fields)
@@ -44,7 +46,7 @@ enum Bridge {
                 Focus.shared.resend()
                 Media.shared.resend()
                 Touch.shared.resend()
-            case "disk": DiskLock.shared.asked(fields)
+            case "disk": DiskLock.shared.asked(fields, from: control)
             case "touch": Touch.shared.ask(fields)
             case "touch-cancel": Touch.shared.cancel(fields.first ?? "")
             case "notice": Notices.shared.show(fields)

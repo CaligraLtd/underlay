@@ -320,8 +320,12 @@ private struct DiskAccess: View {
                 Button("Forget Saved Key…") { confirming = true }
                     .confirmationDialog("Forget the key for this disk and its copies?", isPresented: $confirming) {
                         Button("Forget Key", role: .destructive) {
-                            DiskLock.forget(volume)
-                            saved = DiskLock.hasKey(volume)
+                            do {
+                                try DiskLock.forget(volume)
+                                saved = false
+                            } catch {
+                                Ask.failed("Couldn’t remove the saved disk key", error)
+                            }
                         }
                     } message: {
                         Text("You’ll need the disk passphrase at the next start. Make sure you have it before continuing.")

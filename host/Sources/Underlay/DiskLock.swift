@@ -31,19 +31,101 @@ struct DiskCreation {
     }
 }
 
+/// One boot, one outstanding challenge. Ending this session invalidates
+/// both a delayed biometric callback and an already open recovery dialog.
+final class DiskUnlock {
+    enum Authentication {
+        case approved, recover, cancel
+
+        static func outcome(success: Bool, error: LAError.Code?) -> Self {
+            switch error {
+            case .userCancel, .appCancel, .systemCancel: return .cancel
+            case nil where success: return .approved
+            default: return .recover
+            }
+        }
+    }
+    private let volume: String
+    private var firstKey: Data?
+    private var next = 1
+    private var pending: Int?
+    private var prompted = false
+    private let hasKey: () -> Bool
+    private let authenticate: (@escaping (Authentication) -> Void) -> Void
+    private let readKey: () -> Data?
+    private let recover: (Bool, Int) -> Data?
+    private let reply: (String, Data?) -> Void
+
+    init(volume: String, firstKey: Data? = nil, hasKey: @escaping () -> Bool,
+         authenticate: @escaping (@escaping (Authentication) -> Void) -> Void,
+         readKey: @escaping () -> Data?, recover: @escaping (Bool, Int) -> Data?,
+         reply: @escaping (String, Data?) -> Void) {
+        self.volume = volume
+        self.firstKey = firstKey
+        self.hasKey = hasKey
+        self.authenticate = authenticate
+        self.readKey = readKey
+        self.recover = recover
+        self.reply = reply
+    }
+
+    func end() {
+        firstKey = nil
+        pending = nil
+        next = 0
+    }
+
+    func ask(_ fields: [String], active: @escaping () -> Bool) {
+        guard fields.count == 4, let id = UInt32(fields[0]), id > 0,
+              fields[1] == "unlock", fields[2] == volume,
+              let attempt = Int(fields[3]), (1...5).contains(attempt),
+              attempt == next, pending == nil, active() else { return }
+        pending = attempt
+        func answer(_ data: Data?) {
+            guard pending == attempt, active() else { return }
+            pending = nil
+            next = data == nil ? 0 : attempt + 1
+            reply(fields[0], data)
+        }
+        if let key = firstKey {
+            firstKey = nil
+            answer(key)
+            return
+        }
+        let finish: (Authentication) -> Void = { [weak self] result in
+            guard let self, self.pending == attempt, active() else { return }
+            if result == .cancel {
+                answer(nil)
+            } else if result == .approved, let key = self.readKey(), key.count == 64 {
+                answer(key)
+            } else {
+                let pass = self.recover(self.prompted, 6 - attempt)
+                self.prompted = true
+                answer(pass)
+            }
+        }
+        if attempt == 1 && hasKey() {
+            authenticate(finish)
+        } else {
+            finish(.recover)
+        }
+    }
+}
+
 final class DiskLock {
     static let shared = DiskLock()
     private weak var process: Process?
     private var firstBoot: (volume: String, key: Data)?
-    private var nextAttempt = 1
-    private var prompted = false
+    private var session: DiskUnlock?
+    private var context: LAContext?
+    private weak var dialog: NSWindow?
     private static let service = "io.github.seg6.underlay.disk"
 
     private static func query(_ volume: String) -> [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: volume]
     }
 
-    static func key(for volume: String) -> Data? {
+    private static func key(for volume: String) -> Data? {
         var q = query(volume)
         q[kSecReturnData] = true
         q[kSecMatchLimit] = kSecMatchLimitOne
@@ -60,8 +142,11 @@ final class DiskLock {
         SecItemCopyMatching(query(volume) as CFDictionary, nil) == errSecSuccess
     }
 
-    static func forget(_ volume: String) {
-        SecItemDelete(query(volume) as CFDictionary)
+    static func forget(_ volume: String) throws {
+        let status = SecItemDelete(query(volume) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
     }
 
     func created(_ creation: DiskCreation) {
@@ -79,67 +164,71 @@ final class DiskLock {
     }
 
     func begin(_ vm: Process?) {
+        session?.end()
+        session = nil
+        context?.invalidate()
+        context = nil
+        if let dialog, NSApp.modalWindow === dialog { NSApp.abortModal() }
         process = vm
-        nextAttempt = 1
-        prompted = false
-        if vm == nil { firstBoot = nil }
-    }
-
-    func asked(_ fields: [String]) {
-        guard fields.count == 4, let vm = process, vm.isRunning,
-              let volume = Machines.current.encryptedVolume, fields[2] == volume,
-              fields[1] == "unlock", let attempt = Int(fields[3]),
-              attempt == nextAttempt, attempt <= 5 else { return }
-        nextAttempt += 1
-        let answer = { [weak self] (data: Data?) in
-            guard self?.process === vm, vm.isRunning else { return }
+        defer { firstBoot = nil }
+        guard vm != nil, let volume = Machines.current.encryptedVolume else { return }
+        session = DiskUnlock(
+            volume: volume, firstKey: firstBoot?.volume == volume ? firstBoot?.key : nil,
+            hasKey: { DiskLock.hasKey(volume) },
+            authenticate: { [weak self] done in self?.touch(done) },
+            readKey: { DiskLock.key(for: volume) },
+            recover: { [weak self] again, remaining in self?.passphrase(again: again, remaining: remaining) }
+        ) { id, data in
             let keys = data.map { [$0.map { String(format: "%02x", $0) }.joined()] } ?? []
-            Bridge.post("disk-keys", [fields[0]] + keys)
-        }
-        if attempt == 1, let first = firstBoot, first.volume == volume {
-            firstBoot = nil
-            answer(first.key)
-            return
-        }
-        let prompt = { [weak self] in
-            guard let self, process === vm, vm.isRunning else { return }
-            let pass = passphrase(again: prompted)
-            prompted = true
-            answer(pass)
-        }
-        if attempt == 1, DiskLock.hasKey(volume) {
-            touch { [weak self] ok in
-                guard self?.process === vm, vm.isRunning else { return }
-                if ok, let key = DiskLock.key(for: volume) { answer(key) } else { prompt() }
-            }
-        } else {
-            prompt()
+            Bridge.post("disk-keys", [id] + keys)
         }
     }
 
-    /// A finger, for the keychain's key. No sensor, none enrolled, or the
-    /// prompt dismissed: no.
-    private func touch(_ done: @escaping (Bool) -> Void) {
+    func asked(_ fields: [String], from control: Control) {
+        guard let vm = process else { return }
+        session?.ask(fields) { [weak self] in
+            self?.process === vm && vm.isRunning && Bridge.current === control &&
+                control.connected(to: vm.processIdentifier)
+        }
+    }
+
+    private func touch(_ done: @escaping (DiskUnlock.Authentication) -> Void) {
         let context = LAContext()
-        context.localizedFallbackTitle = ""
-        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return done(false) }
+        context.localizedFallbackTitle = "Use Disk Passphrase"
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return done(.recover) }
+        self.context = context
         NSApp.activate(ignoringOtherApps: true)
-        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "unlock Linux's disk") { ok, _ in
-            DispatchQueue.main.async { done(ok) }
+        context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "unlock the Linux disk") { [weak self] ok, error in
+            DispatchQueue.main.async {
+                guard let self, self.context === context else { return }
+                self.context = nil
+                done(.outcome(success: ok, error: (error as? LAError)?.code))
+            }
         }
     }
 
-    private func passphrase(again: Bool) -> Data? {
+    private func passphrase(again: Bool, remaining: Int) -> Data? {
         let alert = NSAlert()
         alert.messageText = again ? "Wrong passphrase" : "The disk is locked"
-        alert.informativeText = "Enter the passphrase for this machine's disk."
-        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        alert.informativeText = "Enter the disk passphrase for “\(Machines.current.name)”. " +
+            (remaining == 1 ? "Last attempt before this machine shuts down." : "\(remaining) attempts remaining.")
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
         alert.accessoryView = field
-        alert.addButton(withTitle: "Unlock")
+        let unlock = alert.addButton(withTitle: "Unlock")
+        unlock.isEnabled = false
         alert.addButton(withTitle: "Cancel")
+        let observer = NotificationCenter.default.addObserver(forName: NSControl.textDidChangeNotification, object: field, queue: nil) { _ in
+            unlock.isEnabled = !field.stringValue.isEmpty && field.stringValue.utf8.count <= 1024
+        }
+        defer {
+            NotificationCenter.default.removeObserver(observer)
+            field.stringValue = ""
+            dialog = nil
+        }
         alert.window.initialFirstResponder = field
+        dialog = alert.window
         NSApp.activate(ignoringOtherApps: true)
-        guard alert.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty else { return nil }
+        guard alert.runModal() == .alertFirstButtonReturn, unlock.isEnabled else { return nil }
         return Data(field.stringValue.utf8)
     }
 }
