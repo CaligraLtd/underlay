@@ -9,6 +9,7 @@
 //   library | settings | linux | mac | suspend | restart | stop | keys | edge
 //   type CODE...            tap Linux key codes in the guest (e.g. 28 for Enter)
 //   copy WORD | pasted WORD  test the private pasteboard in background mode
+//   share ro|rw|off|retry   exercise a single UNDERLAY_TEST_SHARE fixture
 //   state                   how the guest and its set-up are, in the log
 //   blink [fix]             the guest's windows away for three seconds
 //   shot FILE               a picture of the main screen (screencapture)
@@ -84,8 +85,27 @@ final class Remote {
             guard let board = app.clipboard.testBoard else { return }
             app.clipboard.leaving()
             NSLog("Underlay: pasteboard matches %d", board.string(forType: .string) == w[1] ? 1 : 0)
+        case "share" where w.count == 2:
+            // No host paths from the FIFO. The harness must opt into an
+            // isolated support directory and supply the fixture at launch.
+            let env = ProcessInfo.processInfo.environment
+            guard app.options.background, env["UNDERLAY_SUPPORT"] != nil,
+                  let path = env["UNDERLAY_TEST_SHARE"], path.hasPrefix("/"),
+                  let settings = app.library?.model.settings, let live = settings.liveShares else { break }
+            let name = "fixture"
+            guard settings.shares.allSatisfy({ $0.path == path && $0.name == name }) else { break }
+            switch w[1] {
+            case "ro", "rw": settings.shares = [SharedFolder(path: path, name: name, readOnly: w[1] == "ro")]
+            case "off": settings.shares = []
+            case "retry": live.retry(name)
+            default: break
+            }
         case "state":
             let m = app.library?.model
+            if let live = m?.settings?.liveShares, ProcessInfo.processInfo.environment["UNDERLAY_TEST_SHARE"] != nil {
+                let mode = live.effective.first.map { $0.readOnly ? "ro" : "rw" } ?? "off"
+                NSLog("Underlay: share %@ pending %d retry %d", mode, live.pending != nil ? 1 : 0, live.canRetry("fixture") ? 1 : 0)
+            }
             NSLog("Underlay: state: run %@, setup %@, boot %@, tip %d", String(describing: app.guestState.run),
                   String(describing: m?.setup?.phase), m?.setup?.boot.rawValue ?? "-", m?.tip == true ? 1 : 0)
         case "linux": app.goToLinux()
