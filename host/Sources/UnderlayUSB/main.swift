@@ -3,7 +3,7 @@
 // devices, until the program ends or the device is unplugged.
 //
 //   underlay-usb list
-//   sudo underlay-usb attach --socket PATH VENDOR:PRODUCT@LOCATION
+//   sudo underlay-usb attach --socket PATH --pid PID VENDOR:PRODUCT@LOCATION-ENTRY
 //
 // The guest's kernel has a virtual USB host controller (vhci_hcd), and the
 // device reaches it as USB/IP over the socket underlayd made with --usb
@@ -20,15 +20,10 @@ func say(_ message: String) {
     FileHandle.standardError.write(Data("underlay-usb: \(message)\n".utf8))
 }
 
-func hex(_ value: Int, _ digits: Int) -> String {
-    let text = String(value, radix: 16)
-    return String(repeating: "0", count: max(0, digits - text.count)) + text
-}
-
 func usage() -> Never {
     print("""
     usage: underlay-usb list
-           sudo underlay-usb attach --socket PATH VENDOR:PRODUCT@LOCATION
+           sudo underlay-usb attach --socket PATH --pid PID VENDOR:PRODUCT@LOCATION-ENTRY
 
     list shows the Mac's USB devices. attach gives one to the running Linux
     machine until the program is stopped (Control-C) or the device is
@@ -37,7 +32,7 @@ func usage() -> Never {
     exit(2)
 }
 
-func connect(to path: String, owner: uid_t) -> Int32 {
+func connect(to path: String, owner: uid_t, pid: pid_t) -> Int32 {
     let fd = socket(AF_UNIX, SOCK_STREAM, 0)
     var address = sockaddr_un()
     address.sun_family = sa_family_t(AF_UNIX)
@@ -47,10 +42,8 @@ func connect(to path: String, owner: uid_t) -> Int32 {
     let length = socklen_t(MemoryLayout<sockaddr_un>.size)
     let result = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.connect(fd, $0, length) } }
     guard result == 0 else { fail("\(path): \(String(cString: strerror(errno))). Is the machine running, and started with --usb?") }
-    var uid: uid_t = 0
-    var gid: gid_t = 0
-    guard getpeereid(fd, &uid, &gid) == 0, uid == owner else {
-        fail("The socket does not belong to the user running sudo.")
+    guard USBSession.matches(fd, owner: owner, pid: pid) else {
+        fail("The socket does not belong to the selected machine. Copy a new command from Sharing.")
     }
     var timeout = timeval(tv_sec: 8, tv_usec: 0)
     for option in [SO_RCVTIMEO, SO_SNDTIMEO] {
@@ -65,26 +58,23 @@ var arguments = Array(CommandLine.arguments.dropFirst())
 guard let verb = arguments.first else { usage() }
 arguments.removeFirst()
 
-func identifier(_ d: Found) -> String {
-    "\(hex(d.vendor, 4)):\(hex(d.product, 4))@\(hex(Int(d.location), 8))"
-}
-
 switch verb {
 case "list":
     for d in Found.all() {
-        print("\(identifier(d))  \(d.name)")
+        print("\(d.identifier)  \(d.name)")
     }
 case "attach":
-    guard arguments.count == 3, arguments[0] == "--socket" else { usage() }
+    guard arguments.count == 5, arguments[0] == "--socket", arguments[2] == "--pid",
+          let pid = pid_t(arguments[3]), pid > 0 else { usage() }
     let path = arguments[1]
-    let matches = Found.all().filter { identifier($0) == arguments[2].lowercased() }
-    guard matches.count == 1, let found = matches.first else { fail("Select one external device from underlay-usb list.") }
+    let matches = Found.all().filter { $0.identifier == arguments[4].lowercased() }
+    guard matches.count == 1, let found = matches.first else { fail("Device missing or reconnected. Refresh devices and copy a new command.") }
     guard getuid() == 0, let uid = uid_t(ProcessInfo.processInfo.environment["SUDO_UID"] ?? ""),
           uid != 0, let user = getpwuid(uid) else { fail("Run attach with sudo from your Mac account.") }
     let gid = user.pointee.pw_gid
     let login = String(cString: user.pointee.pw_name)
     signal(SIGPIPE, SIG_IGN)
-    let fd = connect(to: path, owner: uid)
+    let fd = connect(to: path, owner: uid, pid: pid)
     var offer = [UInt8]("ULU1".utf8)
     for value in [found.linuxSpeed, UInt32(1) << 16 | 1] {
         offer += [UInt8(value >> 24), UInt8(value >> 16 & 0xff), UInt8(value >> 8 & 0xff), UInt8(value & 0xff)]
@@ -106,18 +96,26 @@ case "attach":
         fail("Cannot configure the USB connection.")
     }
     let queue = DispatchQueue(label: "underlay-usb.device")
-    let device: Device
+    var device: Device?
+    let session = USBSession(socket: fd, queue: queue) {
+        device?.close()
+        exit(0)
+    }
     do {
-        device = try Device(found, queue: queue) {
-            say("\(found.name) was unplugged")
-            exit(0)
+        try queue.sync {
+            device = try Device(found, queue: queue) {
+                say("\(found.name) was unplugged")
+                session.stop()
+            }
         }
     } catch {
         fail("\(found.name): \(error.localizedDescription)")
     }
+    guard let device else { fail("Could not capture USB device.") }
     // Retain the already-open device handle only. Process USB/IP requests
     // under the invoking account, including its supplementary groups.
     guard initgroups(login, Int32(bitPattern: gid)) == 0, setgid(gid) == 0, setuid(uid) == 0, getuid() == uid, geteuid() == uid else {
+        device.close()
         fail("Cannot drop administrator privileges.")
     }
     say("Connecting \(found.name) to Linux. Press Control-C to release it.")
@@ -125,17 +123,9 @@ case "attach":
     // Either way out gives the device back to macOS.
     signal(SIGINT, SIG_IGN)
     signal(SIGTERM, SIG_IGN)
-    let stop: () -> Void = {
-        // Wake a blocked read or write, even if the guest stopped responding.
-        shutdown(fd, SHUT_RDWR)
-        queue.async {
-            device.close()
-            exit(0)
-        }
-    }
     let sources = [SIGINT, SIGTERM].map { number -> DispatchSourceSignal in
         let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-        source.setEventHandler(handler: stop)
+        source.setEventHandler(handler: session.stop)
         source.resume()
         return source
     }
@@ -143,7 +133,7 @@ case "attach":
     Thread.detachNewThread {
         server.run()
         say("Linux let go of \(found.name)")
-        stop()
+        session.stop()
     }
     withExtendedLifetime(sources) { dispatchMain() }
 default:

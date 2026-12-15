@@ -9,16 +9,16 @@ struct USBChoice: Identifiable {
     init?(_ line: Substring) {
         let fields = line.split(separator: " ", maxSplits: 1)
         guard fields.count == 2,
-              fields[0].wholeMatch(of: #/[0-9a-f]{4}:[0-9a-f]{4}@[0-9a-f]{8}/#) != nil else { return nil }
+              fields[0].wholeMatch(of: #/[0-9a-f]{4}:[0-9a-f]{4}@[0-9a-f]{8}-[0-9a-f]{16}/#) != nil else { return nil }
         id = String(fields[0])
         name = String(fields[1]).trimmingCharacters(in: .whitespaces)
     }
 
-    func command(helper: URL, socket: URL) -> String {
+    func command(helper: URL, socket: URL, pid: pid_t) -> String {
         func quote(_ path: String) -> String {
             "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
         }
-        return "sudo " + quote(helper.path) + " attach --socket " + quote(socket.path) + " " + id
+        return "sudo " + quote(helper.path) + " attach --socket " + quote(socket.path) + " --pid \(pid) " + id
     }
 
     static func scan() throws -> [USBChoice] {
@@ -58,8 +58,12 @@ struct USBSection: View {
                         }
                         Spacer()
                         Button(copied == device.id ? "Copied" : "Copy Attach Command") {
+                            guard socket == Bundled.usbSocket, let process = Bundled.usbProcess, process.isRunning else {
+                                failure = "The machine stopped. Start it again before sharing a device."
+                                return
+                            }
                             NSPasteboard.general.clearContents()
-                            if NSPasteboard.general.setString(device.command(helper: Bundled.usbHelper, socket: socket), forType: .string) {
+                            if NSPasteboard.general.setString(device.command(helper: Bundled.usbHelper, socket: socket, pid: process.processIdentifier), forType: .string) {
                                 copied = device.id
                             }
                         }
@@ -72,7 +76,8 @@ struct USBSection: View {
                     Task {
                         defer { scanning = false }
                         do {
-                            choices = try await Task.detached { try USBChoice.scan() }.value
+                            let devices = try await Task.detached { try USBChoice.scan() }.value
+                            if socket == Bundled.usbSocket { choices = devices }
                         } catch {
                             choices = nil
                             failure = "Couldn’t list USB devices. " + error.localizedDescription
@@ -90,6 +95,10 @@ struct USBSection: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
-        .id(socket)
+        .onChange(of: socket) {
+            choices = nil
+            copied = nil
+            failure = nil
+        }
     }
 }

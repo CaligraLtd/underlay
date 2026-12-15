@@ -32,6 +32,7 @@ enum Bundled {
     static var gvproxy: URL { contents.appendingPathComponent("Helpers/gvproxy") }
     // A copied USB command must not work after switching machines.
     private(set) static var usbSocket: URL?
+    static weak var usbProcess: Process?
     static var usbHelper: URL { contents.appendingPathComponent("Helpers/underlay-usb") }
     static var command: URL { contents.appendingPathComponent("Helpers/underlay") }
     static var icd: URL { contents.appendingPathComponent("Resources/vulkan/kosmickrisp_icd.json") }
@@ -252,6 +253,7 @@ enum Bundled {
         args += ["--exec", dir.appendingPathComponent("exec.sock").path]
         let socket = dir.appendingPathComponent("usb-" + UUID().uuidString.prefix(12))
         // Preserve the existing boot path even under a long custom TMPDIR.
+        usbProcess = nil
         usbSocket = socket.path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) ? socket : nil
         if let usbSocket { args += ["--usb", usbSocket.path] }
         let camera = dir.appendingPathComponent("cam-" + UUID().uuidString.prefix(12))

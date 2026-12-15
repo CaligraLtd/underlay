@@ -22,7 +22,13 @@ struct Found {
     var product: Int
     var name: String
     var location: UInt32
+    var registryID: UInt64
     let linuxSpeed: UInt32
+
+    // A replacement on the same port has a different registry entry.
+    var identifier: String {
+        String(format: "%04x:%04x@%08x-%016llx", vendor, product, location, registryID)
+    }
 
     /// USBSpeed follows tIOUSBHostConnectionSpeed, the xHCI speed IDs.
     /// Linux swaps full and low and reserves 4 for wireless.
@@ -48,14 +54,16 @@ struct Found {
             }
             let name = IORegistryEntryCreateCFProperty(service, "USB Product Name" as CFString, nil, 0)?.takeRetainedValue() as? String
             // Hubs stay the Mac's: the devices behind one are given singly.
-            guard number("bDeviceClass") != 9, number("Built-In") == 0, number("locationID") != 0,
+            var registryID: UInt64 = 0
+            guard IORegistryEntryGetRegistryEntryID(service, &registryID) == KERN_SUCCESS, registryID != 0,
+                  number("bDeviceClass") != 9, number("Built-In") == 0, number("locationID") != 0,
                   let speed = linuxSpeed(for: number("USBSpeed")) else {
                 IOObjectRelease(service)
                 continue
             }
             found.append(Found(service: service, vendor: number("idVendor"), product: number("idProduct"),
                                name: name?.components(separatedBy: .controlCharacters).joined() ?? "USB device", location: UInt32(truncatingIfNeeded: number("locationID")),
-                               linuxSpeed: speed))
+                               registryID: registryID, linuxSpeed: speed))
         }
         return found.sorted { $0.location < $1.location }
     }

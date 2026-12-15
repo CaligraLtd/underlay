@@ -13,7 +13,8 @@ Mac Terminal. The command uses `sudo` to capture that one device. The helper
 stays in the foreground. In Linux, check `lsusb` or `journalctl -k` for
 enumeration. Eject any guest volumes, then press Control-C in Mac Terminal to
 return the device to macOS. Unplugging or stopping the VM also ends the
-connection. Copy a fresh command after starting another session.
+connection. Refresh the device list and copy a fresh command after
+reconnecting a device or starting another session.
 
 The helper supports control, bulk and interrupt transfers. A USB serial
 adapter with a matching Linux driver is a useful first test. Isochronous
@@ -48,12 +49,13 @@ vsock port 1104, loads VHCI on demand and delegates the stream to the kernel.
 No USB/IP TCP listener, persistent administrator service or new app entitlement
 is required.
 
-This version requires an exact device and socket, checks the socket peer's
-user, waits for kernel enumeration and requires exclusive capture. The helper
+The command identifies the USB registry entry and the running VM process.
+The helper checks the socket peer’s user and process ID, waits for kernel
+enumeration and requires exclusive capture. The helper
 drops privileges before decoding guest transfers. It bounds pending transfers
 and buffers, checks control packet lengths and rejects invalid endpoints.
-The peer check establishes an account, not the identity of a particular
-process. Treat processes running as your Mac user as trusted.
+Review the command before running it. Treat processes running as your Mac
+user as trusted.
 
 Run `swift test --package-path host` and `cargo test -p underlay-proto usb`.
 On Linux run `cargo test -p underlay-agent usb`. On a Mac with a cached

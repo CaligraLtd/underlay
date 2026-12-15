@@ -536,6 +536,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         do { try p.run() } catch { return startupFailed(error) }
         vm = p
+        Bundled.usbProcess = options.bundled ? p : nil
         connectControl(to: p.processIdentifier)
         DiskLock.shared.begin(options.bundled && Machines.current.encryptedVolume != nil ? p : nil)
         if options.bundled, let index = arguments.firstIndex(of: "--webcam"), arguments.indices.contains(index + 1) {
