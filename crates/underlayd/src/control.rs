@@ -143,7 +143,14 @@ impl Control {
                             p.shown(scanout, generation, seq, host_time_ns, period_ns);
                         }
                     }
-                    Frame::Displays(states) => displays.update(&states),
+                    Frame::Displays(states) => {
+                        if let Some(p) = presents {
+                            for state in &states {
+                                p.output_changed(state.scanout, state.enabled);
+                            }
+                        }
+                        displays.update(&states);
+                    }
                     Frame::Wake => agent.set_time(),
                     Frame::Notch(n) => agent.notch(n),
                     Frame::Power(p) => agent.power(p),

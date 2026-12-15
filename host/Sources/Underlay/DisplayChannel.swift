@@ -10,6 +10,19 @@ import ImageIO
 import QuartzCore
 import UniformTypeIdentifiers
 
+/// A compositor can leave its cursor unchanged across window recreation.
+/// Preserve the original move time so restoring an idle output does not
+/// take pointer ownership away from another display.
+struct ScanoutCursor {
+    var shape: (image: CGImage, hot: CGPoint)?
+    var position: (x: Int32, y: Int32, moved: Date)?
+
+    func restore(on overlay: CursorOverlay) {
+        if let position { overlay.move(x: position.x, y: position.y, at: position.moved) }
+        overlay.set(image: shape)
+    }
+}
+
 final class DisplayChannel {
     let name: String
     private let port: mach_port_t
@@ -19,7 +32,7 @@ final class DisplayChannel {
     private var shown: [UInt32: (surface: IOSurface, flush: UInt64)] = [:]
     private var bootStart: UInt64 = 0
     private var sizes: [UInt32: (width: Int, height: Int)] = [:]
-    private var cursors: [UInt32: CGImage] = [:]
+    private var cursors: [UInt32: ScanoutCursor] = [:]
     /// Where each scanout is shown, set from the main thread before frames come.
     private let layersLock = NSLock()
     private var layers: [UInt32: (tiles: Tiles, pacer: Pacer?, overlay: CursorOverlay?)] = [:]
@@ -54,6 +67,7 @@ final class DisplayChannel {
                 layer(id)?.tiles.clear()
                 layer(id)?.pacer?.newSurfaces()
             }
+            for id in cursors.keys { hideCursor(id) }
             scanouts.removeAll()
             shown.removeAll()
             sizes.removeAll()
@@ -65,10 +79,11 @@ final class DisplayChannel {
         layersLock.lock()
         layers[scanout] = tiles.map { ($0, pacer, overlay) }
         layersLock.unlock()
-        // A window opened after its scanout's surfaces came still needs the
-        // scanout's size.
+        // Display messages can arrive while a window is being recreated.
+        // Only the most recently attached window should receive a replay.
         queue.async { [self] in
-            if let tiles, let size = sizes[scanout] {
+            guard let tiles, layer(scanout)?.tiles === tiles else { return }
+            if let size = sizes[scanout] {
                 tiles.configure(width: size.width, height: size.height)
                 overlay?.set(scanoutSize: CGSize(width: size.width, height: size.height))
                 if let ring = scanouts[scanout], let frame = shown[scanout]?.surface,
@@ -77,7 +92,24 @@ final class DisplayChannel {
                                damage: CGRect(x: 0, y: 0, width: size.width, height: size.height))
                 }
             }
+            if let overlay, let cursor = cursors[scanout] {
+                cursor.restore(on: overlay)
+                notifyCursor(scanout, cursor.shape)
+            }
         }
+    }
+
+    private func notifyCursor(_ scanout: UInt32, _ cursor: (image: CGImage, hot: CGPoint)?) {
+        guard let target = layer(scanout)?.tiles else { return }
+        DispatchQueue.main.async { [weak self, weak target] in
+            guard let self, let target, self.layer(scanout)?.tiles === target else { return }
+            self.onCursor?(scanout, cursor)
+        }
+    }
+
+    private func hideCursor(_ scanout: UInt32) {
+        overlay(scanout)?.set(image: nil)
+        notifyCursor(scanout, nil)
     }
 
     private func layer(_ scanout: UInt32) -> (tiles: Tiles, pacer: Pacer?)? {
@@ -116,7 +148,9 @@ final class DisplayChannel {
                 }
             }
             for (scanout, cursor) in cursors {
-                write(cursor, to: dir.appendingPathComponent("cursor-\(scanout).png"))
+                if let shape = cursor.shape {
+                    write(shape.image, to: dir.appendingPathComponent("cursor-\(scanout).png"))
+                }
             }
         }
     }
@@ -222,7 +256,8 @@ final class DisplayChannel {
             sizes[scanout] = nil
             shown[scanout] = nil
             cursors[scanout] = nil
-            overlay(scanout)?.set(image: nil)
+            hideCursor(scanout)
+            layer(scanout)?.pacer?.newSurfaces()
             layer(scanout)?.tiles.clear()
         case Proto.cursor:
             let scanout = u32(buf, 24), width = Int(u32(buf, 28)), height = Int(u32(buf, 32))
@@ -238,13 +273,15 @@ final class DisplayChannel {
                                    provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) {
                 cursor = (image, hot)
             }
-            cursors[scanout] = cursor?.image
+            cursors[scanout, default: ScanoutCursor()].shape = cursor
             overlay(scanout)?.set(image: cursor)
-            DispatchQueue.main.async { [weak self] in self?.onCursor?(scanout, cursor) }
+            notifyCursor(scanout, cursor)
         case Proto.cursorMove:
             let scanout = u32(buf, 24)
             let x = buf.loadUnaligned(fromByteOffset: 28, as: Int32.self), y = buf.loadUnaligned(fromByteOffset: 32, as: Int32.self)
-            overlay(scanout)?.move(x: x, y: y)
+            let moved = Date()
+            cursors[scanout, default: ScanoutCursor()].position = (x, y, moved)
+            overlay(scanout)?.move(x: x, y: y, at: moved)
             if trace.isOn { trace.cursor(scanout: scanout, recvNs: received, appliedNs: uptimeNs()) }
         default:
             NSLog("display channel: unknown message %d", h.msgh_id)

@@ -129,6 +129,8 @@ def exercise(vm, conn, work, args, proxy, lan):
         else:
             raise RuntimeError(f"Overlapping display changes failed at step {i + 1}: {result}")
         print(result, flush=True)
+    from display_hotplug import check_hotplug
+    check_hotplug(conn, guest, display)
     if args.nested:
         guest("test -c /dev/kvm; test -r /dev/kvm; test -w /dev/kvm")
         print("Guest KVM present", flush=True)

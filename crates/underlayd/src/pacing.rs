@@ -86,6 +86,9 @@ struct Pending {
 struct Scanout {
     generation: Option<u32>,
     last_shown: u64,
+    /// Host changes do not always recreate the guest's surface ring.
+    changed_ns: u64,
+    disconnected: bool,
     pending: Option<Pending>,
     /// A recent vsync and the refresh period, in ns.
     vsync: Option<(u64, u64)>,
@@ -164,7 +167,7 @@ impl Presents {
         };
         // The control thread can receive a report between sending the
         // Mach message and registering the fence on the GPU thread.
-        if seq <= s.last_shown {
+        if s.disconnected || seq <= s.last_shown {
             return false;
         }
         let pending = match s.vsync {
@@ -196,7 +199,7 @@ impl Presents {
         let Some(s) = scanouts.get_mut(scanout as usize) else {
             return;
         };
-        if s.generation != Some(generation) || seq <= s.last_shown {
+        if s.disconnected || vsync_ns < s.changed_ns || s.generation != Some(generation) || seq <= s.last_shown {
             return;
         }
         s.last_shown = seq;
@@ -213,6 +216,23 @@ impl Presents {
         }
     }
 
+    /// The app changed the monitor or its mode. Do not wait for a guest
+    /// modeset: a mirrored output may still be flushing to a closed window,
+    /// and a refresh-only change can keep the same generation indefinitely.
+    pub fn output_changed(&self, scanout: u32, enabled: bool) {
+        let mut guard = self.scanouts.lock().unwrap();
+        if let Some(s) = guard.0.get_mut(scanout as usize) {
+            s.disconnected = !enabled;
+            s.changed_ns = now_ns();
+            s.vsync = None;
+            if let Some(pending) = s.pending.take() {
+                s.last_shown = s.last_shown.max(pending.seq);
+                s.released = (s.changed_ns, RELEASED_UNSHOWN);
+                self.release(scanout);
+            }
+        }
+    }
+
     /// Replacing the surface ring restarts sequence numbers. Release any
     /// held flush and forget both the old clock and outstanding reports.
     pub fn reset(&self, scanout: u32, generation: Option<u32>) {
@@ -221,6 +241,8 @@ impl Presents {
             let pending = s.pending.is_some();
             *s = Scanout {
                 generation,
+                disconnected: s.disconnected,
+                changed_ns: s.changed_ns,
                 ..Scanout::default()
             };
             if pending {
@@ -347,6 +369,44 @@ mod tests {
         p.shown(0, 1, 1, u64::MAX, 8_333_333);
         assert!(p.pending(0, 2));
         assert!(!p.scanouts.lock().unwrap().0[0].pending.unwrap().timed);
+    }
+
+    #[test]
+    fn rate_change_retires_old_clock_without_reallocating_surfaces() {
+        let p = stopped();
+        p.reset(0, Some(1));
+        let old = now_ns().saturating_sub(1);
+        p.shown(0, 1, 1, old, 8_333_333);
+        assert!(p.pending(0, 2));
+        p.output_changed(0, true);
+        assert_eq!(p.take(), 1);
+        assert!(p.pending(0, 3));
+        p.shown(0, 1, 3, old, 8_333_333);
+        assert_eq!(p.take(), 0);
+        assert!(p.scanouts.lock().unwrap().0[0].vsync.is_none());
+        p.shown(0, 1, 3, now_ns(), 16_666_667);
+        assert_eq!(p.take(), 1);
+        assert_eq!(p.scanouts.lock().unwrap().0[0].vsync.unwrap().1, 16_666_667);
+    }
+
+    #[test]
+    fn disconnected_mirror_cannot_hold_up_remaining_output() {
+        let p = stopped();
+        for id in 0..2 {
+            p.reset(id, Some(1));
+            assert!(p.pending(id, 1));
+        }
+        p.output_changed(1, false);
+        assert_eq!(p.take(), 2);
+        assert!(!p.pending(1, 2));
+        p.reset(1, Some(2));
+        assert!(!p.pending(1, 1));
+        p.shown(0, 1, 1, now_ns(), 8_333_333);
+        assert_eq!(p.take(), 1);
+        p.output_changed(1, true);
+        assert!(p.pending(1, 2));
+        p.shown(1, 2, 2, now_ns(), 16_666_667);
+        assert_eq!(p.take(), 2);
     }
 
     #[test]

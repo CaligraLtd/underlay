@@ -67,8 +67,7 @@ final class Tiles {
                 layer.bounds = CGRect(origin: .zero, size: new)
                 fit()
             }
-            shows = Array(repeating: nil, count: tiles.count)
-            anchor = nil
+            resetFrames()
         }
     }
 
@@ -112,12 +111,15 @@ final class Tiles {
     }
 
     /// The scanout is off.
-    func clear() {
-        locked {
-            tiles.forEach { $0.contents = nil }
-            shows = Array(repeating: nil, count: tiles.count)
-            anchor = nil
-        }
+    func clear() { locked { resetFrames() } }
+
+    /// A disconnected output or replacement ring must release both the
+    /// layer contents and the IOSurfaces retained for snapshots.
+    private func resetFrames() {
+        tiles.forEach { $0.contents = nil }
+        surfaces.removeAll()
+        shows = Array(repeating: nil, count: tiles.count)
+        anchor = nil
     }
 
     /// What the tiles show together: each tile's part of the surface it
@@ -126,6 +128,7 @@ final class Tiles {
         var parts: [(CGRect, IOSurface?)] = []
         var size = CGSize.zero
         locked {
+            guard !surfaces.isEmpty else { return }
             size = self.size
             parts = tiles.indices.map { i in (tiles[i].frame, shows[i].flatMap { $0 < surfaces.count ? surfaces[$0] : nil }) }
         }

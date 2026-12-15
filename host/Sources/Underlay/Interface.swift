@@ -284,9 +284,7 @@ extension App: NSMenuDelegate {
             guard !stopping || vm?.isRunning == true else { return }
             NSApp.presentationOptions = App.guestPresentation
             windows.values.forEach { $0.orderFront(nil) }
-            // Display links of windows that were off screen: new ones.
-            windows.keys.forEach(reattachLinks)
-            if settingsFromLinux {
+            if settingsFromLinux, !windows.isEmpty {
                 windows.values.first { $0.screen == NSScreen.main }?.makeKey()
                 NSApp.activate(ignoringOtherApps: true)
                 cameBack()
@@ -299,16 +297,16 @@ extension App: NSMenuDelegate {
     /// The guest in front, from wherever the app is.
     func goToLinux() {
         guard launched, !options.background else { return }
+        // The last Linux display may have gone away while the library
+        // was up. Resolve ownership before closing it and restoring windows.
+        if !options.windowed {
+            giveLinuxADisplay()
+            syncScreens()
+        }
         if away {
             settingsFromLinux = true
             library?.window.close()
         } else {
-            if !options.windowed {
-                // Asked for, Linux shows: on the pointer's display if every
-                // one was given to macOS, and on whatever came while away.
-                giveLinuxADisplay()
-                syncScreens()
-            }
             NSApp.activate(ignoringOtherApps: true)
         }
     }
@@ -319,6 +317,9 @@ extension App: NSMenuDelegate {
         // Every one of them: unhiding is left to bring back only what it
         // remembers, and with several displays that has not been all.
         windows.values.forEach { $0.orderFront(nil) }
+        // Hiding the app can stop a view's display link just as ordering
+        // its window out for the library does. Rebind once it is on screen.
+        windows.keys.forEach(reattachLinks)
         if sleep.manual {
             sleep.manual = false
             control?.send(Proto.wake())
