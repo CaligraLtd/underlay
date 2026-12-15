@@ -174,6 +174,31 @@ final class ScreenView: NSView {
 
 final class ScreenWindow: NSWindow, NSWindowDelegate {
     let view: ScreenView
+    private var bar: WindowBar?
+
+    func installBar(on screen: NSScreen, machine: Machine?, action: @escaping (WindowBar.Action) -> Void) {
+        guard styleMask.contains(.titled) else { return }
+        let desktop = machine?.desktop.flatMap(Desktop.init(name:))
+        let detail = desktop.flatMap { $0 == .none ? nil : $0.title }
+        let logo = machine.flatMap { DistroMark.logo($0.distro ?? "linux") }
+        bar = WindowBar(window: self, name: machine?.name ?? "Linux", desktop: detail,
+                        logo: logo, managed: machine != nil, action: action)
+        // Recompute the initial fit now that the native toolbar has a height.
+        cover(screen)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        bar?.resize(to: frame.width)
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let bar, bar.managed else { return }
+        let name = Machines.current.name
+        if title != name {
+            title = name
+            bar.rename(name)
+        }
+    }
 
     /// Covering windows take the whole panel, the rows beside the notch
     /// included; macOS's own full screen stops below the notch. They sit

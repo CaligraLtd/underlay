@@ -783,6 +783,16 @@ final class App: NSObject, NSApplicationDelegate {
             self?.sendInput(device, events)
         }
         let win = ScreenWindow(screen: screen, input: input, capture: capture, covering: !options.windowed)
+        if options.windowed {
+            win.installBar(on: screen, machine: options.bundled ? Machines.current : nil) { [weak self] action in
+                switch action {
+                case .library: self?.showLibrary(tab: .overview)
+                case .sharing: self?.showLibrary(tab: .sharing)
+                case .resources: self?.showLibrary(tab: .resources)
+                case .performance: self?.toggleHUD()
+                }
+            }
+        }
         win.view.onCapturedMotion = { [weak self] dx, dy in self?.pointerMoved(dx: dx, dy: dy) }
         win.view.onEntered = { [weak self, weak win] point in win.map { self?.enterFromMac($0, at: point) } }
         let pacer = Pacer(scanout: UInt32(slot), view: win.view) { [weak self] in self?.control.send($0) }
