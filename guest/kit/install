@@ -64,7 +64,27 @@ if [ -d /etc/selinux/targeted/contexts/files ]; then
     if command -v semodule >/dev/null 2>&1 && ! cmp -s "$cil" "$state/underlay.cil"; then
         mkdir -p "$state"
         # A failed load must leave the kit unmarked so the next boot retries.
-        if [ -e /sys/fs/selinux/enforce ]; then semodule -i "$cil"; else semodule -n -i "$cil"; fi
+        install_policy() (
+            if [ ! -e /sys/fs/selinux/enforce ]; then
+                semodule -n -i "$cil"
+                exit
+            fi
+            # Fedora Cloud mounts its var subvolume after udev. The kit
+            # has to run before udev, so give semodule the real policy
+            # store without mounting over /var or waiting for var.mount.
+            if [ "$(findmnt -no FSTYPE /)" = btrfs ] && ! mountpoint -q /var &&
+               findmnt -n -o OPTIONS --fstab --target /var | grep -Eq '(^|,)subvol=/?var(,|$)'; then
+                store=$(mktemp -d /run/underlay-var.XXXXXX)
+                trap 'rmdir "$store"' EXIT
+                mount -t btrfs -o subvol=var "$(findmnt -no SOURCE --nofsroot /)" "$store"
+                trap 'umount "$store" && rmdir "$store"' EXIT
+                test -d "$store/lib/selinux/targeted/active/modules"
+                semodule -S "$store/lib/selinux" -i "$cil"
+            else
+                semodule -i "$cil"
+            fi
+        )
+        install_policy
         cp "$cil" "$state/underlay.cil"
     fi
 fi
@@ -91,6 +111,13 @@ done
 for unit in underlay-webcam.socket fstrim.timer; do
     systemctl --root=/ enable "$unit" >/dev/null 2>&1 || true
 done
+
+# systemd already queued sockets.target before an older cached image
+# received this socket. Queue it explicitly on a live update. A blocking
+# start here would wait for sysinit.target and deadlock this very unit.
+if [ -d /run/systemd/system ] && [ -f /usr/lib/systemd/system/underlay-webcam.socket ]; then
+    systemctl start --no-block underlay-webcam.socket
+fi
 
 cp "$kit/version" "$state/kit-version.tmp"
 mv -f "$state/kit-version.tmp" "$state/kit-version"

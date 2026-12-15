@@ -34,7 +34,7 @@ if build boot/Image; then echo "accepted two agents"; exit 1; fi
 rm pkgs/underlay-agent-0-old.pkg.tar.gz
 
 # Redirect absolute paths, stub the Linux tools and record extraction.
-sed -e 's|/etc/|./etc/|g' -e 's|/usr/|./disk/usr/|g' kit/install > install
+sed -e 's|/sys/fs/|./sys/fs/|g' -e 's|/run/|./run/|g' -e 's|/etc/|./etc/|g' -e 's|/usr/|./disk/usr/|g' kit/install > install
 cat > mocks <<'MOCK'
 sha256sum() { shasum -a 256 "$@"; }
 tar() {
@@ -44,7 +44,22 @@ tar() {
 }
 depmod() { touch "disk/usr/lib/modules/$1/modules.dep"; }
 restorecon() { :; }
+findmnt() {
+    case "$*" in
+        *FSTYPE*) echo btrfs ;;
+        *OPTIONS*) echo compress=zstd:1,subvol=var ;;
+        *SOURCE*) echo /dev/fixture ;;
+        *) return 1 ;;
+    esac
+}
+mountpoint() { [[ -f var-mounted ]]; }
+mount() {
+    [[ $* == "-t btrfs -o subvol=var /dev/fixture "* ]] || return 1
+    mkdir -p "${!#}/lib/selinux/targeted/active/modules"
+}
+umount() { rmdir "$1"/lib/selinux/targeted/active/modules "$1"/lib/selinux/targeted/active "$1"/lib/selinux/targeted "$1"/lib/selinux "$1"/lib; }
 semodule() {
+    echo "$*" >> policy-operations
     cmp "${!#}" "$policy" && [[ ! -f fail-policy ]]
 }
 systemctl() {
@@ -76,7 +91,24 @@ touch fail-policy
 if boot_guest; then echo "ignored policy load failure"; exit 1; fi
 [[ ! -e etc/underlay/kit-version && ! -e etc/underlay/underlay.cil ]]
 rm fail-policy
+grep -q '^-n -i ' policy-operations
+# An update during early boot must use the unmounted Fedora var store
+# and release it even when the policy compiler returns an error.
+mkdir -p sys/fs/selinux run
+touch sys/fs/selinux/enforce fail-policy
+if boot_guest; then echo "ignored early policy failure"; exit 1; fi
+grep -q '^-S ./run/underlay-var.*lib/selinux -i ' policy-operations
+[[ ! -e etc/underlay/kit-version && -z $(ls -A run) ]]
+rm fail-policy
 boot_guest
+[[ -z $(ls -A run) ]]
+touch var-mounted
+mkdir -p run/systemd/system disk/usr/lib/systemd/system
+touch disk/usr/lib/systemd/system/underlay-webcam.socket
+rm etc/underlay/{kit-version,underlay.cil}
+boot_guest
+tail -1 policy-operations | grep -q '^-i '
+grep -qx 'start --no-block underlay-webcam.socket' units
 cmp etc/underlay/underlay.cil "$policy"
 cmp etc/underlay/kit-version kit/version
 # Include the optional, separately built camera module on an existing release.

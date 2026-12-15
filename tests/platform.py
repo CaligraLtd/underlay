@@ -91,6 +91,10 @@ def exercise(vm, conn, work, args, proxy, lan):
               "cat /etc/underlay/kit-version > /mnt/mac/write/version")
         if (work / "write/version").read_bytes() != (args.kit / "version").read_bytes():
             raise RuntimeError("The booted kit differs from the bundled one")
+        if args.distro == "fedora":
+            guest('test "$(getenforce)" = Enforcing; '
+                  'cmp /etc/underlay/underlay.cil /usr/share/underlay/underlay.cil')
+            await_guest("systemctl is-active --quiet underlay-webcam.socket")
         print("Installed guest kit and camera module passed", flush=True)
     if args.agent or args.check_kit:
         conn.sendall(bridge("setup-v1", "test1", "none", "manual"))
