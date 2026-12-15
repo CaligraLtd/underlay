@@ -11,18 +11,37 @@ kit=${1:-$(cd "$(dirname "$0")" && pwd)}
 # In /etc: /var may be a file system of its own, not mounted this early.
 state=/etc/underlay
 release=$(cat "$kit/release")
+case "$release" in
+    *[!a-zA-Z0-9._+-]*) echo "underlay-kit: invalid release" >&2; exit 1 ;;
+    *-underlay*) ;;
+    *) echo "underlay-kit: unexpected kernel $release" >&2; exit 1 ;;
+esac
+modules=/usr/lib/modules/$release
+if [ -f "$modules/modules.dep" ] && cmp -s "$kit/version" "$state/kit-version"; then
+    exit 0
+fi
+# Check before touching the disk. Invalidate the previous marker even
+# when rolling back, so a failed update is retried in either direction.
+(cd "$kit" && sha256sum -c SHA256SUMS)
+mkdir -p "$state"
+rm -f "$state/kit-version"
 
 # The modules of the app's kernel, and none of a kernel it no longer has.
-if [ ! -e "/usr/lib/modules/$release/modules.dep" ]; then
+module_id=$(grep '  modules.tar.gz$' "$kit/SHA256SUMS")
+if [ ! -f "$modules/modules.dep" ] || [ "$module_id" != "$(cat "$state/modules-version" 2>/dev/null || true)" ]; then
+    rm -f "$state/modules-version"
     echo "underlay-kit: unpacking the modules of $release"
+    # A rollback can drop the optional module without changing uname -r.
+    rm -f "$modules/updates/underlay/v4l2loopback.ko"
     tar -xzf "$kit/modules.tar.gz" -C / --no-same-owner --no-overwrite-dir
     depmod "$release"
+    test -f "$modules/modules.dep"
+    echo "$module_id" > "$state/modules-version"
     for d in /usr/lib/modules/*-underlay*; do
         [ "$d" = "/usr/lib/modules/$release" ] || rm -rf "$d"
     done
 fi
 
-cmp -s "$kit/version" "$state/kit-version" && exit 0
 echo "underlay-kit: installing $(head -1 "$kit/version")"
 tar -xzf "$kit/root.tar.gz" -C / --no-same-owner --no-overwrite-dir
 
@@ -63,9 +82,9 @@ fi
 # As links only, without a word to systemd: this also runs early in a
 # boot, where it would wait for an answer. A unit changed here is read
 # at the next start.
-for unit in underlay-kit.service underlay-agent.service underlay-firstboot.service underlay-shares.service fstrim.timer; do
+for unit in underlay-kit.service underlay-webcam.socket underlay-agent.service underlay-firstboot.service underlay-shares.service fstrim.timer; do
     systemctl --root=/ enable "$unit" >/dev/null 2>&1 || true
 done
 
-mkdir -p "$state"
-cp "$kit/version" "$state/kit-version"
+cp "$kit/version" "$state/kit-version.tmp"
+mv -f "$state/kit-version.tmp" "$state/kit-version"

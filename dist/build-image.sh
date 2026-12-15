@@ -32,14 +32,14 @@ gvproxy=${GVPROXY:-$root/target/vendor/prefix/bin/gvproxy}
 underlayd=${UNDERLAYD:-$root/target/release/underlayd}
 
 work=$(mktemp -d)
-trap 'kill $gv 2>/dev/null; rm -rf "$work"' EXIT
+trap '[ -z "${gv:-}" ] || kill "$gv" 2>/dev/null || true; rm -rf "$work"' EXIT
 mkdir "$work/share" "$work/share/pkgs"
 cp "$pkgs"/*.pkg.tar.* "$work/share/pkgs/"
 rm -f "$work"/share/pkgs/*-headers-*
 [ -n "$conf" ] && cp -R "$conf"/. "$work/share/"
 cp "$root/guest/image/build-image.sh" "$root/guest/image/import-image.sh" "$work/share/"
 cp -R "$root/guest/image/keys" "$work/share/keys"
-"$root/guest/kit/build.sh" "$pkgs" "$work/share/kit" >/dev/null
+"$root/guest/kit/build.sh" "$pkgs" "$work/share/kit" "$kernel" >/dev/null
 
 # No port forwards: the build needs none, and they would clash with a VM
 # already running.

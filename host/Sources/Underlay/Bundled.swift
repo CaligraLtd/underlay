@@ -269,6 +269,10 @@ enum Bundled {
         // Preserve the existing boot path even under a long custom TMPDIR.
         usbSocket = socket.path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) ? socket : nil
         if let usbSocket { args += ["--usb", usbSocket.path] }
+        let camera = dir.appendingPathComponent("cam-" + UUID().uuidString.prefix(12))
+        if camera.path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) {
+            args += ["--webcam", camera.path]
+        }
         if bridge == nil, Config.forwardPorts { args += ["--forward", dir.appendingPathComponent("api.sock").path] }
         if Config.openOnMac {
             args += ["--host-open"]

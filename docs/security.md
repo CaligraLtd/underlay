@@ -35,6 +35,9 @@ instead.
 |---|---|---|---|
 | Protocol version | The agent | Can only lower the version the host speaks. One per connection. | None |
 | Guest suspended | Root, or anyone logind allows to suspend | Puts the Mac to sleep at most once in 30 seconds, and only while the guest has the screen | `guestSleepsMac` |
+| Setup and mount replies | Root | Match the current request and interpret only known setup states or share tags. | None |
+| Camera frames | A process with access to the guest camera | One frame per request during a user-approved session. See [camera sharing](camera.md). | Off at each boot |
+| USB transfers | Guest kernel | The helper takes exclusive control of the selected device. See [USB handoff](peripherals.md). | Manual per device |
 | Clipboard contents | Any process that can set the Wayland selection | One copy is kept, up to 32 MiB. It reaches the pasteboard only when the user leaves the app. | `clipboard` |
 | Listening ports | Root | Forwarded on the Mac's `127.0.0.1` only, for ports 1024 and above, to the guest's own address. At most 128 ports. | `forwardPorts` |
 | Open a URL or reveal a path | Any process | `http` and `https` only. A path is revealed in the Finder and never opened, and only if it resolves inside a shared folder. One request per 300 ms. | `openOnMac` |
@@ -49,7 +52,13 @@ instead.
 **Port forwarding.** A forwarded port gives programs on this Mac access
 to a service that the guest chose to listen with. gvproxy listens on
 `127.0.0.1` only and never on the Mac's other addresses, so the service
-is not exposed to the network.
+is not exposed to the network through that forward.
+
+**Bridged networking.** Selecting an existing socket_vmnet bridge puts
+Linux on that network. Services bound to its LAN address may be reachable
+from other machines. Underlay disables its localhost relays and waits for
+an agent that supports this restriction before connecting the bridge.
+The guest remains responsible for its own firewall.
 
 **Revealing files.** Revealing a file in the Finder executes nothing.
 Opening it could run whatever the guest wrote into a share, so the host
@@ -107,6 +116,10 @@ whatever the Mac's user can do there, and no more, because `underlayd`
 runs as that user. macOS still asks for consent before the first access
 to Desktop, Documents or Downloads. Read-only shares are enforced by
 `underlayd` and not by the guest.
+
+Changing the saved folder list or making a folder read-only takes effect
+on the next boot. Stop the machine to end access immediately. Retrying
+a mount only covers folders already attached to the running machine.
 
 **The first account.** The password entered in the first-run window
 crosses to the guest once. It is held in memory by the app and by

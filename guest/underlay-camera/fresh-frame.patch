@@ -1,0 +1,16 @@
+--- a/v4l2loopback.c
++++ b/v4l2loopback.c
+@@ -2075,6 +2075,13 @@
+ 		if (has_output_token(dev->stream_tokens) && !dev->keep_format)
+ 			return -EIO;
+ 		if (dev->stream_tokens & token) {
++			/* Underlay starts its producer on demand. A new reader
++			 * must wait for a frame from this capture session. */
++			if (!strcmp(dev->card_label, "Underlay Camera")) {
++				spin_lock_bh(&dev->lock);
++				opener->read_position = dev->write_position;
++				spin_unlock_bh(&dev->lock);
++			}
+ 			acquire_token(dev, opener, stream, token);
+ 			client_usage_queue_event(dev->vdev);
+ 		}

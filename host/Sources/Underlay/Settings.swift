@@ -455,6 +455,7 @@ struct SharingTab: View {
                 Text("Folders appear under /mnt/mac. Changes take effect at the next start. Until then, Linux keeps its current access.")
                     .font(.callout).foregroundStyle(.secondary)
             }
+            CameraSection(machineID: model.target.id)
             USBSection(socket: model.booted != nil && model.target.id == Machines.current.id ? Bundled.usbSocket : nil)
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)

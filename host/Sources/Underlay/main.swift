@@ -297,7 +297,12 @@ final class App: NSObject, NSApplicationDelegate {
             }
             self?.windows.values.forEach { $0.view.input.releaseAll() }
         }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification,
+                                                          object: nil, queue: .main) { _ in
+            CameraSharing.shared.disable()
+        }
         sleep.onWillSleep = { [weak self] in
+            CameraSharing.shared.disable()
             self?.control.send(Proto.sleep())
         }
         sleep.onNoSleep = { [weak self] in self?.control.send(Proto.wake()) }
@@ -444,6 +449,7 @@ final class App: NSObject, NSApplicationDelegate {
             NSLog("Underlay: underlayd exited with %d", proc.terminationStatus)
             DispatchQueue.main.async {
                 guard let self else { return }
+                CameraSharing.shared.detach()
                 if self.restarting, !self.stopping {
                     self.restarting = false
                     self.reboot()
@@ -469,6 +475,9 @@ final class App: NSObject, NSApplicationDelegate {
         }
         do { try p.run() } catch { fail("starting \(options.underlayd): \(error.localizedDescription)") }
         vm = p
+        if options.bundled, let index = arguments.firstIndex(of: "--webcam"), arguments.indices.contains(index + 1) {
+            CameraSharing.shared.attach(machine: Machines.current.id, endpoint: WebcamEndpoint(path: arguments[index + 1], process: p))
+        }
     }
 
     /// Tells the guest, through its agent, which part of each scanout the
@@ -908,6 +917,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     func stop() {
         keepPicture()
+        CameraSharing.shared.detach()
         stopping = true
         restarting = false
         control.send(Proto.stop())

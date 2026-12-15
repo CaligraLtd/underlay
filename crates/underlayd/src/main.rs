@@ -105,6 +105,9 @@ struct Args {
     /// Local socket for explicit USB device offers to the guest.
     #[arg(long)]
     usb: Option<PathBuf>,
+    /// Private, unique per boot. No stream until the user grants access.
+    #[arg(long)]
+    webcam: Option<PathBuf>,
     /// Lets the guest have the Mac open a web address, or show a shared
     /// file in the Finder (`mac-open` there).
     #[arg(long)]
@@ -396,6 +399,18 @@ fn main() -> Result<()> {
                 krun::krun_add_vsock_port2(ctx, underlay_proto::exec::PORT, path.as_ptr(), true),
             )?
         };
+    }
+    if let Some(path) = &args.webcam {
+        let register = || -> Result<()> {
+            let path = cstr(path)?;
+            // SAFETY: libkrun copies the path into the VM configuration.
+            let result = unsafe { krun::krun_add_vsock_port2(ctx, underlay_proto::WEBCAM_PORT, path.as_ptr(), true) };
+            krun::check("krun_add_vsock_port2 (webcam)", result)?;
+            Ok(())
+        };
+        if let Err(error) = register() {
+            log::warn!("camera sharing unavailable for this boot: {error:#}");
+        }
     }
     if let Some(path) = &args.usb {
         let _ = std::fs::remove_file(path);

@@ -336,6 +336,7 @@ extension App: NSMenuDelegate {
     func suspendGuest() {
         guard vm?.isRunning == true, !sleep.manual else { return }
         NSLog("Underlay: suspending the guest")
+        CameraSharing.shared.disable()
         sleep.manual = true
         control?.send(Proto.sleep())
         hideEscape()
@@ -347,6 +348,7 @@ extension App: NSMenuDelegate {
     func restartGuest() {
         guard vm?.isRunning == true, !restarting, !stopping else { return }
         NSLog("Underlay: restarting the guest")
+        CameraSharing.shared.disable()
         restarting = true
         sleep.manual = false
         hideEscape()
