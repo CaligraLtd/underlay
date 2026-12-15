@@ -68,3 +68,25 @@ at three rows after every copy, and prints 240 raw durations per pass after
 16 warmup frames. Clipped copies measured 161 µs median in both passes,
 against 643 and 645 µs for full copies. Investigate where damage becomes
 full in the compositor and kernel before claiming that gain on the desktop.
+
+## Zink texture borders on a disposable Debian guest
+
+Run `python3 border.py` inside a logged-in Debian GNOME guest with Python
+3, libEGL, libGL, Mesa llvmpipe and Zink/Venus. The test uses private
+surfaceless EGL contexts and needs no compiler or Python packages. It
+rejects renderer fallback and exits with status 1 on pixel differences.
+The current driver can fail the custom-border checks. Run this explicitly
+when evaluating changes to sampler support.
+
+The three RGBA8 output pixels sample the left border, the center of a
+1×1 texture and the right border. The probe checks standard and custom
+colors, red-channel gather, RGBA16F and RGBA8UI textures, and LEQUAL
+comparison sampling of a DEPTH_COMPONENT32F texture. Both shadow
+references must pass for the interior depth of 0.9. Only 0.125 should
+pass for the custom border depth of 64/255. The opaque-black shadow
+control catches regressions when custom border support is enabled.
+
+Use `python3 border.py --time` to also measure batches of 32 blended
+512×512 RGBA8 draws on Zink. It discards five warmup batches and reports
+the median and p95 of 30 batches per color, measured in guest wall time
+through `glFinish`. This includes submission and synchronization.
