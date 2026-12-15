@@ -43,9 +43,15 @@ mod scroll;
 #[cfg(target_os = "linux")]
 mod sessions;
 #[cfg(target_os = "linux")]
+mod setup;
+#[cfg(any(target_os = "linux", test))]
+mod shares;
+#[cfg(target_os = "linux")]
 mod touch;
 #[cfg(target_os = "linux")]
 mod unlock;
+#[cfg(target_os = "linux")]
+mod usb;
 #[cfg(target_os = "linux")]
 mod xselection;
 #[cfg(target_os = "linux")]

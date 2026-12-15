@@ -86,6 +86,23 @@ impl Desks {
 
     /// From the Mac: to every session, and kept for the next.
     pub fn mac_said(&self, b: Bridge) {
+        if b.topic == "shares-v1" {
+            crate::shares::request(b, self.clone());
+            return;
+        }
+        if matches!(b.topic.as_str(), "network-ready" | "network-wake") {
+            crate::ports::wake_proxy();
+            return;
+        }
+        if b.topic == "setup-v1" {
+            crate::setup::request(b, self.clone());
+            return;
+        }
+        // On first boot the distribution may install Mesa after set_host.
+        if b.topic == "mesa-refresh" {
+            self.to_host(Bridge::new("mesa", crate::mesa::version()));
+            return;
+        }
         let mut out = Vec::new();
         Msg::Bridge(b.clone()).encode(&mut out);
         let mut inner = self.0.lock().unwrap();

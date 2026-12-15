@@ -14,8 +14,10 @@ mod hostopen;
 mod input;
 mod krun;
 mod mach;
+mod lan;
 mod pacing;
 mod shaders;
+mod shares;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
@@ -63,6 +65,9 @@ struct Args {
     /// Network through a vfkit-style unixgram socket (gvproxy -listen-vfkit).
     #[arg(long)]
     net: Option<PathBuf>,
+    /// Use an existing socket_vmnet bridge in place of gvproxy.
+    #[arg(long, conflicts_with_all = ["net", "forward"])]
+    bridge_socket: Option<PathBuf>,
     /// Where KosmicKrisp logs the shaders it compiles; compiled again at
     /// start so Metal's cache has them before the guest asks (shaders.rs).
     #[arg(long)]
@@ -91,6 +96,9 @@ struct Args {
     /// command to place itself.
     #[arg(long)]
     exec: Option<PathBuf>,
+    /// Local socket for explicit USB device offers to the guest.
+    #[arg(long)]
+    usb: Option<PathBuf>,
     /// Lets the guest have the Mac open a web address, or show a shared
     /// file in the Finder (`mac-open` there).
     #[arg(long)]
@@ -210,6 +218,7 @@ fn parse_owner(s: &str) -> Result<(u32, u32), String> {
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let args = Args::parse();
+    let shares = shares::parse(&args.shares, &args.shares_ro)?;
     if args.displays.len() > underlay_proto::MAX_SCANOUTS as usize {
         bail!("at most {} displays", underlay_proto::MAX_SCANOUTS);
     }
@@ -285,7 +294,6 @@ fn main() -> Result<()> {
             refresh_hz: d.hz,
             width_mm: d.mm.0,
             height_mm: d.mm.1,
-            ..Default::default()
         })
         .collect();
     let displays: &'static display::Displays = Box::leak(Box::new(display::Displays::new(states)?));
@@ -316,6 +324,9 @@ fn main() -> Result<()> {
             krun::krun_add_disk(ctx, c"root".as_ptr(), disk.as_ptr(), false),
         )?
     };
+    if let Some(socket) = &args.bridge_socket {
+        lan::attach(ctx, socket, &args.disk)?;
+    }
     if let Some(net) = &args.net {
         let path = cstr(net)?;
         let mut mac = [0x5a, 0x94, 0xef, 0xe4, 0x0c, 0xee];
@@ -348,16 +359,15 @@ fn main() -> Result<()> {
         agent.set_forward(api.clone());
     }
     // The Mac's folders the guest has, by the name under /mnt/mac.
-    let mac_shares: Vec<(String, PathBuf)> = args
-        .shares
-        .iter()
-        .chain(&args.shares_ro)
-        .filter_map(|s| s.split_once('='))
-        .filter_map(|(tag, path)| Some((tag.strip_prefix("mac-")?.to_string(), PathBuf::from(path))))
+    let mac_shares: Vec<(String, PathBuf)> = shares.iter()
+        .filter_map(|s| Some((s.tag.strip_prefix("mac-")?.to_owned(), s.path.to_owned())))
         .collect();
     if let Some(path) = &args.exec {
         let _ = std::fs::remove_file(path);
-        let list: String = mac_shares.iter().map(|(name, path)| format!("{name}\t{}\n", path.display())).collect();
+        // Paths with record delimiters cannot be represented in the CLI's TSV.
+        let list: String = mac_shares.iter()
+            .filter(|(_, path)| !path.to_string_lossy().contains(['\t', '\n', '\r']))
+            .map(|(name, path)| format!("{name}\t{}\n", path.display())).collect();
         let mut beside = path.clone().into_os_string();
         beside.push(".shares");
         std::fs::write(&beside, list).with_context(|| format!("writing {}", Path::new(&beside).display()))?;
@@ -366,6 +376,16 @@ fn main() -> Result<()> {
             k(
                 "krun_add_vsock_port2",
                 krun::krun_add_vsock_port2(ctx, underlay_proto::exec::PORT, path.as_ptr(), true),
+            )?
+        };
+    }
+    if let Some(path) = &args.usb {
+        let _ = std::fs::remove_file(path);
+        let path = cstr(path)?;
+        unsafe {
+            k(
+                "krun_add_vsock_port2",
+                krun::krun_add_vsock_port2(ctx, underlay_proto::usb::PORT, path.as_ptr(), true),
             )?
         };
     }
@@ -388,7 +408,6 @@ fn main() -> Result<()> {
             )?
         };
     }
-    let shares = args.shares.iter().map(|s| (s, false));
     // A Mac folder's files belong to the Mac's user, whose ids mean nothing
     // in the guest. There they all have one owner, the guest's first
     // account unless told otherwise: with one owner, not whoever asks, the
@@ -396,11 +415,8 @@ fn main() -> Result<()> {
     // makes a shared folder quick.
     let (uid, gid) = args.share_owner;
     unsafe { k("krun_set_virtiofs_simplified_owner", krun::krun_set_virtiofs_simplified_owner(uid, gid))? };
-    for (share, read_only) in shares.chain(args.shares_ro.iter().map(|s| (s, true))) {
-        let (tag, path) = share
-            .split_once('=')
-            .with_context(|| format!("--share {share:?} is not TAG=PATH"))?;
-        let (tag, path) = (CString::new(tag)?, cstr(Path::new(path))?);
+    for shares::Share { tag, path, read_only } in shares {
+        let (tag, path) = (CString::new(tag)?, cstr(path)?);
         // The simplified semantics: the guest's users can write where the
         // Mac's can, and nothing is recorded in extended attributes.
         unsafe {
