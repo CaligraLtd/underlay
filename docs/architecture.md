@@ -482,7 +482,7 @@ the kernel arguments of a machine that boots directly, processor count,
 memory, disk size and shared folders. The library, the app's window,
 lists the machines and creates, starts, renames, duplicates and deletes
 them. Each machine has Overview, Sharing, Resources, Displays and Snapshots
-tabs. The Settings group in the sidebar applies across machines.
+tabs. A Settings menu at the foot of the sidebar opens app preferences.
 
 `LibraryModel` owns one `AppPreferences` instance even with an empty library.
 It keeps the running `SettingsModel` wired to the guest when a different

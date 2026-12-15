@@ -22,9 +22,11 @@ before creating another machine.
 
 Choose a distribution and desktop, then create a Linux account. Underlay
 downloads the image, prepares the disk and shows the live Linux console
-during installation. Click the preview to open Linux. **New Machine** opens
-the same distribution picker even while another machine is running.
-Underlay asks before powering it off.
+during installation. Click the preview to open Linux.
+
+To add another machine, click **+** beside **Machines** or choose
+**File → New Machine** (⌘N). You can browse distributions while Linux
+runs. Underlay asks before powering off the running machine.
 
 ## Library and settings
 
@@ -34,7 +36,8 @@ Select a machine to see its current resources and sharing status in
 virtualization. **Displays** sets a layout for this machine. **Snapshots**
 saves and restores its disk while the machine is off.
 
-**Settings** in the sidebar applies across machines. Choose **Permissions**
+Open **Settings** at the bottom of the sidebar for preferences that apply
+across machines. Choose **Permissions**
 for Mac access and Touch ID in Linux, **Integrations** for the clipboard,
 Mac apps and port forwarding, or **Display Defaults** for the shared layout.
 A restart prompt names the affected machine and the changes still pending.
