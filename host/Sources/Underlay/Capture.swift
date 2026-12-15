@@ -305,7 +305,7 @@ final class CursorOverlay {
 
     func set(scanoutSize: CGSize) { locked { scanout = scanoutSize } }
     func set(image: (image: CGImage, hot: CGPoint)?) { locked { self.image = image } }
-    func move(x: Int32, y: Int32) { locked { position = CGPoint(x: Int(x), y: Int(y)); moved = Date() } }
+    func move(x: Int32, y: Int32, at time: Date = Date()) { locked { position = CGPoint(x: Int(x), y: Int(y)); moved = time } }
     func show(_ on: Bool) { locked { shown = on } }
     /// The view changed size: place the cursor again.
     func relayout() { locked {} }
