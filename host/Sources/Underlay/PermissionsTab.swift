@@ -109,6 +109,7 @@ struct AccessSetup: View {
 }
 
 struct PermissionsTab: View {
+    @ObservedObject private var touch = Touch.shared
     @ObservedObject var model: AppPreferences
     let machineName: String?
     let openSharing: () -> Void
@@ -127,13 +128,13 @@ struct PermissionsTab: View {
                 }
             }
             SettingsGroup("Authentication") {
-                Toggle(isOn: $model.touchID) {
+                Toggle(isOn: $touch.enabled) {
                     Text("Use Touch ID in Linux")
-                    Text(Touch.available
+                    Text(touch.available
                          ? "Unlock the screen and approve administrator requests."
                          : "Set up Touch ID on this Mac first.")
                 }
-                .disabled(!Touch.available && !model.touchID)
+                .disabled(!touch.available && !touch.enabled)
             }
             if let machineName {
                 Button(action: openSharing) {

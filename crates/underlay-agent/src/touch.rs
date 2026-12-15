@@ -1,5 +1,5 @@
-//! Touch ID on the Mac for Linux's password prompts, where the person
-//! switched it on. One PAM line, ahead of the password's, in `sudo`,
+//! Touch ID on the Mac for Linux's password prompts when enabled by the host.
+//! One PAM line, ahead of the password's, in `sudo`,
 //! `polkit-1` and the screen lockers' services ([`LOCKERS`]):
 //!
 //! ```text

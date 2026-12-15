@@ -1,4 +1,5 @@
 import AVFoundation
+import Foundation
 import Testing
 @testable import Underlay
 
@@ -92,4 +93,25 @@ private let allowed = RequiredAccess(keys: true, microphone: .authorized, camera
     model.readAccess = { allowed }
     model.new()
     #expect(model.provisioning == .distribution)
+}
+
+@Test @MainActor func linuxTouchIDFollowsEnrollmentUntilExplicitlyChanged() throws {
+    let suite = "underlay-touch-\(UUID().uuidString)"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let touch = Touch(defaults: defaults, enrolled: false)
+    #expect(!touch.enabled)
+    touch.refreshEnrollment(true)
+    #expect(touch.enabled)
+    #expect(defaults.object(forKey: "touchID") == nil)
+    #expect(Touch(defaults: defaults, enrolled: true).enabled)
+
+    touch.enabled = false
+    touch.refreshEnrollment(false)
+    touch.refreshEnrollment(true)
+    #expect(!touch.enabled)
+    #expect(!Touch(defaults: defaults, enrolled: true).enabled)
+    touch.enabled = true
+    #expect(Touch(defaults: defaults, enrolled: true).enabled)
 }

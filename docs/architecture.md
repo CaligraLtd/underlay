@@ -423,7 +423,9 @@ pieces with ICCCM's `INCR`.
 
 ### Touch ID
 
-When Touch ID is enabled, the agent adds one line ahead of the password
+Linux follows Touch ID enrollment on the Mac until the user changes
+the setting. The app checks enrollment again when it becomes active.
+When enabled, the agent adds one line ahead of the password
 line in `/etc/pam.d/sudo`, `/etc/pam.d/polkit-1` and the services screen
 lockers use (`gdm-password` for GNOME, `kde` for Plasma, `hyprlock`):
 

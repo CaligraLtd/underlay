@@ -302,6 +302,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
                                                object: nil, queue: .main) { [weak self] _ in
+            Touch.shared.refreshEnrollment()
             self?.cameBack()
         }
         // A sheet or alert keeps the app active but needs the Mac

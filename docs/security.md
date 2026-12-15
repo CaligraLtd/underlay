@@ -44,7 +44,7 @@ instead.
 | Open a Mac application | Any process | Only applications on the user's allow list, by bundle identifier. A URL is passed only in a scheme that the application declares, and never `file`, `http` or `https`. | `openOnMac` |
 | Show a notification | Any process on a session bus | Text only, truncated. Five in ten seconds. Shown only while Linux is not in front. Clicking it only brings Linux forward. | `noticesOnMac` |
 | Control the Mac's media player | Any process on a session bus | Six fixed commands (play, pause, play/pause, stop, next, previous), sent only to Spotify or Music, and only to the one that last reported playing | `mediaInLinux`, off by default |
-| Request Touch ID | Any process | See [Touch ID](#touch-id). One prompt at a time, only while Linux is in front. | `touchID`, off by default |
+| Request Touch ID | Any process | See [Touch ID](#touch-id). One prompt at a time, only while Linux is in front. | `touchID`, on when Touch ID is set up |
 | Request the disk key | The boot initramfs | See [Disk encryption](#disk-encryption) | None |
 
 ### Notes
@@ -132,7 +132,9 @@ reaches the disk. The guest creates the account only if it has none.
 
 ## Touch ID
 
-Touch ID is disabled unless switched on in the settings.
+Underlay enables Touch ID for Linux authentication when a fingerprint
+is enrolled on the Mac. An explicit choice in Settings → Permissions
+takes precedence. This setting never saves a disk key.
 
 When enabled, PAM's `sudo` and `polkit-1` services and the screen lockers'
 ask the agent, which

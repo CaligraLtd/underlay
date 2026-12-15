@@ -4,6 +4,7 @@
 // only carries to the guest's agent (underlay-proto, `Bridge`; the
 // agent's `desk`). A topic this build does not know is dropped.
 import AppKit
+import Combine
 import LocalAuthentication
 import UserNotifications
 
@@ -267,23 +268,41 @@ final class Media: NSObject {
     }
 }
 
-/// Touch ID for Linux's password prompts (the agent's `touch`): sudo and
-/// polkit ask here first, and anything but a finger leaves them asking
-/// for Linux's password as they always did. `touchID` in the defaults,
-/// off unless switched on, since it adds a line to Linux's PAM files.
-final class Touch {
+/// Linux authentication is separate from saving a disk key in Keychain.
+/// Follow enrollment until the user explicitly picks a preference.
+final class Touch: ObservableObject {
     static let shared = Touch()
-    static var enabled: Bool {
-        get { UserDefaults.standard.bool(forKey: "touchID") }
+    private let defaults: UserDefaults
+    @Published private(set) var available: Bool
+    @Published private var preference: Bool?
+
+    init(defaults: UserDefaults = .standard, enrolled: Bool = Touch.isEnrolled) {
+        self.defaults = defaults
+        available = enrolled
+        preference = defaults.object(forKey: "touchID") as? Bool
+    }
+
+    var enabled: Bool {
+        get { preference ?? available }
         set {
-            UserDefaults.standard.set(newValue, forKey: "touchID")
-            shared.resend()
+            preference = newValue
+            defaults.set(newValue, forKey: "touchID")
+            resend()
         }
     }
 
-    /// Whether this Mac has a sensor with a finger enrolled.
-    static var available: Bool {
-        LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+    private static var isEnrolled: Bool {
+        var error: NSError?
+        let ready = LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+        // Temporary lockout still means a finger is enrolled. Each prompt
+        // checks availability again and falls back to the Linux password.
+        return ready || (error as? LAError)?.code == .biometryLockout
+    }
+
+    func refreshEnrollment(_ now: Bool = Touch.isEnrolled) {
+        guard now != available else { return }
+        available = now
+        if preference == nil { resend() }
     }
 
     private var current: (id: String, context: LAContext)?
@@ -293,8 +312,9 @@ final class Touch {
     private var lastInput = 0.0
 
     func resend() {
-        Bridge.post("touch-config", [Touch.enabled ? "on" : "off"])
-        if !Touch.enabled {
+        Bridge.post("touch-config", [enabled ? "on" : "off"])
+        if !enabled {
+            current?.context.invalidate()
             held.forEach { Bridge.post("touch-result", [$0[0], "no"]) }
             held = []
             holding = false
@@ -326,7 +346,7 @@ final class Touch {
     func ask(_ f: [String]) {
         guard f.count >= 3 else { return }
         guard f.count > 4, f[4] == "wait" else { return show(f) }
-        guard Touch.enabled else { return Bridge.post("touch-result", [f[0], "no"]) }
+        guard enabled else { return Bridge.post("touch-result", [f[0], "no"]) }
         if NSApp.isActive, current == nil, ProcessInfo.processInfo.systemUptime - lastInput < 3 { return show(f) }
         // Linux is not trusted to keep the Mac busy: a few at most.
         if held.count >= 4 { Bridge.post("touch-result", [held.removeFirst()[0], "no"]) }
@@ -339,7 +359,7 @@ final class Touch {
         let no = { Bridge.post("touch-result", [id, "no"]) }
         // Only what the person is looking at may ask for their finger,
         // and one at a time.
-        guard Touch.enabled, NSApp.isActive, current == nil else { return no() }
+        guard enabled, NSApp.isActive, current == nil else { return no() }
         let context = LAContext()
         // No way round by the Mac's password: Linux's own is the other way.
         context.localizedFallbackTitle = ""
