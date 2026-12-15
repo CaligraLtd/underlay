@@ -194,37 +194,7 @@ enum Bundled {
         }
     }
 
-    /// Where the `underlay` command is linked for the terminal to find.
-    static let commandLink = URL(fileURLWithPath: "/usr/local/bin/underlay")
-
-    static var commandInstalled: Bool {
-        (try? FileManager.default.destinationOfSymbolicLink(atPath: commandLink.path)) == command.path
-    }
-
-    /// Links the command into /usr/local/bin, which is on every shell's
-    /// path; with an administrator's password where the folder is not the
-    /// user's to write. Returns what went wrong, if anything.
-    static func installCommand() -> String? {
-        let fm = FileManager.default
-        let dir = commandLink.deletingLastPathComponent()
-        if fm.isWritableFile(atPath: dir.path) {
-            try? fm.removeItem(at: commandLink)
-            do { try fm.createSymbolicLink(at: commandLink, withDestinationURL: command) } catch {
-                return error.localizedDescription
-            }
-            return nil
-        }
-        // Paths in single quotes for the shell, the whole in double for AppleScript.
-        let quote = { (s: String) in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let shell = "mkdir -p \(quote(dir.path)) && ln -sfn \(quote(command.path)) \(quote(commandLink.path))"
-        let source = "do shell script \"\(shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" with administrator privileges"
-        var failure: NSDictionary?
-        NSAppleScript(source: source)?.executeAndReturnError(&failure)
-        guard let failure else { return nil }
-        // Cancelled at the password: not a failure to report.
-        if (failure[NSAppleScript.errorNumber] as? Int) == -128 { return nil }
-        return failure[NSAppleScript.errorMessage] as? String ?? "the link could not be made"
-    }
+    static let terminal = TerminalCommand(executable: command, link: URL(fileURLWithPath: "/usr/local/bin/underlay"))
 
     private static func isGvproxy(_ pid: Int32) -> Bool {
         var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))

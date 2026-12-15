@@ -235,6 +235,15 @@ private struct EncryptionSheet: View {
 }
 
 extension LibraryModel.Setup {
+    func offersTerminal(machineCount: Int, status: TerminalCommand.Status) -> Bool {
+        guard machineCount == 1, status == .available else { return false }
+        switch phase {
+        case .disk: return true
+        case .firstBoot: return !needsAttention
+        case .failed, .cancelling: return false
+        }
+    }
+
     var needsAttention: Bool {
         if case .failed = phase { return true }
         return phase == .firstBoot && boot.needsAttention
@@ -258,6 +267,15 @@ extension LibraryModel.Setup {
 struct SetupPage: View {
     @ObservedObject var model: LibraryModel
     let setup: LibraryModel.Setup
+
+    // Keep the installed confirmation in place as progress updates arrive.
+    @State private var initialCommandStatus: TerminalCommand.Status
+
+    init(model: LibraryModel, setup: LibraryModel.Setup) {
+        self.model = model
+        self.setup = setup
+        _initialCommandStatus = State(initialValue: model.preferences.commandStatus)
+    }
 
     /// "Downloading Fedora 45, 212 of 678 MB": what, and how far.
     private var said: (what: String, detail: String) {
@@ -349,7 +367,10 @@ struct SetupPage: View {
                                     .help("Open Linux")
                                 } else {
                                     RoundedRectangle(cornerRadius: 10).fill(Color.black)
-                                        .overlay { Note("Waiting for the Linux console…") }
+                                        .overlay {
+                                            Text("Waiting for the Linux console…")
+                                                .font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.75))
+                                        }
                                 }
                             }
                             .frame(maxWidth: 700, maxHeight: 420)
@@ -399,6 +420,14 @@ struct SetupPage: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if Bundled.isBundle, setup.offersTerminal(machineCount: model.machines.count, status: initialCommandStatus) {
+                Card {
+                    TerminalCommandRow(model: model.preferences)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
+                }
+                .frame(maxWidth: 700)
+                .frame(maxWidth: .infinity)
+            }
         }
         .padding(.horizontal, 32).padding(.top, 26).padding(.bottom, 24)
     }

@@ -16,7 +16,7 @@ final class AppPreferences: ObservableObject {
     @Published var macApps = MacApps.all
     @Published var noticesOnMac = Notices.enabled { didSet { Notices.enabled = noticesOnMac } }
     @Published var mediaInLinux = Media.enabled { didSet { if mediaInLinux != Media.enabled { Media.enabled = mediaInLinux } } }
-    @Published var commandInstalled = Bundled.commandInstalled
+    @Published var commandStatus = Bundled.terminal.status
     @Published var commandFailure: String?
     @Published var followTimeZone: Bool { didSet { d.set(followTimeZone, forKey: "followTimeZone"); onPrefs() } }
     @Published var followScrolling: Bool { didSet { d.set(followScrolling, forKey: "followScrolling"); onPrefs() } }
@@ -55,6 +55,19 @@ final class AppPreferences: ObservableObject {
         if !ConnectedDisplay.same(all, defaultDisplays) { defaultDisplays = all }
         let h = d.bool(forKey: "hud")
         if h != hud { hud = h }
+    }
+
+    func refreshCommand() {
+        let status = Bundled.terminal.status
+        if commandStatus != status {
+            commandStatus = status
+            commandFailure = nil
+        }
+    }
+
+    func installCommand() {
+        commandFailure = Bundled.terminal.install()
+        refreshCommand()
     }
 
     func refreshPermissions() {
@@ -136,6 +149,44 @@ struct IntegrationsTab: View {
     }
 }
 
+struct TerminalCommandRow: View {
+    @ObservedObject var model: AppPreferences
+
+    private var detail: String {
+        if let failure = model.commandFailure { return failure }
+        switch model.commandStatus {
+        case .available: return "Install the underlay command in /usr/local/bin on this Mac."
+        case .installed: return Bundled.terminal.link.path
+        case .occupied: return "Another file already exists at \(Bundled.terminal.link.path)."
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "terminal").font(.system(size: 19)).foregroundStyle(Theme.text2)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Run Linux commands from Terminal").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
+                Text(detail).font(.system(size: 12)).foregroundStyle(model.commandFailure == nil ? Theme.text2 : Theme.red)
+                    .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            switch model.commandStatus {
+            case .available:
+                Button("Install…", action: model.installCommand).ubutton(.secondary, .small)
+            case .installed:
+                Text("Installed").font(.callout).foregroundStyle(Theme.text2)
+            case .occupied:
+                Button("Show in Finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([Bundled.terminal.link])
+                }.ubutton(.secondary, .small)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshCommand()
+        }
+    }
+}
+
 struct GeneralTab: View {
     @ObservedObject var model: AppPreferences
 
@@ -152,20 +203,7 @@ struct GeneralTab: View {
             }
             if Bundled.isBundle {
                 SettingsGroup("Terminal") {
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text("Linux shell command")
-                            Text(model.commandFailure ?? (model.commandInstalled
-                                ? "Installed at \(Bundled.commandLink.path)."
-                                : "Installs at \(Bundled.commandLink.path)"))
-                                .font(.callout).foregroundStyle(model.commandFailure == nil ? Color.secondary : Color.red)
-                        }
-                        Spacer()
-                        Button(model.commandInstalled ? "Reinstall" : "Install") {
-                            model.commandFailure = Bundled.installCommand()
-                            model.commandInstalled = Bundled.commandInstalled
-                        }
-                    }
+                    TerminalCommandRow(model: model)
                 }
             }
             SettingsGroup("Diagnostics") {

@@ -348,6 +348,7 @@ final class LibraryModel: ObservableObject {
         guard !asking, practice == nil else { return }
         settingsMenuOpen = false
         if let section { settingsTab = section }
+        preferences.refreshCommand()
         pane = .settings
     }
 
@@ -404,6 +405,7 @@ final class LibraryModel: ObservableObject {
         guest = m.id
         run = .starting
         if let automatic = m.pendingAutologin, let desktop = m.desktop.flatMap(Desktop.init(name:)) {
+            preferences.refreshCommand()
             setup = Setup(machine: m.id, source: m.kind?.source ?? m.name, desktop: desktop,
                           imported: false, phase: .firstBoot, automatic: automatic)
             onStartBehind(nil)
@@ -491,6 +493,7 @@ final class LibraryModel: ObservableObject {
                                                       desktop: d.desktop, host: Machines.current.hostName, distro: d.distro)
         draft = Draft()
         provisioning = nil
+        preferences.refreshCommand()
         setup = Setup(machine: m.id, source: d.image == nil ? d.distro.source : "the disk image",
                       desktop: d.image == nil ? d.desktop : .none, imported: d.image != nil)
         reload()
@@ -762,7 +765,7 @@ private struct LibraryView: View {
                             if model.pane == .settings {
                                 AppSettings(model: model, settings: model.preferences)
                             } else if let s = model.setup, s.machine == model.selected {
-                                SetupPage(model: model, setup: s)
+                                SetupPage(model: model, setup: s).id(s.machine)
                             } else if let m = model.chosen {
                                 MachinePage(model: model, machine: m)
                             }

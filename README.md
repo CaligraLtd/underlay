@@ -50,6 +50,10 @@ If you’ve set up Touch ID on the Mac, Linux uses it by default for
 administrator requests and screen unlock. You can still use your Linux
 password. Saving a disk unlock key in Keychain is a separate choice.
 
+By default, Linux displays the current Music or Spotify track and can
+control playback. macOS may ask for permission the first time you use
+a playback control. Turn this off in **Settings → Integrations**.
+
 Nested virtualization is off by default because it can slow down Linux
 even when no inner VM is running. To use KVM on a supported Mac, turn
 on **Resources → Nested virtualization** and restart the machine.
@@ -121,8 +125,11 @@ Hold Control–Option–Command in Linux to see the keys for switching to
 macOS, opening Settings, suspending, restarting and powering off.
 Open **Settings → Shortcuts** for the full list.
 
-Install the Linux shell command in **Settings → General → Terminal**.
-Run it from Terminal on the Mac.
+During your first installation, you can add the `underlay` command to
+Terminal on the Mac. You can also install it later in **Settings → General
+→ Terminal**. Underlay creates a link at `/usr/local/bin/underlay` and
+leaves existing files alone. Once Linux is running, try these commands in
+Terminal.
 
 ```sh
 underlay                  # a login shell in Linux

@@ -38,6 +38,7 @@ enum Snapshots {
                 library.window.setContentSize(NSSize(width: 1040, height: 680))
                 model.previews.removeAll()
                 model.tab = .overview
+                model.preferences.commandStatus = .available
                 model.snapshots = []
                 model.stage([], selected: nil)
                 model.preferences.setAccess(RequiredAccess(keys: true, microphone: .authorized, camera: .authorized))
@@ -79,6 +80,12 @@ enum Snapshots {
                 model.draft.name = "alex"
                 model.draft.encrypt = true
             },
+            shot("setup-terminal-installed") {
+                model.preferences.commandStatus = .installed
+                var s = LibraryModel.Setup(machine: "arch", source: "Arch Linux", desktop: .hyprland, imported: false)
+                s.progress = 0.31; s.status = "Downloading Arch Linux, 212 of 678 MB"
+                model.stage([arch], selected: "arch", setup: s)
+            },
             shot("setup-disk") {
                 var s = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
                 s.progress = 0.31; s.status = "Downloading Fedora 45, 212 of 678 MB"
@@ -92,6 +99,12 @@ enum Snapshots {
             shot("setup-first-boot") {
                 var s = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
                 s.phase = .firstBoot; s.progress = 1; s.boot = .installing
+                model.stage([fedora], selected: "fedora", guest: "fedora", run: .starting, setup: s)
+            },
+            shot("setup-terminal-small") {
+                library.window.setContentSize(NSSize(width: 870, height: 550))
+                var s = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
+                s.phase = .firstBoot; s.boot = .installing
                 model.stage([fedora], selected: "fedora", guest: "fedora", run: .starting, setup: s)
             },
             shot("retry") {
