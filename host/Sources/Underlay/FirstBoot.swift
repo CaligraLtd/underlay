@@ -17,7 +17,7 @@ enum FirstBoot: String {
     static func probe(desktop: Desktop, automatic: Bool) -> [String] {
         let script = #"""
         state=$(systemctl show -p ActiveState --value underlay-firstboot.service) || exit 1
-        stage=$(cat /run/underlay/setup-stage 2>/dev/null)
+        stage=$(cat /run/underlay/setup-stage 2>/dev/null || true)
         pending=/var/lib/underlay/pending-desktop
         if [ "$state" = failed ]; then
             if [ -s "$pending" ]; then echo interrupted; else echo failed; fi
@@ -64,7 +64,10 @@ enum FirstBoot: String {
                     gnome/gnome-shell|plasma/plasmashell|plasma/kwin_wayland|hyprland/Hyprland) ;;
                     *) continue ;;
                 esac
-                [ "$(stat -c %u "$file" 2>/dev/null)" = "$uid" ] || continue
+                # Non-dumpable processes like KWin can have root-owned
+                # proc files. Read the process's effective UID instead.
+                owner=$(awk '$1 == "Uid:" { print $3 }' "${file%/*}/status" 2>/dev/null)
+                [ "$owner" = "$uid" ] || continue
                 start=$(awk '$3 ~ /^[RSD]$/ { print $22 }' "${file%/*}/stat" 2>/dev/null)
                 [ -n "$start" ] || continue
                 case "$process" in

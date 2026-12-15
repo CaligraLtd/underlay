@@ -57,7 +57,7 @@ import Testing
         let mock = "systemctl() { if [ \"$1\" = show ]; then echo \(service); else return \(login ? 0 : 1); fi; }\n"
         let commands = """
         loginctl() { if [ "$1" = show-seat ]; then echo c1; else echo \(uid); fi; }
-        stat() { echo \(uid); }
+        stat() { case "$3" in */comm) echo 0 ;; *) echo \(uid) ;; esac; }
         getconf() { echo 100; }
 
         """
@@ -91,8 +91,9 @@ import Testing
     for path in ["users/1000", "users/42", "proc/net", "proc/10", "proc/20"] {
         try FileManager.default.createDirectory(at: dir.appendingPathComponent(path), withIntermediateDirectories: true)
     }
-    func process(_ pid: Int, _ name: String, state: String = "S") throws {
+    func process(_ pid: Int, _ name: String, state: String = "S", uid: Int = 1000) throws {
         try write("proc/\(pid)/comm", name + "\n")
+        try write("proc/\(pid)/status", "Name:\t\(name)\nUid:\t1000\t\(uid)\t\(uid)\t\(uid)\n")
         try write("proc/\(pid)/stat", "\(pid) (\(name)) \(state) " + String(repeating: "0 ", count: 18) + "9000\n")
     }
     try write("proc/uptime", "92.50 100.00\n")
@@ -108,7 +109,8 @@ import Testing
     #expect(try probe("active", automatic: true) == "starting")
     try process(10, "Hyprland")
     #expect(try probe("active", desktop: .hyprland, automatic: true) == "graphical 2500")
-    try process(10, "gnome-shell")
+    try process(10, "gnome-shell", uid: 42)
+    #expect(try probe("active", desktop: .gnome) == "starting")  // Different effective UID.
     #expect(try probe("active", desktop: .gnome, uid: 42) == "starting")  // Other user's socket.
     try write("proc/net/unix", "a: 02 00 00010000 0001 01 9 ./users/42/wayland-0\n")
     #expect(try probe("active", desktop: .gnome, uid: 42) == "graphical 2500")
