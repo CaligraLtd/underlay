@@ -442,12 +442,13 @@ final class EscapeOverlay {
     private let panel: NSPanel
 
     init(over window: NSWindow, stopping: Bool) {
-        let host = NSHostingView(rootView: EscapeView(stopping: stopping))
+        let host = NSHostingView(rootView: EscapeView(stopping: stopping, compact: window.frame.width < 560))
         let size = host.fittingSize
         let f = window.frame
         panel = NSPanel(contentRect: NSRect(x: f.midX - size.width / 2, y: f.midY - size.height / 2,
                                             width: size.width, height: size.height),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.appearance = window.appearance
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -463,28 +464,42 @@ final class EscapeOverlay {
     func close() { panel.orderOut(nil) }
 }
 
+/// The modifiers are already held. Settings has the full shortcut list.
 private struct EscapeView: View {
     let stopping: Bool
+    let compact: Bool
+
+    private func item(_ shortcut: GuestShortcut, _ symbol: String, _ label: String? = nil) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: symbol).font(.system(size: 20)).frame(height: 24)
+            Text(label ?? shortcut.title)
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(1).minimumScaleFactor(0.85)
+            Keys(keys: [shortcut.rawValue])
+        }
+        .foregroundStyle(stopping && shortcut == .power ? Theme.red : Theme.text)
+        .frame(width: compact ? 80 : 100)
+    }
 
     var body: some View {
-        VStack(spacing: 12) {
-            ForEach(GuestShortcut.navigation + GuestShortcut.machine, id: \.self) { shortcut in
-                if shortcut == .suspend { Divider() }
-                HStack {
-                    Text(stopping && shortcut == .power ? "Force Power Off" : shortcut.title)
-                        .font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
-                    Spacer()
-                    shortcut.keys
-                }
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        let force = compact ? "Force Off" : "Force Power Off"
+        VStack(spacing: 14) {
+            HStack(spacing: 0) {
+                item(.switchSystem, "macwindow", compact ? "Mac" : "Switch to Mac")
+                item(.settings, "gearshape", "Settings")
+                item(.suspend, "pause")
+                item(.restart, "arrow.clockwise")
+                item(.power, "power", stopping ? force : nil)
             }
             if stopping {
-                Text("Forcing power off can lose unsaved work.")
-                    .font(.system(size: 12)).foregroundStyle(Theme.red)
+                Text("Press Q again to force power off. Unsaved work will be lost.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.text)
             }
         }
-        .padding(20).frame(width: 406)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.edge))
+        .padding(.horizontal, compact ? 8 : 16).padding(.vertical, 18)
+        .background(.regularMaterial, in: shape)
+        .overlay(shape.strokeBorder(.primary.opacity(0.12)))
         .padding(12)
     }
 }

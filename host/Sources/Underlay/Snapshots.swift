@@ -196,13 +196,17 @@ enum Snapshots {
             backdrop.orderBack(nil)
             return backdrop.windowNumber
         }))
-        steps.append(("keys", {
-            library.window.orderOut(nil)
-            backdrop.orderFront(nil)
-            let overlay = EscapeOverlay(over: backdrop, stopping: false)
-            keep.append(overlay)
-            return overlay.windowNumber
-        }))
+        for stopping in [false, true] {
+            steps.append((stopping ? "keys-stopping" : "keys", {
+                library.window.orderOut(nil)
+                backdrop.appearance = library.window.appearance
+                backdrop.setContentSize(NSSize(width: stopping ? 460 : 760, height: 260))
+                backdrop.orderFront(nil)
+                let overlay = EscapeOverlay(over: backdrop, stopping: stopping)
+                keep.append(overlay)
+                return overlay.windowNumber
+            }))
+        }
 
         if let names = env["UNDERLAY_PREVIEW_SCREENS"]?.split(separator: " "), !names.isEmpty {
             steps = steps.filter { names.contains(Substring($0.0)) }
