@@ -37,6 +37,30 @@ struct ScreenMode: Equatable {
     }
 }
 
+/// A mode’s backing pixels can exceed the physical panel. A mode
+/// matching its logical size gives us an unscaled fallback for monitors
+/// whose driver does not identify a native timing.
+struct PanelTiming {
+    let pixels: CGSize
+    let points: CGSize
+    let native: Bool
+
+    static func panel(in timings: [Self], desktop: CGSize) -> CGSize? {
+        func largest(_ candidates: [Self]) -> CGSize? {
+            candidates.map(\.pixels).max { $0.width * $0.height < $1.width * $1.height }
+        }
+        let valid = timings.filter { $0.pixels.width > 0 && $0.pixels.height > 0 }
+        if let native = largest(valid.filter(\.native)) { return native }
+        // Some incomplete lists contain only small compatibility modes.
+        // Never shrink below the visible desktop based on those.
+        return largest(valid.filter {
+            $0.points == $0.pixels &&
+                max($0.pixels.width, $0.pixels.height) >= max(desktop.width, desktop.height) &&
+                min($0.pixels.width, $0.pixels.height) >= min(desktop.width, desktop.height)
+        })
+    }
+}
+
 /// Which system a display shows.
 enum Owner: String {
     case linux, mac
@@ -92,11 +116,14 @@ enum Screens {
         // Some panels expose their native timing only among duplicate
         // low-resolution modes. Do not guess from the monitor's size.
         let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
-        guard let modes = CGDisplayCopyAllDisplayModes(display, options) as? [CGDisplayMode],
-              let native = modes.filter({ $0.ioFlags & UInt32(kDisplayModeNativeFlag) != 0 })
-                .max(by: { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight })
-        else { return mode }
-        return mode.capped(to: CGSize(width: native.pixelWidth, height: native.pixelHeight))
+        guard let modes = CGDisplayCopyAllDisplayModes(display, options) as? [CGDisplayMode] else { return mode }
+        let timings = modes.map {
+            PanelTiming(pixels: CGSize(width: $0.pixelWidth, height: $0.pixelHeight),
+                        points: CGSize(width: $0.width, height: $0.height),
+                        native: $0.ioFlags & UInt32(kDisplayModeNativeFlag) != 0)
+        }
+        guard let panel = PanelTiming.panel(in: timings, desktop: screen.frame.size) else { return mode }
+        return mode.capped(to: panel)
     }
 
     /// The camera housing at the top of a MacBook's panel, in the scanout's

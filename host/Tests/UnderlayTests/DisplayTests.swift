@@ -95,3 +95,38 @@ import Testing
     }
     #expect(changes == 5)
 }
+
+@Test func scaledExternalDisplayWithoutNativeFlag() {
+    let logical = CGSize(width: 3200, height: 1800)
+    let panel = CGSize(width: 3840, height: 2160)
+    let backing = CGSize(width: 6400, height: 3600)
+    let scaled = PanelTiming(pixels: backing, points: logical, native: false)
+    let fallback = PanelTiming(pixels: panel, points: panel, native: false)
+    let low = CGSize(width: 1920, height: 1080)
+    let compatibility = PanelTiming(pixels: low, points: low, native: false)
+    let modes = [scaled, compatibility, fallback]
+    #expect(PanelTiming.panel(in: modes, desktop: logical) == panel)
+    #expect(PanelTiming.panel(in: modes, desktop: CGSize(width: 1800, height: 3200)) == panel)
+    #expect(PanelTiming.panel(in: [scaled, compatibility], desktop: logical) == nil)
+    #expect(PanelTiming.panel(in: [], desktop: logical) == nil)
+    let known = PanelTiming(pixels: logical, points: logical, native: true)
+    #expect(PanelTiming.panel(in: modes + [known], desktop: logical) == logical)
+}
+
+@Test @MainActor func scaledExternalCursorMatchesScanoutAndLetterboxing() throws {
+    let view = testScreenView()
+    view.frame.size = CGSize(width: 3200, height: 1800)
+    view.tiles.configure(width: 3840, height: 2160)
+    let image = try #require(CGContext(data: nil, width: 48, height: 36, bitsPerComponent: 8,
+                                       bytesPerRow: 192, space: CGColorSpaceCreateDeviceRGB(),
+                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+    view.setCursor((image, CGPoint(x: 12, y: 6)))
+    #expect(view.cursor?.image.size == CGSize(width: 40, height: 30))
+    #expect(view.cursor?.hotSpot == CGPoint(x: 10, y: 5))
+    view.frame.size = CGSize(width: 1920, height: 1200)
+    view.layout()
+    #expect(view.cursor?.image.size == CGSize(width: 24, height: 18))
+    #expect(view.cursor?.hotSpot == CGPoint(x: 6, y: 3))
+    view.setCursor(nil)
+    #expect(view.cursor == nil)
+}

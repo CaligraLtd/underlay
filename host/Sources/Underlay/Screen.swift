@@ -70,18 +70,30 @@ final class ScreenView: NSView {
     /// The guest's cursor as the host's, while macOS has the pointer: it
     /// follows the mouse with no frame of delay. Hidden while the guest
     /// draws its own or has none.
-    private var cursor: NSCursor?
+    private(set) var cursor: NSCursor?
+    private var cursorShape: (image: CGImage, hot: CGPoint)?
+    private var cursorScale: CGFloat = 0
 
     /// Sets the guest's cursor from its pixels, which are the scanout's.
     func setCursor(_ c: (image: CGImage, hot: CGPoint)?) {
-        if let c {
-            let scale = window?.backingScaleFactor ?? 2
-            let size = NSSize(width: CGFloat(c.image.width) / scale, height: CGFloat(c.image.height) / scale)
-            cursor = NSCursor(image: NSImage(cgImage: c.image, size: size),
-                              hotSpot: NSPoint(x: c.hot.x / scale, y: c.hot.y / scale))
-        } else {
+        cursorShape = c
+        cursorScale = 0
+        if c == nil {
             cursor = nil
+            refreshCursor()
+        } else {
+            fitCursor()
         }
+    }
+
+    private func fitCursor() {
+        guard let c = cursorShape else { return }
+        let scale = tiles.pointsPerPixel(in: bounds) ?? 1 / (window?.backingScaleFactor ?? 2)
+        guard scale != cursorScale else { return }
+        cursorScale = scale
+        let size = NSSize(width: CGFloat(c.image.width) * scale, height: CGFloat(c.image.height) * scale)
+        cursor = NSCursor(image: NSImage(cgImage: c.image, size: size),
+                          hotSpot: NSPoint(x: c.hot.x * scale, y: c.hot.y * scale))
         refreshCursor()
     }
 
@@ -118,6 +130,7 @@ final class ScreenView: NSView {
         super.layout()
         tiles.relayout()
         overlay.relayout()
+        fitCursor()
         hud.place(in: bounds, scale: window?.backingScaleFactor ?? 2)
     }
 

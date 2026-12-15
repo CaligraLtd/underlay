@@ -227,6 +227,9 @@ final class DisplayChannel {
             if let target = layer(scanout) {
                 target.pacer?.newSurfaces()
                 target.tiles.configure(width: size.width, height: size.height)
+                // A new scanout mode can change the Mac cursor scale
+                // without the guest sending a new shape.
+                if let shape = cursors[scanout]?.shape { notifyCursor(scanout, shape) }
             }
         case Proto.frame:
             let scanout = u32(buf, 24), generation = u32(buf, 28), index = u32(buf, 32)

@@ -155,6 +155,15 @@ final class Tiles {
         return out.makeImage()
     }
 
+    /// Use the displayed frame's scale for the Mac cursor too. The guest
+    /// may use fewer pixels than the backing store or be letterboxed.
+    func pointsPerPixel(in bounds: CGRect) -> CGFloat? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard size.width > 0, size.height > 0, bounds.width > 0, bounds.height > 0 else { return nil }
+        return min(bounds.width / size.width, bounds.height / size.height)
+    }
+
     /// Where the scanout is drawn in `bounds`, or `bounds` before the first
     /// surfaces arrive.
     func rect(in bounds: CGRect) -> CGRect {
