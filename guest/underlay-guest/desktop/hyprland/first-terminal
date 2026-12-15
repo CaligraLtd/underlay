@@ -1,0 +1,8 @@
+#!/bin/sh
+# Record the first launch from inside kitty, after it can create a window.
+state=${XDG_STATE_HOME:-"$HOME/.local/state"}/underlay-hello
+[ ! -e "$state" ] || exit 0
+exec kitty sh -c '
+    mkdir -p "${1%/*}" && touch "$1"
+    exec "${SHELL:-/bin/bash}" -l
+' sh "$state"
