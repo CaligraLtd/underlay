@@ -20,6 +20,10 @@ until you enable it for a running machine. If you revoke a permission,
 existing machines remain available. Restore access in **Settings → Permissions**
 before creating another machine.
 
+On first run, hold **Control–Option–Command** and press **H**. Release
+the keys to continue. This shortcut switches between Linux and macOS.
+To practice again, open **Settings → Shortcuts → Practice Switching**.
+
 Choose a distribution and desktop, then create a Linux account. Underlay
 downloads the image, prepares the disk and shows the live Linux console
 during installation. Click the preview to open Linux.

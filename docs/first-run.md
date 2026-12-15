@@ -10,13 +10,14 @@ preserves the machine.
 | Stage | Owner | Evidence and recovery |
 | --- | --- | --- |
 | macOS access | `AccessSetup`, `LibraryModel` | Require Accessibility, Microphone and Camera before provisioning. Review Permissions opens the recovery controls for existing machines. |
+| Practice switching | `ShortcutPractice`, `LibraryModel` | On first run with an empty library, practice ⌃⌥⌘H after granting access. Release the modifiers to continue automatically. Completion is saved per macOS user. Existing libraries can replay the exercise in Settings → Shortcuts. |
 | Choose Linux | `Onboarding.swift`, `LibraryModel.Draft` | First run and New Machine use one picker. The distribution determines available desktops. An import keeps its accounts. |
 | Prepare disk | `Bundled.prepareDisk`, `ImageBuild` | The builder reports progress. Disk errors offer the build log and a retry. Cancellation waits for the worker before discarding the new machine. |
 | Encrypt disk (optional) | `DiskCreation`, `ImageBuild.provision` | New installs only. Confirm a recovery passphrase and optionally save a key for Touch ID. Verify the encrypted copy before creating the account. |
 | Create account | `account.rs`, `firstboot` | The service either consumes the account or prompts on tty1. The Mac stores the pending login preference without saving the password. |
 | Install desktop | `setup-desktop` | Package and configuration failures leave a pending desktop. Restart and Retry reboots that machine and reuses the existing account. Save any open work first. |
 | Start session | `FirstBoot.swift` | Automatic login requires a Wayland socket and the corresponding desktop process under the same UID. Manual GNOME and Arch Plasma require a working graphical greeter or an active desktop. Other manual Plasma installs, Hyprland and console installs use tty1. |
-| Hand over | `LibraryModel.setupDone`, `desk.rs` | Clear the pending preference, request fresh Mesa information and show the shortcut back to macOS. |
+| Hand over | `LibraryModel.setupDone`, `desk.rs` | Clear the pending preference, request fresh Mesa information and show the running machine. |
 
 Disk progress and completion must match the pending writer ID. A cancel
 or quit keeps the process alive until the writer returns. Only then can
@@ -99,6 +100,10 @@ Also verify the following on the release build.
   one during setup. Confirm the form survives, provisioning stays blocked
   and existing machines remain accessible. Check that the camera stays
   off until a session is explicitly shared.
+- Try the switch shortcut with a missing modifier, then with all three.
+  Verify that the picker appears after release and stays available on
+  relaunch. During practice from Shortcuts, verify that a mistyped power
+  shortcut leaves the guest running.
 - Use only the keyboard, then VoiceOver. Verify machine name, state,
   selection, reorder actions and the return from Settings. Check long
   names and short screens. With A running and B selected, confirm changes
