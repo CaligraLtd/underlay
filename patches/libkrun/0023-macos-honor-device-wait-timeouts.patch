@@ -1,0 +1,72 @@
+From: Underlay <underlay@localhost>
+Subject: [PATCH] macos: honor epoll timeouts and sleep idle input workers until events
+
+diff --git a/src/devices/src/virtio/input/worker.rs b/src/devices/src/virtio/input/worker.rs
+index b95d131..900cf38 100644
+--- a/src/devices/src/virtio/input/worker.rs
++++ b/src/devices/src/virtio/input/worker.rs
+@@ -118,7 +118,7 @@ impl InputWorker {
+         let mut events = vec![EpollEvent::default(); 16];
+ 
+         'event_loop: loop {
+-            let num_events = match epoll.wait(events.len(), 1000, &mut events) {
++            let num_events = match epoll.wait(events.len(), -1, &mut events) {
+                 Ok(n) => n,
+                 Err(e) => {
+                     error!("Epoll wait failed: {:?}", e);
+diff --git a/src/utils/src/macos/epoll.rs b/src/utils/src/macos/epoll.rs
+index e2f9244..c3abdb4 100644
+--- a/src/utils/src/macos/epoll.rs
++++ b/src/utils/src/macos/epoll.rs
+@@ -264,16 +264,11 @@ impl Epoll {
+         timeout: i32,
+         events: &mut [EpollEvent],
+     ) -> io::Result<usize> {
+-        let _tout = if timeout >= 0 {
+-            Some(Duration::from_millis(timeout as u64))
+-        } else {
+-            None
+-        };
+-
+-        let ts = libc::timespec {
+-            tv_sec: 3,
+-            tv_nsec: 0,
+-        };
++        let timeout = (timeout >= 0).then(|| Duration::from_millis(timeout as u64));
++        let ts = timeout.map(|d| libc::timespec {
++            tv_sec: d.as_secs() as libc::time_t,
++            tv_nsec: d.subsec_nanos().into(),
++        });
+ 
+         let mut kevs = vec![Kevent::default(); events.len()];
+         debug!("kevs len: {}", kevs.len());
+@@ -283,8 +278,8 @@ impl Epoll {
+                 ptr::null(),
+                 0,
+                 kevs.as_mut_ptr() as *mut libc::kevent,
+-                max_events as i32,
+-                &ts as *const libc::timespec,
++                max_events.min(events.len()) as i32,
++                ts.as_ref().map_or(ptr::null(), ptr::from_ref),
+             )
+         };
+ 
+@@ -352,6 +347,18 @@ mod tests {
+ 
+     use crate::eventfd::{EventFd, EFD_NONBLOCK};
+ 
++    #[test]
++    fn idle_wait_respects_timeout() {
++        let epoll = Epoll::new().unwrap();
++        let mut events = [EpollEvent::default()];
++        for timeout in [0, 25] {
++            let start = std::time::Instant::now();
++            assert_eq!(epoll.wait(1, timeout, &mut events).unwrap(), 0);
++            assert!(start.elapsed() >= Duration::from_millis(timeout as u64));
++            assert!(start.elapsed() < Duration::from_secs(2));
++        }
++    }
++
+     #[test]
+     fn test_event_ops() {
+         let mut event = EpollEvent::default();
