@@ -24,7 +24,11 @@ struct Machine: Codable, Equatable, Identifiable {
     /// 0: the app's default for this Mac.
     var cpus = 0
     var memoryMiB = 0
+    var bridgeInterface: String?
     var diskGiB = 0
+    var effectiveCPUs: Int { cpus > 0 ? cpus : max(2, ProcessInfo.processInfo.activeProcessorCount - 2) }
+    var effectiveMemoryMiB: Int { memoryMiB > 0 ? memoryMiB : Int(ProcessInfo.processInfo.physicalMemory / 2 / (1 << 20)) }
+    var effectiveDiskGB: Int { diskGiB > 0 ? diskGiB : 128 }
     var shares: [SharedFolder] = []
     var created = Date()
     /// Which distribution, as Distro names them or as the system on an
@@ -35,6 +39,9 @@ struct Machine: Codable, Equatable, Identifiable {
     var system: String?
     /// The desktop the first run set up.
     var desktop: String?
+    /// Non-nil until the first session or login screen has been observed.
+    /// No account credentials are persisted on the Mac.
+    var pendingAutologin: Bool?
     /// What the app's kernel is told to start this system (its root and
     /// the like). With it the app boots its own kernel; without it the
     /// disk's own boot loader runs, through the firmware.
@@ -184,6 +191,26 @@ enum Machines {
         change(&m)
         guard m != current else { return }
         save(m)
+    }
+
+    /// Edit only the selected machine, preserving unrelated changes made
+    /// since its editor opened. Never recreate a deleted machine.
+    static func edit(_ id: String, _ change: (inout Machine) -> Void) throws -> Machine {
+        guard kept else {
+            if current.id == id { update(change) }
+            return current
+        }
+        let m = try editFile(file(id), id: id, change)
+        if cached?.id == id { cached = m }
+        return m
+    }
+
+    static func editFile(_ url: URL, id: String, _ change: (inout Machine) -> Void) throws -> Machine {
+        var m = try decoder.decode(Machine.self, from: Data(contentsOf: url))
+        m.id = id
+        change(&m)
+        try encoder.encode(m).write(to: url, options: .atomic)
+        return m
     }
 
     /// The machine the app opens next.

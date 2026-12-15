@@ -58,8 +58,8 @@ final class Remote {
         case "edge": app.edgeBar == nil ? app.windows.values.first.map { app.showEdgeBar(over: $0) } : app.hideEdgeBar()
         case "state":
             let m = app.library?.model
-            NSLog("Underlay: state: run %@, setup %@, tip %d", String(describing: app.guestState.run),
-                  String(describing: m?.setup?.phase), m?.tip == true ? 1 : 0)
+            NSLog("Underlay: state: run %@, setup %@, boot %@, tip %d", String(describing: app.guestState.run),
+                  String(describing: m?.setup?.phase), m?.setup?.boot.rawValue ?? "-", m?.tip == true ? 1 : 0)
         case "linux": app.goToLinux()
         case "displays":
             for d in Screens.connected() {
@@ -83,7 +83,7 @@ final class Remote {
             app.windows.values.forEach { $0.orderOut(nil) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                 app.windows.values.forEach { $0.orderFront(nil) }
-                if w.count > 1 { app.pacers.forEach { slot, p in app.windows[slot].map { p.attach(to: $0.view) } } }
+                if w.count > 1 { app.windows.keys.forEach(app.reattachLinks) }
             }
         case "keys": app.escape == nil ? app.showEscape() : app.hideEscape()
         case "snap" where w.count == 2: app.display?.snapshot(to: URL(fileURLWithPath: w[1]))

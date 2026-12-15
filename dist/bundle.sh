@@ -31,6 +31,7 @@ rm -rf "$app"
 c=$app/Contents
 mkdir -p "$c/MacOS" "$c/Helpers" "$c/Frameworks" "$c/Resources/vulkan"
 
+cp "$root/host/.build/release/underlay-usb" "$c/Helpers/"
 cp "$root/host/.build/release/Underlay" "$c/MacOS/Underlay"
 cp "$root/target/release/underlayd" "$root/target/release/underlay" "$prefix/bin/gvproxy" "$c/Helpers/"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
@@ -154,7 +155,13 @@ if not sdks:
 if sdks:
     have = {"dyld_stub_binder"}
     for t in glob.glob(sdks[-1] + "/usr/lib/system/*.tbd") + [sdks[-1] + "/usr/lib/libSystem.B.tbd"]:
-        have |= set(re.findall(r"[\s\[,'\"](_[\w$.]+)", open(t, errors="ignore").read()))
+        exports = open(t, errors="ignore").read()
+        have |= set(re.findall(r"[\s\[,'\"](_[\w$.]+)", exports))
+        # Text-based stubs list Objective-C classes by name. nm shows
+        # the runtime symbols for those same classes in Swift helpers.
+        for group in re.findall(r"objc-classes:\s*\[([^]]*)\]", exports):
+            for name in re.findall(r"[\w$.]+", group):
+                have.update(["_OBJC_CLASS_$_" + name, "_OBJC_METACLASS_$_" + name])
     bad = []
     for p in [os.path.join(fw, b) for b in names.values()] + glob.glob(os.path.join(contents, "Helpers", "*")):
         out = subprocess.run(["nm", "-m", "-u", p], capture_output=True, text=True).stdout
@@ -195,7 +202,7 @@ if [ -n "$kernel$builder" ]; then
     cp -R "$root/guest/image/keys" "$c/Resources/builder/keys"
     # What a guest that is not Arch has of ours, and the kernel's modules.
     echo "guest kit from $packages"
-    "$root/guest/kit/build.sh" "$packages" "$c/Resources/kit"
+    "$root/guest/kit/build.sh" "$packages" "$c/Resources/kit" "$kernel"
     # The app boots the kernel of -k with the modules of -p's package: a
     # guest whose kernel has none of its modules has no display and no agent.
     release=$(cat "$c/Resources/kit/release")
@@ -229,7 +236,7 @@ fi
 # new app to it each time, one signed with the same certificate is not.
 sign=(-s "${SIGN_IDENTITY:--}" -f)
 [ -n "${SIGN_KEYCHAIN:-}" ] && sign+=(--keychain "$SIGN_KEYCHAIN")
-for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay"; do
+for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay" "$c/Helpers/underlay-usb"; do
     codesign "${sign[@]}" "$f"
 done
 codesign "${sign[@]}" --entitlements "$root/dist/underlayd.entitlements" "$c/Helpers/underlayd"

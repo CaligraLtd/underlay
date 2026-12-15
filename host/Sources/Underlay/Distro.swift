@@ -35,10 +35,10 @@ enum Distro: String, CaseIterable, Identifiable {
 
     var line: String {
         switch self {
-        case .arch: "Rolling release. A minimal system you build on."
-        case .fedora: "Fedora Workstation, or Fedora KDE Plasma Desktop."
-        case .ubuntu: "Ubuntu Desktop, or Kubuntu."
-        case .debian: "Stable release, with GNOME or KDE Plasma."
+        case .arch: "A minimal system. The only option with Hyprland."
+        case .fedora: "Recent software with GNOME or KDE Plasma."
+        case .ubuntu: "Long-term support with Ubuntu Desktop or Kubuntu."
+        case .debian: "A stable base with GNOME or KDE Plasma."
         }
     }
 

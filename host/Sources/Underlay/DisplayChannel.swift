@@ -39,6 +39,23 @@ final class DisplayChannel {
         }
     }
 
+    // A login prompt can be static. Keep the latest complete frame
+    // even if its window is being recreated during a display change.
+    var hasPicture: Bool { queue.sync { shown.keys.contains { layer($0) != nil } } }
+
+    func newBoot() {
+        queue.async { [self] in
+            for id in scanouts.keys {
+                layer(id)?.tiles.clear()
+                layer(id)?.pacer?.newSurfaces()
+            }
+            scanouts.removeAll()
+            shown.removeAll()
+            sizes.removeAll()
+            cursors.removeAll()
+        }
+    }
+
     func setLayer(_ tiles: Tiles?, pacer: Pacer? = nil, overlay: CursorOverlay? = nil, for scanout: UInt32) {
         layersLock.lock()
         layers[scanout] = tiles.map { ($0, pacer, overlay) }
@@ -46,7 +63,15 @@ final class DisplayChannel {
         // A window opened after its scanout's surfaces came still needs the
         // scanout's size.
         queue.async { [self] in
-            if let tiles, let size = sizes[scanout] { tiles.configure(width: size.width, height: size.height) }
+            if let tiles, let size = sizes[scanout] {
+                tiles.configure(width: size.width, height: size.height)
+                overlay?.set(scanoutSize: CGSize(width: size.width, height: size.height))
+                if let ring = scanouts[scanout], let frame = shown[scanout],
+                   let index = ring.surfaces.firstIndex(where: { $0 === frame }) {
+                    tiles.show(ring.surfaces, index: index,
+                               damage: CGRect(x: 0, y: 0, width: size.width, height: size.height))
+                }
+            }
         }
     }
 
@@ -153,18 +178,23 @@ final class DisplayChannel {
                 NSLog("display channel: scanout %u: could not look up its surfaces", scanout)
                 return
             }
+            shown[scanout] = nil
             scanouts[scanout] = (generation, surfaces)
             let size = (width: Int(u32(buf, tail + 8)), height: Int(u32(buf, tail + 12)))
             sizes[scanout] = size
-            layer(scanout)?.tiles.configure(width: size.width, height: size.height)
+            if let target = layer(scanout) {
+                target.pacer?.newSurfaces()
+                target.tiles.configure(width: size.width, height: size.height)
+            }
         case Proto.frame:
             let scanout = u32(buf, 24), generation = u32(buf, 28), index = u32(buf, 32)
             let dropped = u32(buf, 36)
             let seq = buf.loadUnaligned(fromByteOffset: 40, as: UInt64.self)
             let flush = buf.loadUnaligned(fromByteOffset: 48, as: UInt64.self)
             let damage = CGRect(x: Int(u32(buf, 56)), y: Int(u32(buf, 60)), width: Int(u32(buf, 64)), height: Int(u32(buf, 68)))
-            guard let s = scanouts[scanout], s.generation == generation, Int(index) < s.surfaces.count,
-                  let (tiles, pacer) = layer(scanout) else { return }
+            guard let s = scanouts[scanout], s.generation == generation, Int(index) < s.surfaces.count else { return }
+            shown[scanout] = s.surfaces[Int(index)]
+            guard let (tiles, pacer) = layer(scanout) else { return }
             tiles.show(s.surfaces, index: Int(index), damage: damage)
             let applied = uptimeNs()
             let times = Stutter.Times(
@@ -174,7 +204,6 @@ final class DisplayChannel {
             if trace.isOn {
                 trace.frame(scanout: scanout, seq: seq, dropped: dropped, flushNs: flush, recvNs: received, appliedNs: applied)
             }
-            shown[scanout] = s.surfaces[Int(index)]
             onFrame?(scanout, generation, index, seq)
         case Proto.disabled:
             let scanout = u32(buf, 24)

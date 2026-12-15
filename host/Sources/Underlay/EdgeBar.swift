@@ -31,7 +31,7 @@ final class EdgeBar {
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.level = NSWindow.Level(rawValue: window.level.rawValue + 1)
-        panel.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .stationary]
+        panel.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .stationary, .moveToActiveSpace]
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.contentView = host
         panel.alphaValue = 0

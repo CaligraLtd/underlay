@@ -207,13 +207,14 @@ struct ScreenPreview: View {
     let image: NSImage?
     let distro: String?
     var dimmed = false
+    var fit = false
 
     var body: some View {
         GeometryReader { g in
             ZStack {
                 if let image {
-                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
-                        .frame(width: g.size.width, height: g.size.height).clipped()
+                    Image(nsImage: image).resizable().aspectRatio(contentMode: fit ? .fit : .fill)
+                        .frame(width: g.size.width, height: g.size.height).background(Color.black).clipped()
                 } else {
                     // Nothing seen of it yet: its mark on an empty screen.
                     Theme.surface

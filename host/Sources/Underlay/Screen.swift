@@ -5,6 +5,18 @@ import AppKit
 final class ScreenView: NSView {
     let input: InputTranslator
     let capture: PointerCapture
+    /// A hidden view may have no window.screen. Remember the panel's
+    /// requested rate across ordering out, reattachment and sleep.
+    private(set) var preferredRate: CAFrameRateRange = .default
+    var onRateChange: (() -> Void)?
+
+    func setRefreshRate(_ hz: Int) {
+        guard hz > 0, Float(hz) != preferredRate.preferred else { return }
+        let fps = Float(hz)
+        preferredRate = CAFrameRateRange(minimum: fps, maximum: fps, preferred: fps)
+        onRateChange?()
+    }
+
     /// The guest's cursor, drawn while the guest owns the pointer.
     let overlay = CursorOverlay()
     /// The guest's screen.
@@ -182,13 +194,24 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
         delegate = self
         if covering {
             level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
-            collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary]
+            // Returning from another desktop must bring every scanout
+            // into the active Space, including windows that never get key.
+            collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary, .moveToActiveSpace]
             hasShadow = false
         }
         cover(screen)
     }
 
+    func windowDidChangeScreen(_ notification: Notification) {
+        // A resizable guest can move between screens without a hotplug.
+        // Covering windows follow the explicit assignment in cover().
+        if styleMask.contains(.titled), let screen {
+            view.setRefreshRate(screen.maximumFramesPerSecond)
+        }
+    }
+
     func cover(_ screen: NSScreen) {
+        view.setRefreshRate(screen.maximumFramesPerSecond)
         guard styleMask.contains(.titled) else {
             setFrame(screen.frame, display: true)
             return

@@ -44,7 +44,7 @@ enum Desktop: UInt8, CaseIterable {
     var line: String {
         switch self {
         case .plasma: "A traditional desktop with a panel and detailed settings."
-        case .hyprland: "A tiling window manager, driven from the keyboard, with a bar, launcher and terminal."
+        case .hyprland: "Tiling windows. Click Apps or press ⌘Space to launch apps. Press ⌘Return for a terminal."
         case .gnome: "A simple desktop built around gestures and search."
         case .none: "Command line only."
         }

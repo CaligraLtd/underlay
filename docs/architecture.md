@@ -301,8 +301,12 @@ the end of `underlayd`'s log and offers to start the guest again.
 
 ## Shared folders
 
-Folders selected in the settings or during the first run are exposed as
-virtio-fs devices tagged `mac-NAME`. `underlay-shares.service` mounts
+Select a machine in the library and choose **Sharing** or **Manage Folders**.
+From Settings, the **Configure** menu also links to the selected machine.
+Edits are saved to that machine even while another guest runs. Changes
+to permissions and removals take effect when the machine next starts.
+
+The selected folders are exposed as virtio-fs devices tagged `mac-NAME`. `underlay-shares.service` mounts
 each of them at `/mnt/mac/NAME` during boot. The set of shares is fixed
 for the lifetime of a boot. A share can be read-only.
 
@@ -328,7 +332,7 @@ can take up to one second to appear in Linux.
 
 ## Host and guest integration
 
-Each feature in this section has a switch in the machine's Sharing tab. [security.md](security.md) lists what the host accepts
+The Integrations tab in Settings controls these features for all machines. [security.md](security.md) lists what the host accepts
 from the guest for each of them.
 
 ### Port forwarding
@@ -342,6 +346,20 @@ listener goes away.
 A program that listens only on the guest's loopback address is reached
 through a relay port that the agent opens. A port that is already in use
 on the Mac is left alone.
+
+Agent protocol 10 waits for the VMM to request `forward-v1` before it
+opens relays. When gvproxy restarts, the VMM replays its last snapshot
+on a separate worker. The agent sends a datagram to the private gateway
+to register an otherwise idle guest.
+
+When an administrator has configured a [socket_vmnet bridge](https://github.com/lima-vm/socket_vmnet)
+named `socket_vmnet.bridged.en0` or similar in `/var/run`, the Homebrew
+run directory or `/usr/local/var/run`, Resources offers that interface.
+Bridging bypasses gvproxy. Linux gets its own LAN address, services
+listening on that interface are reachable from the LAN and localhost
+forwarding is off. The VMM waits for agent protocol 10 before connecting
+the guest to the LAN. Update older guests on the shared network first.
+Restart the VM after restarting the external bridge.
 
 ### The `underlay` command
 
@@ -484,7 +502,8 @@ off and opens the app again on the new one.
 The app opens on the library and starts a machine when asked to. A new
 machine is set up there too: its disk is built, then the guest starts
 behind the window and installs its desktop, and the window reports
-progress until the guest's first-boot service has ended. Powering a
+progress until the requested session or login screen appears.
+See the [first-run review](first-run.md) for recovery and verification. Powering a
 machine off from the library returns to the library; powering it off from
 within Linux quits the app.
 
@@ -525,26 +544,27 @@ instead, which:
 
 A disk image of the user's goes through steps 3 to 6.
 
-The result is kept as `base.img` (`base-fedora.img` and so on), so
-further machines are clones of it and need no network. A base image older than a month is rebuilt when the
-next machine is created.
-
-A bundle can instead carry a finished image, compressed with LZFSE, in
-which case the first run needs no network.
+The builder keeps a base image per distribution and clones it for each
+new machine. After a month it tries to refresh the image. Arch also
+needs a fresh base when the bundled guest package changes, since its
+first boot runs before the first package upgrade. A cached base saves
+the image download. Installing desktop packages still needs a network.
 
 ### First-run window
 
-When no machine exists, the app shows a window that collects:
+With no machines, the library offers the available distributions and a
+disk import. For a new installation it asks for a desktop or console,
+an account and a login preference. During setup the user can optionally
+grant Accessibility permission for Mac shortcuts. An imported disk
+keeps its existing accounts and skips desktop provisioning.
 
-- which Linux: a distribution, or a disk image to import
-- the Linux account name and password
-- the desktop to install
-- the Accessibility and microphone permissions
-- the folders and clipboard directions to share
-
-The account details are sent to the agent, and the `firstboot` service
-creates the account before the first login prompt. A guest that receives
-no account asks for one on the console.
+The app sends account details to the agent in memory. The guest reads
+them from a root-only file on tmpfs and removes the file. If no account
+arrives, the guest asks for one on its console. For a desktop install,
+`firstboot` records the desktop and username in
+`/var/lib/underlay/pending-desktop` before marking the account created.
+The pending file permits another attempt on reboot. It is removed when
+`setup-desktop` succeeds.
 
 ### Desktop setup
 

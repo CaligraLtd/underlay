@@ -81,9 +81,18 @@ enum ImageBuild {
     private static let lock = NSLock()
     private static var children: [Process] = []
 
+    private static var cancelled = false
+
+    static func begin() {
+        lock.lock()
+        cancelled = false
+        lock.unlock()
+    }
+
     /// Stops a build under way; the app is quitting.
     static func cancel() {
         lock.lock()
+        cancelled = true
         let running = children
         lock.unlock()
         for p in running where p.isRunning { p.terminate() }
@@ -107,6 +116,14 @@ enum ImageBuild {
         let base = base(distro)
         let conf = base.appendingPathExtension("conf")
         var made = (try? fm.attributesOfItem(atPath: base.path)[.modificationDate]) as? Date
+        // Arch runs firstboot from the cached image before pacman can
+        // update it. Rebuild once when the bundled guest package changes.
+        let stamp = base.appendingPathExtension("guest")
+        let package = (try? fm.contentsOfDirectory(atPath: Bundled.repo.path))?
+            .first { $0.hasPrefix("underlay-guest-") && $0.contains(".pkg.tar.") && !$0.hasSuffix(".sig") }
+        if distro == .arch, let package, (try? String(contentsOf: stamp, encoding: .utf8)) != package {
+            made = nil
+        }
         // A base without its .conf cannot be started.
         if distro != .arch, Found(conf) == nil { made = nil }
         if made.map({ Date().timeIntervalSince($0) > fresh }) ?? true {
@@ -116,6 +133,7 @@ enum ImageBuild {
                 let found = try build(to: partial, distro: distro, source: nil, progress: progress)
                 try? fm.removeItem(at: base)
                 try fm.moveItem(at: partial, to: base)
+                if distro == .arch { try package?.write(to: stamp, atomically: true, encoding: .utf8) }
                 if let found {
                     try "distro=\(found.distro)\nname=\(found.name)\narguments=\(found.arguments)\n"
                         .write(to: conf, atomically: true, encoding: .utf8)
@@ -233,7 +251,9 @@ enum ImageBuild {
         try vm.run()
         lock.lock()
         children = [vm, gvproxy]
+        let stop = cancelled
         lock.unlock()
+        if stop { vm.terminate() }
         defer {
             lock.lock()
             children = []

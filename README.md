@@ -29,16 +29,16 @@ from its own servers, builds the disk and boots it.
 | Boot | A login prompt in under a second. |
 | Hardware | Sound, the microphone, networking, the battery, the lid, sleep, the clock and the time zone. |
 | Storage | A sparse disk image that grows on demand. On Arch Linux, optional LUKS encryption unlocked by the Mac's keychain after Touch ID, or by a passphrase. |
-| Shared folders | Selected Mac folders appear in Linux under `/mnt/mac`. |
+| Shared folders | Edit folders and permissions under Sharing. Retry missing mounts there. New folders, removals and access changes take effect after a restart. |
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |
-| Networking | A server that listens in Linux is reachable at `localhost` on the Mac. |
+| Networking | Forward Linux ports to `localhost` on the Mac or use an existing [socket_vmnet bridge](docs/architecture.md#port-forwarding). |
 | Command line | `underlay CMD` runs a command in Linux from the Mac's terminal. `mac-open` in Linux opens a URL, a shared file or a Mac application. |
 | Desktop integration | Mac applications in the Linux launcher, Linux notifications on the Mac, the Mac's media player exposed over MPRIS, and Touch ID for `sudo`, polkit and the lock screen. |
 | Machines | Several independent Linux installations, of different distributions if you like, one running at a time, kept in one window that starts them, shows each as it was left and holds its settings and snapshots. A new one offers GNOME, KDE Plasma or a plain console, and Hyprland on Arch Linux. |
 
 ### Known limitations
 
-- The camera is not available in Linux.
+- [USB sharing](docs/peripherals.md) requires an explicit Terminal command. USB audio and video transfers are unsupported.
 - Video decoding is not hardware accelerated.
 - Disk encryption is available on Arch Linux only.
 

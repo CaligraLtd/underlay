@@ -37,6 +37,9 @@ enum Bundled {
 
     static var underlayd: URL { contents.appendingPathComponent("Helpers/underlayd") }
     static var gvproxy: URL { contents.appendingPathComponent("Helpers/gvproxy") }
+    // A copied USB command must not work after switching machines.
+    private(set) static var usbSocket: URL?
+    static var usbHelper: URL { contents.appendingPathComponent("Helpers/underlay-usb") }
     static var command: URL { contents.appendingPathComponent("Helpers/underlay") }
     static var icd: URL { contents.appendingPathComponent("Resources/vulkan/kosmickrisp_icd.json") }
     static var packedImage: URL { contents.appendingPathComponent("Resources/disk.img.lzfse") }
@@ -76,6 +79,9 @@ enum Bundled {
 
     /// The guest's serial console, for when the screen shows nothing useful.
     static var consoleLog: URL {
+        if ProcessInfo.processInfo.environment["UNDERLAY_SUPPORT"] != nil {
+            return support.appendingPathComponent("Logs/console.log")
+        }
         let base = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("Logs/Underlay/console.log")
     }
@@ -83,21 +89,9 @@ enum Bundled {
     /// What underlayd logged in its last run.
     static var underlaydLog: URL { consoleLog.deletingLastPathComponent().appendingPathComponent("underlayd.log") }
 
-    static var cpus: Int {
-        let n = Machines.current.cpus
-        // Leave two cores to macOS and the app.
-        return n > 0 ? n : max(2, ProcessInfo.processInfo.activeProcessorCount - 2)
-    }
-
-    static var memoryMiB: Int {
-        let n = Machines.current.memoryMiB
-        return n > 0 ? n : Int(ProcessInfo.processInfo.physicalMemory / 2 / (1 << 20))
-    }
-
-    static var diskBytes: UInt64 {
-        let n = Machines.current.diskGiB
-        return UInt64(n > 0 ? n : 128) << 30
-    }
+    static var cpus: Int { Machines.current.effectiveCPUs }
+    static var memoryMiB: Int { Machines.current.effectiveMemoryMiB }
+    static var diskBytes: UInt64 { UInt64(Machines.current.effectiveDiskGB) << 30 }
 
     /// Makes the disk on first run, from the bundle's image or, where the
     /// bundle has the builder instead, from the network, and grows it to
@@ -147,16 +141,20 @@ enum Bundled {
         }
     }
 
-    /// Starts gvproxy listening at `net.sock` in a directory of the app's
-    /// own. The same path each time, so a restarted gvproxy is found by the
-    /// VM's network device again. No port forwards unless asked for: nothing
-    /// on the Mac reaches into the guest.
-    static func startNetwork() throws -> (Process, URL) {
+    static func networkPath() throws -> URL {
         sweepStale()
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("underlay-\(getpid())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        let sock = dir.appendingPathComponent("net.sock")
+        return dir.appendingPathComponent("net.sock")
+    }
+
+    /// The socket stays at the same path across proxy restarts.
+    static func startNetwork() throws -> (Process, URL) {
+        let sock = try networkPath()
+        let dir = sock.deletingLastPathComponent()
+        let api = dir.appendingPathComponent("api.sock")
+        unlink(api.path)
         unlink(sock.path)
         let p = Process()
         p.executableURL = gvproxy
@@ -164,16 +162,20 @@ enum Bundled {
         // Its API socket is for underlayd, which forwards the Mac's
         // localhost to the guest's ports through it.
         p.arguments = ["-listen-vfkit", "unixgram://\(sock.path)", "-ssh-port", ssh,
-                       "-listen", "unix://\(dir.appendingPathComponent("api.sock").path)",
+                       "-listen", "unix://\(api.path)",
                        "-pid-file", dir.appendingPathComponent("gvproxy.pid").path]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try p.run()
-        for _ in 0..<100 where !FileManager.default.fileExists(atPath: sock.path) {
+        func ready() -> Bool {
+            FileManager.default.fileExists(atPath: sock.path) && FileManager.default.fileExists(atPath: api.path)
+        }
+        for _ in 0..<100 where !ready() {
             guard p.isRunning else { break }
             usleep(20_000)
         }
-        guard p.isRunning, FileManager.default.fileExists(atPath: sock.path) else {
+        guard p.isRunning, ready() else {
+            if p.isRunning { p.terminate() }
             throw NSError(domain: "Underlay", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "gvproxy did not start"])
         }
@@ -238,10 +240,10 @@ enum Bundled {
         return (String(cString: buf) as NSString).lastPathComponent == "gvproxy"
     }
 
-    static func underlaydArguments(net: URL) -> [String] {
+    static func underlaydArguments(net: URL, bridge: String? = nil) -> [String] {
         try? FileManager.default.createDirectory(at: consoleLog.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
-        var args = ["--disk", disk.path, "--net", net.path, "--icd", icd.path, "--console", consoleLog.path,
+        var args = ["--disk", disk.path, bridge == nil ? "--net" : "--bridge-socket", bridge ?? net.path, "--icd", icd.path, "--console", consoleLog.path,
                     "--cpus", String(cpus), "--memory", String(memoryMiB)]
         let machine = Machines.current
         if machine.direct {
@@ -262,7 +264,11 @@ enum Bundled {
         // `underlay` command finds the machine, and gvproxy's API.
         let dir = net.deletingLastPathComponent()
         args += ["--exec", dir.appendingPathComponent("exec.sock").path]
-        if Config.forwardPorts { args += ["--forward", dir.appendingPathComponent("api.sock").path] }
+        let socket = dir.appendingPathComponent("usb-" + UUID().uuidString.prefix(12))
+        // Preserve the existing boot path even under a long custom TMPDIR.
+        usbSocket = socket.path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) ? socket : nil
+        if let usbSocket { args += ["--usb", usbSocket.path] }
+        if bridge == nil, Config.forwardPorts { args += ["--forward", dir.appendingPathComponent("api.sock").path] }
         if Config.openOnMac {
             args += ["--host-open"]
             if let apps = MacApps.write(to: dir.appendingPathComponent("apps")) { args += ["--mac-apps", apps.path] }

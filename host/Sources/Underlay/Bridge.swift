@@ -11,6 +11,8 @@ enum Bridge {
     /// Set by the app to the control socket's send.
     static var send: (Data) -> Void = { _ in }
 
+    static var setupReply: (([String]) -> Void)?
+
     static func post(_ topic: String, _ fields: [String]) {
         var p = Data([UInt8(topic.utf8.count)])
         p.append(contentsOf: topic.utf8)
@@ -33,6 +35,8 @@ enum Bridge {
         }
         DispatchQueue.main.async {
             switch topic {
+            case "shares-v1": ShareMounts.current?.receive(fields)
+            case "setup-v1": setupReply?(fields)
             case "ready":
                 Focus.shared.resend()
                 Media.shared.resend()

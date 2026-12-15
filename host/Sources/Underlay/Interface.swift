@@ -211,7 +211,10 @@ extension App: NSMenuDelegate {
         NSLog("Underlay: the library shows%@", settings ? ", on the settings" : "")
         if settings { library.model.showSettings() } else {
             library.model.pane = .machine
-            if let tab, library.model.editable { library.model.tab = tab }
+            if let tab {
+                if let guest = library.model.guest { library.model.select(guest) }
+                if library.model.editable { library.model.tab = tab }
+            }
         }
         hideEscape()
         hideEdgeBar()
@@ -281,7 +284,7 @@ extension App: NSMenuDelegate {
             NSApp.presentationOptions = App.guestPresentation
             windows.values.forEach { $0.orderFront(nil) }
             // Display links of windows that were off screen: new ones.
-            pacers.forEach { slot, pacer in windows[slot].map { pacer.attach(to: $0.view) } }
+            windows.keys.forEach(reattachLinks)
             if settingsFromLinux {
                 windows.values.first { $0.screen == NSScreen.main }?.makeKey()
                 NSApp.activate(ignoringOtherApps: true)
@@ -353,7 +356,7 @@ extension App: NSMenuDelegate {
             guard let self, self.restarting, self.vm === running else { return }
             running?.terminate()
         }
-        if away { goToLinux() }
+        if away, library?.model.setup == nil { goToLinux() }
     }
 
     // MARK: The keys, over the guest
@@ -402,7 +405,7 @@ final class EscapeOverlay {
         panel.hasShadow = true
         panel.ignoresMouseEvents = true
         panel.level = NSWindow.Level(rawValue: window.level.rawValue + 1)
-        panel.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .stationary]
+        panel.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .stationary, .moveToActiveSpace]
         panel.contentView = host
         panel.orderFront(nil)
     }

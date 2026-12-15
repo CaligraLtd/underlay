@@ -5,7 +5,7 @@
 //
 // shows the library in each of its states, the bar at the top of Linux's
 // screen and the list of keys in turn, has screencapture take the window,
-// and exits. No guest runs and nothing is read from the machines on disk.
+// and exits. Library snapshots use the view directly. No guest runs and nothing is read from the machines on disk.
 // Needs the Screen Recording permission for whatever started it.
 import AppKit
 
@@ -43,6 +43,7 @@ enum Snapshots {
             shot("new") {
                 model.stage([], selected: nil)
                 model.new(.fedora)
+                model.draft.name = "alex"
             },
             shot("setup-disk") {
                 var s = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
@@ -51,8 +52,13 @@ enum Snapshots {
             },
             shot("setup-first-boot") {
                 var s = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
-                s.phase = .firstBoot; s.progress = 1; s.firstBootAt = Date().addingTimeInterval(-90)
+                s.phase = .firstBoot; s.progress = 1; s.boot = .installing
                 model.stage([fedora], selected: "fedora", guest: "fedora", run: .starting, setup: s)
+            },
+            shot("retry") {
+                var s = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
+                s.phase = .firstBoot; s.boot = .interrupted
+                model.stage([fedora], selected: "fedora", guest: "fedora", run: .running, setup: s)
             },
             shot("ready") {
                 model.stage(all, selected: "fedora", guest: "fedora", run: .running)
@@ -80,7 +86,7 @@ enum Snapshots {
                 model.tab = tab
             })
         }
-        for (i, name) in ["general", "displays", "keys", "advanced"].enumerated() {
+        for (i, name) in ["general", "displays", "keys", "advanced", "integrations"].enumerated() {
             steps.append(shot("settings-\(name)") {
                 model.stage(all, selected: "fedora", guest: "fedora", run: .running)
                 model.pane = .settings
@@ -101,6 +107,13 @@ enum Snapshots {
             // Off every screen: nothing shows while the pictures are taken.
             NSApp.windows.forEach { $0.setFrameOrigin(NSPoint(x: -20000, y: -20000)) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                if let view = NSApp.window(withWindowNumber: window)?.contentView,
+                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                    view.cacheDisplay(in: view.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(steps[i].0 + ".png"))
+                    take(i + 1)
+                    return
+                }
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
                 p.arguments = ["-x", "-o", "-l", String(window), dir.appendingPathComponent(steps[i].0 + ".png").path]

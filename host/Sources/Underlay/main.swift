@@ -184,6 +184,11 @@ final class App: NSObject, NSApplicationDelegate {
         guard options.bundled || options.onboarding else { return startLinux() }
         NSApp.setActivationPolicy(.regular)
         if options.start, UserDefaults.standard.string(forKey: "machine") != nil, Machines.current.installed {
+            if Machines.current.pendingAutologin != nil {
+                showLibrary()
+                library?.model.start()
+                return
+            }
             return startLinux()
         }
         showLibrary()
@@ -210,43 +215,6 @@ final class App: NSObject, NSApplicationDelegate {
         if behind {
             installMainMenu(true)
             watchFirstBoot()
-        }
-    }
-
-    /// A first start sets the system up before it has a desktop: the
-    /// library says so until the guest's first-boot service has ended.
-    func watchFirstBoot() {
-        let began = Date()
-        firstBootWatch = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] t in
-            guard let self, let sock = execSocket, vm?.isRunning == true, library?.model.setup != nil else {
-                if self?.vm?.isRunning != true || self?.library?.model.setup == nil { t.invalidate() }
-                return
-            }
-            guard agentUp else { return }
-            let p = Process()
-            p.executableURL = Bundled.command
-            p.arguments = ["-u", "root", "--", "systemctl", "show", "-p", "ActiveState", "--value", "underlay-firstboot.service"]
-            p.environment = ProcessInfo.processInfo.environment.merging(["UNDERLAY_EXEC": sock.path]) { $1 }
-            let out = Pipe()
-            p.standardOutput = out
-            p.standardError = FileHandle.nullDevice
-            p.standardInput = FileHandle.nullDevice
-            p.terminationHandler = { [weak self] proc in
-                let said = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let answered = proc.terminationStatus == 0 && !said.isEmpty
-                let over = answered && said != "activating"
-                DispatchQueue.main.async {
-                    // A slow mirror can take longer than any limit: while the
-                    // service says it is working, it is waited for. Only a
-                    // guest that has stopped answering is given up on.
-                    guard over || (!answered && Date().timeIntervalSince(began) > 1800) else { return }
-                    self?.firstBootWatch?.invalidate()
-                    self?.firstBootWatch = nil
-                    self?.library?.model.setupDone()
-                }
-            }
-            try? p.run()
         }
     }
 
@@ -321,8 +289,17 @@ final class App: NSObject, NSApplicationDelegate {
                                                           object: nil, queue: .main) { [weak self] _ in
             self?.sleep.manual = false
             self?.control.send(Proto.wake())
+            self?.capture.trackpad?.resetAfterWake()
+            self?.capture.mouse.releaseAll()
+            if let self {
+                self.syncScreens()
+                self.windows.keys.forEach(self.reattachLinks)
+            }
+            self?.windows.values.forEach { $0.view.input.releaseAll() }
         }
-        sleep.onWillSleep = { [weak self] in self?.control.send(Proto.sleep()) }
+        sleep.onWillSleep = { [weak self] in
+            self?.control.send(Proto.sleep())
+        }
         sleep.onNoSleep = { [weak self] in self?.control.send(Proto.wake()) }
         sleep.guestInFront = { [weak self] in NSApp.isActive && self?.away == false }
         sleep.start()
@@ -382,6 +359,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// Starts the guest: a control socket of its own for each boot, the
     /// displays as they are now, and in the bundle the disk and network.
     func boot() {
+        display.newBoot()
         do {
             control = try Control()
         } catch {
@@ -429,11 +407,22 @@ final class App: NSObject, NSApplicationDelegate {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 do {
                     try Bundled.prepareDisk()
-                    let (net, sock) = try Bundled.startNetwork()
+                    let net: Process?, sock: URL, bridge: String?
+                    if let nic = Machines.current.bridgeInterface {
+                        guard let path = LAN.available[nic] else {
+                            throw NSError(domain: "Underlay", code: 1, userInfo: [
+                                NSLocalizedDescriptionKey: "The bridge for \(nic) is unavailable. Select the shared network in Resources."
+                            ])
+                        }
+                        (net, sock, bridge) = (nil, try Bundled.networkPath(), path)
+                    } else {
+                        (net, sock) = try Bundled.startNetwork()
+                        bridge = nil
+                    }
                     DispatchQueue.main.async {
                         self?.execSocket = sock.deletingLastPathComponent().appendingPathComponent("exec.sock")
-                        self?.watchNetwork(net)
-                        self?.startVM(Bundled.underlaydArguments(net: sock) + vmArgs)
+                        if let net { self?.watchNetwork(net) }
+                        self?.startVM(Bundled.underlaydArguments(net: sock, bridge: bridge) + vmArgs)
                     }
                 } catch {
                     DispatchQueue.main.async { self?.fail("\(error.localizedDescription)") }
@@ -769,6 +758,12 @@ final class App: NSObject, NSApplicationDelegate {
         return events.contains { $0.type == 2 && [6, 8, 11, 12].contains($0.code) }
     }
 
+    func reattachLinks(_ slot: Int) {
+        guard let view = windows[slot]?.view else { return }
+        pacers[slot]?.attach(to: view)
+        display.trace.attach(slot, to: view)
+    }
+
     func open(_ slot: Int, on screen: NSScreen) {
         let input = InputTranslator(scanout: slot) { [weak self] device, events in
             self?.sendInput(device, events)
@@ -781,10 +776,12 @@ final class App: NSObject, NSApplicationDelegate {
         win.view.overlay.show(capture.on)
         display.setLayer(win.view.tiles, pacer: pacer, overlay: win.view.overlay, for: UInt32(slot))
         windows[slot] = win
+        win.view.onRateChange = { [weak self] in self?.reattachLinks(slot) }
+        display.trace.attach(slot, to: win.view)
         showHUD(slot)
         // Not while on macOS: showing a window would bring the app back.
         // Coming back to Linux shows every one of them.
-        if !NSApp.isHidden { win.makeKeyAndOrderFront(nil) }
+        if !away, !NSApp.isHidden { win.makeKeyAndOrderFront(nil) }
     }
 
     /// The stutter figures over a screen, as the "hud" default says.
@@ -795,6 +792,8 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func close(_ slot: Int) {
+        windows[slot]?.view.onRateChange = nil
+        display.trace.detach(slot)
         display.setLayer(nil, for: UInt32(slot))
         pacers.removeValue(forKey: slot)?.stop()
         windows[slot]?.close()
@@ -870,15 +869,24 @@ final class App: NSObject, NSApplicationDelegate {
                     self.network = nil
                     return
                 }
-                DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(failures)) { [weak self] in
-                    guard let (net, _) = try? Bundled.startNetwork() else {
-                        DispatchQueue.main.async { self?.network = nil }
-                        NSLog("Underlay: could not restart gvproxy")
-                        return
-                    }
-                    DispatchQueue.main.async {
-                        guard let self, !self.stopping, self.vm?.isRunning == true else { net.terminate(); return }
-                        self.watchNetwork(net, failures: failures)
+                DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(max(1, failures))) { [weak self] in
+                    guard let self, self.network === proc, !self.stopping, self.vm?.isRunning == true else { return }
+                    DispatchQueue.global().async { [weak self] in
+                        guard let (net, _) = try? Bundled.startNetwork() else {
+                            DispatchQueue.main.async { if self?.network === proc { self?.network = nil } }
+                            NSLog("Underlay: could not restart gvproxy")
+                            return
+                        }
+                        DispatchQueue.main.async {
+                            guard let self, self.network === proc, !self.stopping, self.vm?.isRunning == true else { net.terminate(); return }
+                            self.watchNetwork(net, failures: failures)
+                            Bridge.post("network-ready", [])
+                            // A transmit during startup may have hit libkrun's
+                            // one-second reconnect backoff.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                                if self?.network === net, net.isRunning { Bridge.post("network-wake", []) }
+                            }
+                        }
                     }
                 }
             }
@@ -892,6 +900,10 @@ final class App: NSObject, NSApplicationDelegate {
         if network?.isRunning == true { network?.terminate() }
         network = nil
         boot()
+        if library?.model.setup?.phase == .firstBoot {
+            library?.model.setup?.boot = .booting
+            watchFirstBoot()
+        }
     }
 
     func stop() {
