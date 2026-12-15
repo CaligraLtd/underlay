@@ -124,7 +124,9 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var missingAccess: RequiredAccess?
 
     func refreshAccess() {
-        let missing = readAccess().flatMap { $0.granted ? nil : $0 }
+        let now = readAccess()
+        if let now { preferences.setAccess(now) }
+        let missing = now.flatMap { $0.granted ? nil : $0 }
         if missingAccess != missing { missingAccess = missing }
     }
 
@@ -173,6 +175,7 @@ final class LibraryModel: ObservableObject {
     @Published var previews: [String: NSImage] = [:]
     @Published var tip = false
     @Published var snapshots: [DiskSnapshot] = []
+    let preferences = AppPreferences()
     /// Settings wired to this process and its guest.
     @Published private(set) var settings: SettingsModel?
     /// The active editor stays wired to the guest. Inspecting a different
@@ -297,19 +300,6 @@ final class LibraryModel: ObservableObject {
     /// explicit action from a guest window should select the running VM.
     func showSettings(_ section: SettingsTab? = nil) {
         guard !asking else { return }
-        if settings == nil {
-            if let id = guest ?? selected ?? machines.first?.id {
-                if guest == nil { Machines.use(id) }
-                current = id
-                makeSettings()
-            } else {
-                // Machines.current creates a machine in an empty library.
-                // Keep the preferences editor in memory until first setup.
-                let prefs = SettingsModel(target: Machine(id: UUID().uuidString, name: "Underlay"))
-                wire(prefs)
-                settings = prefs
-            }
-        }
         if let section { settingsTab = section }
         pane = .settings
     }
@@ -338,6 +328,7 @@ final class LibraryModel: ObservableObject {
         if now.guest != guest { guest = now.guest }
         if now.run != run { run = now.run }
         reload()
+        preferences.refresh()
         settings?.refresh()
         otherSettings?.refresh()
         refreshPreview()
@@ -683,8 +674,8 @@ private struct LibraryView: View {
                         Sidebar(model: model)
                         Rectangle().fill(Theme.line).frame(width: 1)
                         Group {
-                            if model.pane == .settings, let s = model.settings {
-                                AppSettings(model: model, settings: s)
+                            if model.pane == .settings {
+                                AppSettings(model: model, settings: model.preferences)
                             } else if let s = model.setup, s.machine == model.selected {
                                 SetupPage(model: model, setup: s)
                             } else if let m = model.chosen {
@@ -1001,7 +992,7 @@ private struct MachinePage: View {
             }
             switch model.editable ? model.tab : .overview {
             case .overview: Overview(model: model, machine: machine, mine: mine)
-            case .sharing: model.editor.map { SharingTab(model: $0).padding(.horizontal, -40).padding(.top, -18) }
+            case .sharing: model.editor.map { SharingTab(preferences: model.preferences, model: $0).padding(.horizontal, -40).padding(.top, -18) }
             case .resources: model.editor.map { MachineTab(model: $0).padding(.horizontal, -40).padding(.top, -18) }
             case .displays: model.editor.map { DisplaysTab(model: $0, openDefaults: { model.showSettings(.displays) }).padding(.horizontal, -40).padding(.top, -18) }
             case .snapshots: SnapshotsPage(model: model, machine: machine, mine: mine)
@@ -1109,7 +1100,7 @@ private struct MachineSummary: View {
             }
             VStack(alignment: .leading, spacing: 10) {
                 title("Sharing", opens: .sharing)
-                SharingSummary(editor: editor)
+                SharingSummary(editor: editor, preferences: model.preferences)
                     .onTapGesture { model.showMachine(.sharing) }
             }
         }
@@ -1118,6 +1109,7 @@ private struct MachineSummary: View {
 
 private struct SharingSummary: View {
     @ObservedObject var editor: SettingsModel
+    @ObservedObject var preferences: AppPreferences
     @ObservedObject var camera = CameraSharing.shared
 
     private func device(_ symbol: String, _ name: String, _ state: String) -> some View {
@@ -1140,7 +1132,7 @@ private struct SharingSummary: View {
                 Divider()
                 device("video", "Camera", live ? "Sharing" : "Off")
                 Divider()
-                device("mic", "Microphone", editor.access.microphone == .authorized ? "Allowed" : "No access")
+                device("mic", "Microphone", preferences.access.microphone == .authorized ? "Allowed" : "No access")
             }
             .frame(height: 36).padding(.vertical, 16)
         }
@@ -1192,7 +1184,7 @@ private struct SnapshotsPage: View {
 
 private struct AppSettings: View {
     @ObservedObject var model: LibraryModel
-    @ObservedObject var settings: SettingsModel
+    @ObservedObject var settings: AppPreferences
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -1213,8 +1205,8 @@ private struct AppSettings: View {
                 .keyboardShortcut(.cancelAction)
             }
             Divider()
-            if let running = model.running, running.id == settings.target.id {
-                RestartNote(model: settings, machineName: running.name)
+            if let running = model.running, let editor = model.settings, running.id == editor.target.id {
+                RestartNote(model: editor, machineName: running.name)
             }
             Group {
                 switch model.settingsTab {
@@ -1224,8 +1216,8 @@ private struct AppSettings: View {
                         model.showMachine(.sharing)
                     }
                 case .integrations: IntegrationsTab(model: settings)
-                case .displays: DisplaysTab(model: settings)
-                case .shortcuts: KeysTab(model: settings)
+                case .displays: DefaultDisplaysTab(model: settings)
+                case .shortcuts: KeysTab()
                 }
             }
             .padding(.horizontal, -40).padding(.top, -18)

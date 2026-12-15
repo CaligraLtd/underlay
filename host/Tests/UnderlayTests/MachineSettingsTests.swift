@@ -64,6 +64,7 @@ import Testing
     other.shares = [SharedFolder(path: "/Projects", name: "Projects", readOnly: true)]
     model.stage([running, other], selected: running.id, guest: running.id, run: .running)
     let active = model.settings
+    let appPreferences = model.preferences
     model.staged = false
     model.select(other.id)
     #expect(model.editable)
@@ -72,6 +73,7 @@ import Testing
     #expect(model.editor?.cpus == 3)
     #expect(model.editor?.booted == nil)
     #expect(model.settings === active)
+    #expect(model.preferences === appPreferences)
     #expect(model.guest == running.id)
     model.select(running.id)
     #expect(model.editor === active)
@@ -136,7 +138,7 @@ import Testing
     model.stage([], selected: nil)
     model.showSettings()
     #expect(model.pane == .settings)
-    #expect(model.settings != nil)
+    #expect(model.settings == nil)
     #expect(model.current == nil && model.selected == nil && !model.editable)
     model.showMachine()
     model.new(.debian)

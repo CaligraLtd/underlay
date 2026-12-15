@@ -20,8 +20,6 @@ struct MachineSettings: Equatable {
 }
 
 final class SettingsModel: ObservableObject {
-    private let d = UserDefaults.standard
-
     // Edits are always addressed to this machine, even if a different
     // guest is running or selection changes while a sheet is open.
     private(set) var target: Machine
@@ -44,45 +42,18 @@ final class SettingsModel: ObservableObject {
             if target.shares == shares { liveShares?.update(shares) }
         }
     }
-    @Published var clipToLinux: Bool { didSet { Config.clipboardToLinux = clipToLinux } }
-    @Published var clipToMac: Bool { didSet { Config.clipboardToMac = clipToMac } }
-    @Published var forwardPorts: Bool { didSet { Config.forwardPorts = forwardPorts } }
-    @Published var openOnMac: Bool { didSet { Config.openOnMac = openOnMac } }
-    @Published var macApps = MacApps.all
-    @Published var touchID = Touch.enabled { didSet { if touchID != Touch.enabled { Touch.enabled = touchID } } }
-    @Published var noticesOnMac = Notices.enabled { didSet { Notices.enabled = noticesOnMac } }
-    @Published var mediaInLinux = Media.enabled { didSet { if mediaInLinux != Media.enabled { Media.enabled = mediaInLinux } } }
-    @Published var commandInstalled = Bundled.commandInstalled
-    @Published var commandFailure: String?
-    @Published var followTimeZone: Bool { didSet { d.set(followTimeZone, forKey: "followTimeZone"); onPrefs() } }
-    @Published var followScrolling: Bool { didSet { d.set(followScrolling, forKey: "followScrolling"); onPrefs() } }
-    @Published var guestSleepsMac: Bool { didSet { d.set(guestSleepsMac, forKey: "guestSleepsMac") } }
-    @Published var edgeBar: Bool { didSet { d.set(edgeBar, forKey: "edgeBar") } }
-    @Published var hud: Bool { didSet { d.set(hud, forKey: "hud"); onHUD() } }
-    @Published var startAtLogin: Bool { didSet { if startAtLogin != Config.startAtLogin { Config.startAtLogin = startAtLogin } } }
-
-    @Published private(set) var access = RequiredAccess.current()
     @Published var diskUsed: UInt64
     /// What the running guest has; nil when none runs.
     @Published var booted: MachineSettings?
     /// The displays connected now; whose each is, is kept by Screens.
     @Published var displays: [ConnectedDisplay]
-    /// As the app's settings have them, for every machine without its own.
-    @Published var defaultDisplays = Screens.connected(defaults: true)
     /// The machine has displays of its own.
     @Published var ownDisplays: Bool
-    @Published var newDisplayOwner = Screens.newOwner { didSet { Screens.newOwner = newDisplayOwner } }
     var onDisplays: () -> Void = {}
 
-    /// A display to the other system: for this machine, or for all of
-    /// them (`defaults`), which this one follows unless it has its own.
-    func give(_ display: String, to owner: Owner, defaults: Bool) {
-        if defaults {
-            Screens.setDefaultOwner(owner, of: display)
-        } else {
-            guard ownDisplays else { return }
-            edit { $0.displays?[display] = owner.rawValue }
-        }
+    func give(_ display: String, to owner: Owner) {
+        guard ownDisplays else { return }
+        edit { $0.displays?[display] = owner.rawValue }
         changedDisplays()
     }
 
@@ -99,29 +70,20 @@ final class SettingsModel: ObservableObject {
 
     private func changedDisplays() {
         displays = Screens.connected(machine: target)
-        defaultDisplays = Screens.connected(defaults: true)
         onDisplays()
     }
 
     /// A cable in or out while the page shows.
     func refreshDisplays() {
-        func same(_ a: [ConnectedDisplay], _ b: [ConnectedDisplay]) -> Bool {
-            a.map(\.id) == b.map(\.id) && a.map(\.owner) == b.map(\.owner) && a.map(\.screen.frame) == b.map(\.screen.frame)
-        }
         let now = Screens.connected(machine: booted != nil && target.id == Machines.current.id ? Machines.current : target)
-        if !same(now, displays) { displays = now }
-        let all = Screens.connected(defaults: true)
-        if !same(all, defaultDisplays) { defaultDisplays = all }
+        if !ConnectedDisplay.same(now, displays) { displays = now }
     }
 
     let minDiskGB: Int
     let maxCPUs = ProcessInfo.processInfo.activeProcessorCount
     let maxMemoryGB = Int(ProcessInfo.processInfo.physicalMemory >> 30)
 
-    var onPrefs: () -> Void = {}
-    var onHUD: () -> Void = {}
     var onRestart: () -> Void = {}
-    var onLogs: () -> Void = {}
 
     private func edit(_ change: (inout Machine) -> Void) {
         guard !restoring else { return }
@@ -145,7 +107,6 @@ final class SettingsModel: ObservableObject {
         ownDisplays = target.displays != nil
         displays = Screens.connected(machine: target)
         diskUsed = target.diskUsedBytes
-        let flag = { (key: String, value: Bool) in UserDefaults.standard.object(forKey: key) as? Bool ?? value }
         cpus = Double(target.effectiveCPUs)
         memoryGB = Double(max(1, target.effectiveMemoryMiB / 1024))
         let disk = target.effectiveDiskGB
@@ -156,22 +117,12 @@ final class SettingsModel: ObservableObject {
         bridgeInterface = target.bridgeInterface
         nested = target.startNested
         shares = target.shares
-        clipToLinux = Config.clipboardToLinux
-        clipToMac = Config.clipboardToMac
-        forwardPorts = Config.forwardPorts
-        openOnMac = Config.openOnMac
-        followTimeZone = flag("followTimeZone", true)
-        followScrolling = flag("followScrolling", true)
-        guestSleepsMac = SleepWatch.guestSleepsMac
-        hud = d.bool(forKey: "hud")
-        edgeBar = flag("edgeBar", true)
-        startAtLogin = Config.startAtLogin
     }
 
     var machine: MachineSettings {
         MachineSettings(cpus: Int(cpus), memoryMiB: Int(memoryGB) * 1024, diskBytes: UInt64(diskGB) << 30,
-                        nested: nested, bridgeInterface: bridgeInterface, shares: shares, forwardPorts: forwardPorts,
-                        openOnMac: openOnMac, appIDs: MacApps.ids)
+                        nested: nested, bridgeInterface: bridgeInterface, shares: shares, forwardPorts: Config.forwardPorts,
+                        openOnMac: Config.openOnMac, appIDs: MacApps.ids)
     }
 
     var pendingSections: [String] {
@@ -200,31 +151,8 @@ final class SettingsModel: ObservableObject {
         refreshDisplays()
         let currentBridges = LAN.available
         if bridges != currentBridges { bridges = currentBridges }
-        refreshPermissions()
         let used = target.diskUsedBytes
         if used != diskUsed { diskUsed = used }
-        let h = d.bool(forKey: "hud")
-        if h != hud { hud = h }
-    }
-
-    func refreshPermissions() {
-        let now = RequiredAccess.current()
-        if now != access { access = now }
-    }
-
-    func addApp(in window: NSWindow?) {
-        let panel = NSOpenPanel()
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowedContentTypes = [.application]
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Add"
-        panel.message = "Choose applications Linux may open or bring to the front."
-        let add = { [weak self] (r: NSApplication.ModalResponse) in
-            guard r == .OK, let self else { return }
-            panel.urls.forEach(MacApps.add)
-            self.macApps = MacApps.all
-        }
-        if let window { panel.beginSheetModal(for: window, completionHandler: add) } else { add(panel.runModal()) }
     }
 
     func addFolder(in window: NSWindow?) {
@@ -366,6 +294,7 @@ private struct DiskAccess: View {
 }
 
 struct SharingTab: View {
+    @ObservedObject var preferences: AppPreferences
     @StateObject private var mounts = ShareMounts()
     @ObservedObject var model: SettingsModel
 
@@ -385,7 +314,7 @@ struct SharingTab: View {
         Form {
             Section("Camera and microphone") {
                 CameraControl(machineID: model.target.id)
-                PermissionRow(model: model, item: .microphone)
+                PermissionRow(model: preferences, item: .microphone)
             }
             Section {
                 if model.shares.isEmpty {
@@ -454,127 +383,47 @@ struct SharingTab: View {
     }
 }
 
-/// These preferences are shared across machines.
-struct IntegrationsTab: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        Form {
-            Section("Clipboard") {
-                Toggle("Mac to Linux", isOn: $model.clipToLinux)
-                Toggle("Linux to Mac", isOn: $model.clipToMac)
-            }
-            Section {
-                Toggle("Forward Linux ports to localhost", isOn: $model.forwardPorts)
-                Toggle("Open Linux links and shared files on the Mac", isOn: $model.openOnMac)
-            } header: {
-                Text("Network and Finder")
-            } footer: {
-                Text("Port forwarding requires shared networking and ports 1024 or higher.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            if model.openOnMac {
-                Section {
-                    if model.macApps.isEmpty {
-                        Text("No apps selected").foregroundStyle(.secondary)
-                    }
-                    ForEach(model.macApps) { app in
-                        HStack {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path)).resizable().frame(width: 22, height: 22)
-                            Text(app.name)
-                            Spacer()
-                            Button {
-                                MacApps.remove(app.id)
-                                model.macApps = MacApps.all
-                            } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.borderless).help("Remove")
-                            .accessibilityLabel("Remove \(app.name)")
-                        }
-                    }
-                    Button("Add App…") { model.addApp(in: NSApp.keyWindow) }
-                } header: {
-                    Text("Mac apps")
-                } footer: {
-                    Text("Apps appear in Linux at next startup.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            Section {
-                Toggle("Show Linux notifications on the Mac", isOn: $model.noticesOnMac)
-                Toggle("Control Music and Spotify from Linux", isOn: $model.mediaInLinux)
-            } header: {
-                Text("Notifications and media")
-            }
-            if Bundled.isBundle {
-                Section {
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text("Command-line tool")
-                            Text(model.commandFailure ?? (model.commandInstalled
-                                ? "Installed at \(Bundled.commandLink.path)."
-                                : "Installs at \(Bundled.commandLink.path)"))
-                                .font(.callout).foregroundStyle(model.commandFailure == nil ? Color.secondary : Color.red)
-                        }
-                        Spacer()
-                        Button(model.commandInstalled ? "Install Again" : "Install") {
-                            model.commandFailure = Bundled.installCommand()
-                            model.commandInstalled = Bundled.commandInstalled
-                        }
-                    }
-                } header: {
-                    Text("Terminal")
-                } footer: {
-                    Text("Run underlay in Terminal to open a Linux shell.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .formStyle(.grouped).scrollContentBackground(.hidden)
-    }
-}
-
-struct GeneralTab: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        Form {
-            Section("Underlay") {
-                Toggle("Open at login", isOn: $model.startAtLogin)
-                Toggle("Show toolbar in full screen", isOn: $model.edgeBar)
-            }
-            Section("Linux") {
-                Toggle("Use the Mac’s time zone", isOn: $model.followTimeZone)
-                Toggle("Match the Mac’s scroll direction", isOn: $model.followScrolling)
-                Toggle("Put the Mac to sleep when Linux suspends", isOn: $model.guestSleepsMac)
-            }
-            Section("Diagnostics") {
-                Toggle("Show frame statistics", isOn: $model.hud)
-                LabeledContent("Logs") {
-                    Button("Show in Finder") { model.onLogs() }
-                }
-            }
-        }
-        .formStyle(.grouped).scrollContentBackground(.hidden)
-    }
-}
-
-/// Whose each connected display is: for every machine (the app's
-/// settings), or for one, which follows those unless it has its own. The
-/// arrangement is the one made in System Settings, drawn to scale; a
-/// display is given over by a click on it or by its row.
 struct DisplaysTab: View {
     @ObservedObject var model: SettingsModel
-    /// Only a machine page links back to the app-wide defaults.
-    var openDefaults: (() -> Void)? = nil
-    private var machine: Bool { openDefaults != nil }
+    let openDefaults: () -> Void
 
-    private var displays: [ConnectedDisplay] { machine ? model.displays : model.defaultDisplays }
-    /// The machine's page while the machine follows the app's settings.
-    private var following: Bool { machine && !model.ownDisplays }
-
-    private func give(_ d: ConnectedDisplay, to owner: Owner) {
-        model.give(d.id, to: owner, defaults: !machine)
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Use display defaults", isOn: Binding(get: { !model.ownDisplays },
+                                                              set: { model.setOwnDisplays(!$0) }))
+                Button("Edit Display Defaults", action: openDefaults)
+            } footer: {
+                if model.ownDisplays { Text("New displays still use the defaults.") }
+            }
+            DisplayAssignment(displays: model.displays, following: !model.ownDisplays, give: model.give)
+        }
+        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
+}
+
+struct DefaultDisplaysTab: View {
+    @ObservedObject var model: AppPreferences
+
+    var body: some View {
+        Form {
+            DisplayAssignment(displays: model.defaultDisplays, following: false, give: model.give)
+            Section {
+                Picker("Default for new displays", selection: $model.newDisplayOwner) {
+                    Text("Linux").tag(Owner.linux)
+                    Text("macOS").tag(Owner.mac)
+                }
+                if model.defaultDisplays.count > 1 { LabeledContent("Switch this display between Linux and macOS") { Chord(key: "D") } }
+            }
+        }
+        .formStyle(.grouped).scrollContentBackground(.hidden)
+    }
+}
+
+private struct DisplayAssignment: View {
+    let displays: [ConnectedDisplay]
+    let following: Bool
+    let give: (String, Owner) -> Void
 
     private func arrangement(in size: CGSize) -> some View {
         let frames = displays.map(\.screen.frame)
@@ -587,7 +436,7 @@ struct DisplaysTab: View {
                 let f = d.screen.frame
                 let linux = d.owner == .linux
                 Button {
-                    give(d, to: d.owner.other)
+                    give(d.id, d.owner.other)
                 } label: {
                     VStack(spacing: 2) {
                         Text(d.name).font(.system(size: 11, weight: .medium)).lineLimit(1)
@@ -614,83 +463,34 @@ struct DisplaysTab: View {
     }
 
     private func owner(_ d: ConnectedDisplay) -> Binding<Owner> {
-        Binding(get: { d.owner }, set: { give(d, to: $0) })
+        Binding(get: { d.owner }, set: { give(d.id, $0) })
     }
 
     /// With one display, switching systems takes over the same screen.
     private var choice: Bool { displays.count > 1 }
 
     var body: some View {
-        Form {
-            if let openDefaults {
-                Section {
-                    Toggle("Use display defaults", isOn: Binding(get: { !model.ownDisplays },
-                                                                  set: { model.setOwnDisplays(!$0) }))
-                    Button("Edit Display Defaults", action: openDefaults)
-                } footer: {
-                    if model.ownDisplays {
-                        Text("New displays still use the defaults.").font(.callout).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            Section {
-                GeometryReader { g in arrangement(in: g.size) }
-                    .frame(height: 170)
-                    .listRowInsets(EdgeInsets())
-                if choice { ForEach(displays) { d in
-                    Picker(selection: owner(d)) {
-                        Text("Linux").tag(Owner.linux)
-                        Text("macOS").tag(Owner.mac)
-                    } label: {
-                        Text(d.name)
-                        let m = Screens.mode(d.screen)
-                        Text(verbatim: "\(m.width) × \(m.height)")
-                    }
-                    .pickerStyle(.segmented)
-                    .disabled(following)
-                } }
-            } footer: {
-                Text(choice
-                     ? "Arrange displays in macOS System Settings."
-                     : "Connect another display to use Linux and macOS side by side.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            if !machine { Section {
-                Picker("Default for new displays", selection: $model.newDisplayOwner) {
+        Section {
+            GeometryReader { g in arrangement(in: g.size) }
+                .frame(height: 170)
+                .listRowInsets(EdgeInsets())
+            if choice { ForEach(displays) { d in
+                Picker(selection: owner(d)) {
                     Text("Linux").tag(Owner.linux)
                     Text("macOS").tag(Owner.mac)
+                } label: {
+                    Text(d.name)
+                    let m = Screens.mode(d.screen)
+                    Text(verbatim: "\(m.width) × \(m.height)")
                 }
-                if choice { LabeledContent("Switch this display between Linux and macOS") { Chord(key: "D") } }
+                .pickerStyle(.segmented)
+                .disabled(following)
             } }
+        } footer: {
+            Text(choice
+                 ? "Arrange displays in macOS System Settings."
+                 : "Connect another display to use Linux and macOS side by side.")
+                .font(.callout).foregroundStyle(.secondary)
         }
-        .formStyle(.grouped).scrollContentBackground(.hidden)
-    }
-}
-
-struct KeysTab: View {
-    @ObservedObject var model: SettingsModel
-
-    private func key(_ chord: String, _ what: String) -> some View {
-        LabeledContent(what) { Chord(key: chord) }
-    }
-
-    var body: some View {
-        Form {
-            Section {
-                key("H", "Switch between Linux and the Mac")
-                key(",", "Settings")
-                key("S", "Suspend Linux")
-                key("R", "Restart Linux")
-                key("Q", "Power off Linux")
-                key("D", "Switch this display between Linux and macOS")
-                key("F", "Show frame statistics")
-            } header: {
-                Text("Keyboard shortcuts")
-            } footer: {
-                Text("Hold ⌃⌥⌘ in Linux to show these shortcuts.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped).scrollContentBackground(.hidden)
     }
 }

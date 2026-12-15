@@ -106,7 +106,7 @@ struct AccessSetup: View {
 }
 
 struct PermissionRow: View {
-    @ObservedObject var model: SettingsModel
+    @ObservedObject var model: AppPreferences
     let item: Permissions.Privacy
 
     var body: some View {
@@ -120,7 +120,7 @@ struct PermissionRow: View {
 }
 
 struct PermissionsTab: View {
-    @ObservedObject var model: SettingsModel
+    @ObservedObject var model: AppPreferences
     let machineName: String?
     let openSharing: () -> Void
 

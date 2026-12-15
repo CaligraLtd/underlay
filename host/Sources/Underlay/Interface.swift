@@ -192,12 +192,19 @@ extension App: NSMenuDelegate {
         if library == nil {
             let l = LibraryWindow()
             l.model.state = { [weak self] in self?.guestState ?? (nil, .off) }
+            let preferences = l.model.preferences
+            preferences.onPrefs = { [weak self] in self?.prefs.resend() }
+            preferences.onHUD = { [weak self] in self.map { app in app.windows.keys.forEach { app.showHUD($0) } } }
+            preferences.onLogs = { [weak self] in self?.showLogs() }
+            preferences.onDisplays = { [weak self] in
+                guard let self else { return }
+                self.library?.model.settings?.refreshDisplays()
+                self.library?.model.editor?.refreshDisplays()
+                if self.launched { self.syncScreens() }
+            }
             l.model.wire = { [weak self] s in
-                s.onPrefs = { self?.prefs.resend() }
-                s.onHUD = { self.map { app in app.windows.keys.forEach { app.showHUD($0) } } }
-                s.onRestart = { self?.restartGuest() }
-                s.onLogs = { self?.showLogs() }
-                s.onDisplays = { if self?.launched == true { self?.syncScreens() } }
+                s.onRestart = { [weak self] in self?.restartGuest() }
+                s.onDisplays = { [weak self] in if self?.launched == true { self?.syncScreens() } }
                 s.booted = self?.vm?.isRunning == true ? self?.bootedWith : nil
             }
             l.model.onStart = { [weak self] in self?.startLinux() }
