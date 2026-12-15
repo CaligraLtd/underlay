@@ -53,6 +53,9 @@ extension App: NSMenuDelegate {
                 : run == .stopping ? "powering off" : "starting"
             menu.addItem(withTitle: "\(m.name), \(word)", action: nil, keyEquivalent: "")
             _ = add("Go to Linux", #selector(menuGoToLinux), "h", "arrow.right.to.line", menu)
+            if options.bundled, run == .running {
+                _ = add("Sharing…", #selector(menuSharing), "", "externaldrive.connected.to.line.below", menu)
+            }
             _ = add(sleep.manual ? "Resume" : "Suspend", #selector(menuSuspend), "s", "pause", menu)
             _ = add("Restart", #selector(menuRestart), "r", "arrow.clockwise", menu)
             _ = add("Power Off", #selector(menuStop), "q", "power", menu)
@@ -86,6 +89,7 @@ extension App: NSMenuDelegate {
     @objc func menuRestart() { restartGuest() }
     @objc func menuStop() { stop() }
     @objc func menuLibrary() { showLibrary() }
+    @objc func menuSharing() { showLibrary(tab: .sharing) }
     @objc func menuSettings() { showLibrary(settings: true) }
     @objc func menuOpenMachine(_ item: NSMenuItem) {
         guard let id = item.representedObject as? String, let m = Machines.all.first(where: { $0.id == id }) else { return }

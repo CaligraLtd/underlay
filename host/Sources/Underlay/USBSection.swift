@@ -91,7 +91,7 @@ struct USBSection: View {
             Text("USB devices (experimental)")
         } footer: {
             if socket != nil {
-                Text("Eject mounted volumes first. Run the copied command in Mac Terminal with administrator access. Linux gets exclusive control until you press Control-C in Terminal. Cameras and USB audio aren’t supported.")
+                Text("Eject volumes first. Run the command in Terminal as an administrator. Linux has exclusive access until Control-C. USB audio and video are unsupported.")
                     .font(.callout).foregroundStyle(.secondary)
             }
         }

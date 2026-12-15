@@ -126,7 +126,19 @@ final class LibraryModel: ObservableObject {
     @Published var selected: String?
     @Published var pane = Pane.machine
     @Published var tab = Tab.overview
-    @Published var settingsTab = 0
+    enum SettingsTab: Int, CaseIterable {
+        case general, permissions, integrations, displays, shortcuts
+        var title: String {
+            switch self {
+            case .general: "General"
+            case .permissions: "Permissions"
+            case .integrations: "Integrations"
+            case .displays: "Displays"
+            case .shortcuts: "Shortcuts"
+            }
+        }
+    }
+    @Published var settingsTab = SettingsTab.general
     /// The machine this run of the app has a guest for, and how it is.
     @Published var guest: String?
     @Published var run = Run.off
@@ -935,7 +947,7 @@ private struct Overview: View {
         var parts = (model.editor?.shares ?? machine.shares).prefix(2).map { ($0.path as NSString).lastPathComponent }
         let count = model.editor?.shares.count ?? machine.shares.count
         if count > 2 { parts.append("\(count - 2) more") }
-        return parts.isEmpty ? "Nothing" : parts.joined(separator: ", ")
+        return parts.isEmpty ? "None" : parts.joined(separator: ", ")
     }
 
     var body: some View {
@@ -959,11 +971,11 @@ private struct Overview: View {
                         Image(systemName: "exclamationmark.triangle").font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Theme.text2)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(mesa == "none" ? "Linux has no Vulkan driver for the Mac's GPU."
-                                 : "Linux's graphics drivers are too old for the Mac's GPU.")
+                            Text(mesa == "none" ? "Vulkan driver missing."
+                                 : "Linux needs a newer graphics driver.")
                                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                             Text(mesa == "none"
-                                 ? "Install Mesa's Vulkan drivers in Linux, version \(Machine.oldestMesa.map(String.init).joined(separator: ".")) or newer. Until then, desktops may draw nothing or draw slowly."
+                                 ? "Install Mesa's Vulkan drivers in Linux, version \(Machine.oldestMesa.map(String.init).joined(separator: ".")) or later to enable accelerated graphics."
                                  : "This machine has Mesa \(mesa), and Underlay needs \(Machine.oldestMesa.map(String.init).joined(separator: ".")) or newer. Some desktops draw nothing and some apps draw wrongly until Mesa is updated in Linux. On Debian 13, a newer Mesa is in trixie-backports.")
                                 .font(.system(size: 13)).foregroundStyle(Theme.text2).fixedSize(horizontal: false, vertical: true)
                         }
@@ -986,7 +998,7 @@ private struct Overview: View {
                         stat("Disk", Config.gigabytes(machine.diskUsedBytes), " used of \(s.diskGB) GB")
                         stat("Shared folders", shared)
                         Button { model.tab = .sharing } label: {
-                            Label("Manage Folders", systemImage: "folder")
+                            Label("Folders and Devices", systemImage: "folder")
                         }.ubutton(.secondary, .small)
                     } else {
                         stat("Disk", Config.gigabytes(machine.diskUsedBytes), " on the Mac")
@@ -1063,12 +1075,12 @@ private struct AppSettings: View {
                 Mark(size: 44)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Settings").font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text)
-                    Text("For all machines").font(.system(size: 13)).foregroundStyle(Theme.text2)
+                    Text("All machines").font(.system(size: 13)).foregroundStyle(Theme.text2)
                 }
                 Spacer()
                 if let m = model.chosen, model.editable {
                     Menu {
-                        Button("Shared Folders…") { model.pane = .machine; model.tab = .sharing }
+                        Button("Sharing…") { model.pane = .machine; model.tab = .sharing }
                         Button("Resources…") { model.pane = .machine; model.tab = .resources }
                         Button("Displays…") { model.pane = .machine; model.tab = .displays }
                     } label: {
@@ -1076,15 +1088,22 @@ private struct AppSettings: View {
                     }.frame(maxWidth: 250).lineLimit(1)
                 }
             }
-            TabBar(titles: ["General", "Displays", "Keys", "Advanced", "Integrations"], selection: $model.settingsTab)
+            TabBar(titles: LibraryModel.SettingsTab.allCases.map(\.title), selection: Binding(
+                get: { model.settingsTab.rawValue },
+                set: { model.settingsTab = LibraryModel.SettingsTab(rawValue: $0) ?? .general }
+            ))
             RestartNote(model: settings)
             Group {
                 switch model.settingsTab {
-                case 1: DisplaysTab(model: settings)
-                case 2: KeysTab(model: settings)
-                case 3: AdvancedTab(model: settings)
-                case 4: IntegrationsTab(model: settings)
-                default: FollowsTab(model: settings)
+                case .general: GeneralTab(model: settings)
+                case .permissions:
+                    PermissionsTab(model: settings, openSharing: model.setup != nil ? nil : {
+                        model.select(settings.target.id)
+                        model.tab = .sharing
+                    })
+                case .integrations: IntegrationsTab(model: settings)
+                case .displays: DisplaysTab(model: settings)
+                case .shortcuts: KeysTab(model: settings)
                 }
             }
             .padding(.horizontal, -40).padding(.top, -18)

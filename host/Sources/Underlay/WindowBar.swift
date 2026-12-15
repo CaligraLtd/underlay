@@ -9,7 +9,7 @@ final class WindowBar: NSObject, NSToolbarDelegate {
         var label: String {
             switch self {
             case .library: "Machine Library"
-            case .sharing: "Shared Folders"
+            case .sharing: "Sharing"
             case .resources: "Machine Resources"
             case .performance: "Toggle Performance Monitor"
             }

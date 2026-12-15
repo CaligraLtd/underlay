@@ -116,7 +116,7 @@ enum Config {
     }
 }
 
-/// The two permissions the app can use, as macOS reports them.
+/// macOS privacy grants apply across all machines.
 enum Permissions {
     static var keys: Bool { AXIsProcessTrusted() }
 
@@ -128,8 +128,10 @@ enum Permissions {
         _ = AXIsProcessTrustedWithOptions(options)
     }
 
-    static func openMicrophoneSettings() {
-        let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+    enum Privacy: String { case microphone = "Microphone", camera = "Camera", accessibility = "Accessibility" }
+
+    static func openPrivacySettings(_ permission: Privacy) {
+        let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_\(permission.rawValue)"
         if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
     }
 }

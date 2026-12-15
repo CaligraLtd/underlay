@@ -64,6 +64,7 @@ final class SettingsModel: ObservableObject {
 
     @Published var keysAllowed = Permissions.keys
     @Published var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+    @Published var camera = AVCaptureDevice.authorizationStatus(for: .video)
     @Published var diskUsed: UInt64
     /// What the running guest has; nil when none runs.
     @Published var booted: MachineSettings?
@@ -176,7 +177,13 @@ final class SettingsModel: ObservableObject {
                         openOnMac: openOnMac, appIDs: MacApps.ids)
     }
 
-    var needsRestart: Bool { booted.map { $0 != machine } ?? false }
+    var needsRestart: Bool {
+        guard var running = booted else { return false }
+        // A live edit is usually acknowledged within a few hundred ms.
+        // Show restart only if something else changed or the edit failed.
+        if liveShares?.pending != nil { running.shares = shares }
+        return running != machine
+    }
 
     /// Once a second while the window shows. Only what changed is set:
     /// setting a published value redraws the window whether or not it
@@ -185,14 +192,20 @@ final class SettingsModel: ObservableObject {
         refreshDisplays()
         let currentBridges = LAN.available
         if bridges != currentBridges { bridges = currentBridges }
-        let keys = Permissions.keys
-        if keys != keysAllowed { keysAllowed = keys }
-        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
-        if mic != microphone { microphone = mic }
+        refreshPermissions()
         let used = target.diskUsedBytes
         if used != diskUsed { diskUsed = used }
         let h = d.bool(forKey: "hud")
         if h != hud { hud = h }
+    }
+
+    func refreshPermissions() {
+        let keys = Permissions.keys
+        if keys != keysAllowed { keysAllowed = keys }
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        if mic != microphone { microphone = mic }
+        let video = AVCaptureDevice.authorizationStatus(for: .video)
+        if video != camera { camera = video }
     }
 
     func addApp(in window: NSWindow?) {
@@ -233,7 +246,7 @@ struct RestartNote: View {
             Card {
                 HStack(spacing: 12) {
                     Image(systemName: "arrow.clockwise").foregroundStyle(Theme.accent)
-                    Text("Restart Linux to apply saved changes.").font(.system(size: 13))
+                    Text("Restart to apply pending changes.").font(.system(size: 13))
                     Spacer()
                     Button("Restart Linux…") {
                         if Ask.text("Restart Linux?", "Save any open work in Linux first.", button: "Restart") != nil {
@@ -258,7 +271,6 @@ struct MachineTab: View {
                         Text(m.summary)
                     } label: {
                         Text("System")
-                        Text("Underlay updates the kernel and guest tools. Use \(m.kind?.installer ?? "Linux") for your other packages.")
                     }
                 }
                 LabeledContent {
@@ -266,20 +278,19 @@ struct MachineTab: View {
                     Text("\(Int(model.cpus))").monospacedDigit().frame(width: 44, alignment: .trailing)
                 } label: {
                     Text("Processors")
-                    Text("Of \(model.maxCPUs) on this Mac")
                 }
                 LabeledContent {
                     Slider(value: $model.memoryGB, in: 2...Double(max(4, model.maxMemoryGB - 2)), step: 1).frame(width: 190)
                     Text("\(Int(model.memoryGB)) GB").monospacedDigit().frame(width: 44, alignment: .trailing)
                 } label: {
                     Text("Memory")
-                    Text("Of \(model.maxMemoryGB) GB on this Mac. Linux takes memory only as it needs it.")
+                    Text("\(model.maxMemoryGB) GB installed on this Mac")
                 }
                 LabeledContent {
                     Stepper("\(model.diskGB) GB", value: $model.diskGB, in: model.minDiskGB...4096, step: 16)
                 } label: {
                     Text("Disk")
-                    Text("\(Config.gigabytes(model.diskUsed)) used on the Mac. The disk grows as Linux stores data.")
+                    Text("\(Config.gigabytes(model.diskUsed)) used on the Mac")
                 }
                 if !model.bridges.isEmpty || model.bridgeInterface != nil {
                     Picker("Network", selection: $model.bridgeInterface) {
@@ -293,8 +304,8 @@ struct MachineTab: View {
                     }
                     if let nic = model.bridgeInterface {
                         Text(model.bridges[nic] == nil
-                             ? "Switch to the shared network or start the bridge before starting Linux."
-                             : "Linux joins the local network directly. Other devices can reach its services. Requires the updated Linux agent. Localhost forwarding is off.")
+                             ? "Start the bridge or select the shared network."
+                             : "LAN devices can reach Linux directly. Localhost forwarding is disabled.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }
@@ -302,7 +313,7 @@ struct MachineTab: View {
                     Toggle(isOn: $model.nested) {
                         Text("Nested virtualization")
                         Text(SettingsModel.canNest
-                             ? "Run virtual machines inside Linux with KVM. This can slow down the guest."
+                             ? "Enable KVM in Linux. May reduce performance."
                              : "Turn this off to start Linux on this Mac.")
                     }
                 }
@@ -311,7 +322,7 @@ struct MachineTab: View {
                 DiskAccess(volume: volume).id(volume)
             } else if model.target.desktop != nil {
                 Section("Disk encryption") {
-                    LabeledContent("Virtual disk", value: "Not encrypted")
+                    LabeledContent("Virtual disk", value: "Off")
                 }
             }
         }
@@ -339,7 +350,7 @@ private struct DiskAccess: View {
                             }
                         }
                     } message: {
-                        Text("You’ll need the disk passphrase at the next start. Make sure you have it before continuing.")
+                        Text("The disk passphrase will be required at startup.")
                     }
             }
         }
@@ -365,9 +376,13 @@ struct SharingTab: View {
 
     var body: some View {
         Form {
+            Section("Camera and microphone") {
+                CameraControl(machineID: model.target.id)
+                MediaPermission(model: model, type: .audio)
+            }
             Section {
                 if model.shares.isEmpty {
-                    Text("Choose which folders on this Mac Linux can access.").foregroundStyle(.secondary)
+                    Text("No shared folders").foregroundStyle(.secondary)
                 }
                 ForEach($model.shares) { $share in
                     HStack {
@@ -419,10 +434,10 @@ struct SharingTab: View {
             } header: {
                 Text("Shared folders")
             } footer: {
-                Text("Folders appear under /mnt/mac. Close open files in Linux before changing access. A restart applies any pending changes.")
-                    .font(.callout).foregroundStyle(.secondary)
+                if !model.shares.isEmpty {
+                    Text("Close open files in Linux before changing access.").font(.callout).foregroundStyle(.secondary)
+                }
             }
-            CameraSection(machineID: model.target.id)
             USBSection(socket: model.booted != nil && model.target.id == Machines.current.id ? Bundled.usbSocket : nil)
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)
@@ -439,22 +454,22 @@ struct IntegrationsTab: View {
     var body: some View {
         Form {
             Section("Clipboard") {
-                Toggle("Copy on the Mac, paste in Linux", isOn: $model.clipToLinux)
-                Toggle("Copy in Linux, paste on the Mac", isOn: $model.clipToMac)
+                Toggle("Mac to Linux", isOn: $model.clipToLinux)
+                Toggle("Linux to Mac", isOn: $model.clipToMac)
             }
             Section {
-                Toggle("Forward Linux servers to localhost", isOn: $model.forwardPorts)
-                Toggle("Let Linux open links and files on the Mac", isOn: $model.openOnMac)
+                Toggle("Forward Linux ports to localhost", isOn: $model.forwardPorts)
+                Toggle("Open Linux links and shared files on the Mac", isOn: $model.openOnMac)
             } header: {
                 Text("Network and Finder")
             } footer: {
-                Text("Servers on port 1024 and above in Linux are reachable at localhost on this Mac. In Linux, mac-open opens links in your Mac browser and shows shared files in Finder. Takes effect at the next start.")
+                Text("Forwarding uses ports 1024 and above on the shared network. Changes apply at startup.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             if model.openOnMac {
                 Section {
                     if model.macApps.isEmpty {
-                        Text("No Mac apps added.").foregroundStyle(.secondary)
+                        Text("No apps selected").foregroundStyle(.secondary)
                     }
                     ForEach(model.macApps) { app in
                         HStack {
@@ -466,43 +481,31 @@ struct IntegrationsTab: View {
                                 model.macApps = MacApps.all
                             } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless).help("Remove")
+                            .accessibilityLabel("Remove \(app.name)")
                         }
                     }
                     Button("Add App…") { model.addApp(in: NSApp.keyWindow) }
                 } header: {
                     Text("Mac apps")
                 } footer: {
-                    Text("Each appears in Linux's app launcher and opens on the Mac. ⌃⌥⌘H switches back. Takes effect at the next start.")
+                    Text("Selected apps appear in the Linux launcher after restart.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
             Section {
-                Toggle(isOn: $model.noticesOnMac) {
-                    Text("Show Linux notifications on the Mac")
-                    Text("While you're using the Mac. Click one to switch to Linux.")
-                }
-                Toggle(isOn: $model.mediaInLinux) {
-                    Text("Control Mac music from Linux")
-                    Text("Linux's media controls play and pause Spotify and Music. macOS asks for permission once for each app.")
-                }
-                Toggle(isOn: $model.touchID) {
-                    Text("Use Touch ID for sudo, password prompts and the lock screen")
-                    Text(Touch.available
-                        ? "Covers sudo, system prompts and the lock screen. To type the password instead, dismiss the Touch ID prompt."
-                        : "Touch ID isn't set up on this Mac, so Linux asks for its password.")
-                }
-                .disabled(!Touch.available && !model.touchID)
+                Toggle("Show Linux notifications on the Mac", isOn: $model.noticesOnMac)
+                Toggle("Control Music and Spotify from Linux", isOn: $model.mediaInLinux)
             } header: {
-                Text("Notifications, media and Touch ID")
+                Text("Notifications and media")
             }
             if Bundled.isBundle {
                 Section {
                     HStack {
                         VStack(alignment: .leading) {
-                            Text("The underlay command")
+                            Text("Command-line tool")
                             Text(model.commandFailure ?? (model.commandInstalled
                                 ? "Installed at \(Bundled.commandLink.path)."
-                                : "Not installed. Installing creates a link at \(Bundled.commandLink.path)."))
+                                : "Installs at \(Bundled.commandLink.path)"))
                                 .font(.callout).foregroundStyle(model.commandFailure == nil ? Color.secondary : Color.red)
                         }
                         Spacer()
@@ -514,7 +517,7 @@ struct IntegrationsTab: View {
                 } header: {
                     Text("Terminal")
                 } footer: {
-                    Text("In Terminal on the Mac, underlay opens a shell in Linux and underlay COMMAND runs one command. Pipes work in both directions.")
+                    Text("Run underlay in Terminal to open a Linux shell.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -523,34 +526,25 @@ struct IntegrationsTab: View {
     }
 }
 
-struct FollowsTab: View {
+struct GeneralTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
         Form {
-            Section {
-                Toggle("Open Underlay when I log in", isOn: $model.startAtLogin)
-                Toggle(isOn: $model.edgeBar) {
-                    Text("Top bar in Linux")
-                    Text("Move the pointer to the top edge of the screen to show a bar for switching to the Mac.")
-                }
+            Section("Underlay") {
+                Toggle("Open at login", isOn: $model.startAtLogin)
+                Toggle("Show controls at the top of the full-screen desktop", isOn: $model.edgeBar)
             }
-            Section {
-                Toggle(isOn: $model.followTimeZone) {
-                    Text("Time zone")
-                    Text("Linux follows the Mac's time zone.")
+            Section("Linux") {
+                Toggle("Use the Mac’s time zone", isOn: $model.followTimeZone)
+                Toggle("Match the Mac’s scroll direction", isOn: $model.followScrolling)
+                Toggle("Put the Mac to sleep when Linux suspends", isOn: $model.guestSleepsMac)
+            }
+            Section("Diagnostics") {
+                Toggle("Show frame rate and dropped frames", isOn: $model.hud)
+                LabeledContent("Logs") {
+                    Button("Show in Finder") { model.onLogs() }
                 }
-                Toggle(isOn: $model.followScrolling) {
-                    Text("Scroll direction")
-                    Text("Follow the Mac's scroll direction.")
-                }
-                Toggle(isOn: $model.guestSleepsMac) {
-                    Text("Sleep")
-                    Text("Suspending Linux also puts the Mac to sleep. When the Mac sleeps, Linux is always suspended.")
-                }
-            } footer: {
-                Text("Battery, displays and trackpad size always follow the Mac.")
-                    .font(.callout).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)
@@ -622,12 +616,12 @@ struct DisplaysTab: View {
         Form {
             if machine {
                 Section {
-                    Toggle("Use the displays in Settings", isOn: Binding(get: { !model.ownDisplays },
+                    Toggle("Use default display assignments", isOn: Binding(get: { !model.ownDisplays },
                                                                        set: { model.setOwnDisplays(!$0) }))
                 } footer: {
                     Text(model.ownDisplays
-                         ? "This machine keeps its own choice of displays. Displays it has no choice for follow Settings."
-                         : "This machine shows on the displays chosen in Settings, as every machine does by default.")
+                         ? "Unassigned displays use the default."
+                         : "Change defaults in Settings → Displays.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
@@ -649,19 +643,16 @@ struct DisplaysTab: View {
                 } }
             } footer: {
                 Text(choice
-                     ? "When Linux and macOS each have a display, the pointer and keyboard move between them at the shared edge. Arrange displays in System Settings."
-                     : "Switch between Linux and macOS on this display. Connect another to use both side by side.")
+                     ? "Arrange displays in macOS System Settings."
+                     : "Connect another display to use Linux and macOS side by side.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             if !machine { Section {
-                Picker("New displays go to", selection: $model.newDisplayOwner) {
+                Picker("Default for new displays", selection: $model.newDisplayOwner) {
                     Text("Linux").tag(Owner.linux)
                     Text("macOS").tag(Owner.mac)
                 }
-                if choice { LabeledContent("Hand this display to the other system") { Chord(key: "D") } }
-            } footer: {
-                Text("For every machine. A machine can keep its own on its Displays tab.")
-                    .font(.callout).foregroundStyle(.secondary)
+                if choice { LabeledContent("Switch this display between Linux and macOS") { Chord(key: "D") } }
             } }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)
@@ -683,72 +674,13 @@ struct KeysTab: View {
                 key("S", "Suspend Linux")
                 key("R", "Restart Linux")
                 key("Q", "Power off Linux")
-                key("D", "Hand this display to the other system")
+                key("D", "Switch this display between Linux and macOS")
                 key("F", "Show frame statistics")
             } header: {
-                Text("Underlay's shortcuts")
+                Text("Keyboard shortcuts")
             } footer: {
-                Text("All other shortcuts go to Linux. Hold ⌃⌥⌘ to see this list.")
+                Text("Hold ⌃⌥⌘ in Linux to show these shortcuts.")
                     .font(.callout).foregroundStyle(.secondary)
-            }
-            Section("Permissions") {
-                LabeledContent {
-                    if model.keysAllowed {
-                        Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    } else {
-                        Button("Allow") { Permissions.askKeys() }
-                    }
-                } label: {
-                    Text("System shortcuts")
-                    Text("Send ⌘Tab, ⌘Space and Mission Control keys to Linux. macOS lists this under Accessibility.")
-                }
-                LabeledContent {
-                    switch model.microphone {
-                    case .authorized:
-                        Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                    case .notDetermined:
-                        Button("Allow") {
-                            AVCaptureDevice.requestAccess(for: .audio) { _ in
-                                DispatchQueue.main.async { model.refresh() }
-                            }
-                        }
-                    default:
-                        Button("Open System Settings") { Permissions.openMicrophoneSettings() }
-                    }
-                } label: {
-                    Text("Microphone")
-                    Text("For Linux apps that record.")
-                }
-            }
-        }
-        .formStyle(.grouped).scrollContentBackground(.hidden)
-    }
-}
-
-struct AdvancedTab: View {
-    @ObservedObject var model: SettingsModel
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle(isOn: $model.hud) {
-                    Text("Frame statistics")
-                    Text("Shows frame rate and dropped frames in a corner of the screen.")
-                }
-            }
-            Section {
-                LabeledContent {
-                    Button("Show in Finder") { model.onLogs() }
-                } label: {
-                    Text("Logs")
-                    Text("Linux's console and Underlay's own log.")
-                }
-                LabeledContent {
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Bundled.disk]) }
-                } label: {
-                    Text("Disk")
-                    Text((Bundled.disk.path as NSString).abbreviatingWithTildeInPath)
-                }
             }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)

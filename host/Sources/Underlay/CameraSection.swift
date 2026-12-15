@@ -96,37 +96,32 @@ final class CameraSharing: ObservableObject {
     }
 }
 
-struct CameraSection: View {
+struct CameraControl: View {
     let machineID: String
     @ObservedObject private var camera = CameraSharing.shared
 
     var body: some View {
         let running = camera.machine == machineID
-        Section {
-            Toggle("Share the built-in camera", isOn: Binding(
-                get: { running && camera.enabled },
-                set: { on in
-                    guard running else { return }
-                    if on { camera.enable(for: machineID) } else { camera.disable() }
-                }
-            )).disabled(!running)
-            if running, camera.denied {
-                Button("Open Camera Privacy Settings…") {
-                    if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera") {
-                        NSWorkspace.shared.open(url)
-                    }
-                }
+        Toggle(isOn: Binding(
+            get: { running && camera.enabled },
+            set: { on in
+                guard running else { return }
+                if on { camera.enable(for: machineID) } else { camera.disable() }
             }
-            if running, let problem = camera.problem {
-                Text(problem).foregroundStyle(.secondary)
-            }
-        } header: {
-            Text("Camera")
-        } footer: {
+        )) {
+            Text("Share built-in camera")
             Text(running
-                 ? "Any Linux app with camera access can request video while sharing is on. Sharing ends at sleep or restart."
-                 : "Start this machine to share the Mac’s built-in camera.")
-                .font(.callout).foregroundStyle(.secondary)
+                 ? "Linux apps can use the camera until sleep or restart."
+                 : "Start this machine to share the camera.")
+        }
+        .disabled(!running)
+        if running, camera.denied {
+            LabeledContent("Camera access denied") {
+                Button("Open System Settings…") { Permissions.openPrivacySettings(.camera) }
+            }
+        }
+        if running, let problem = camera.problem {
+            Text(problem).foregroundStyle(.secondary)
         }
     }
 }

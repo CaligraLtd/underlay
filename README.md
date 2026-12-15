@@ -30,7 +30,7 @@ from its own servers, builds the disk and boots it.
 | Hardware | Sound, the microphone, networking, the battery, the lid, sleep, the clock and the time zone. |
 | Storage | A sparse disk that grows on demand. New installations can use LUKS2 with a passphrase and optional Touch ID. |
 | Shared folders | Edit access under Sharing while Linux runs. Close files in Linux and retry if a folder is busy. Add up to four new folders per boot. Restart for additional folders or to reuse a removed name. |
-| Camera | [Share the built-in camera](docs/camera.md) for a single VM session. |
+| Camera and microphone | Open **Sharing** on the running machine. [Camera sharing](docs/camera.md) ends at sleep or restart. Microphone permission applies to all machines. Manage macOS access in **Settings → Permissions**. |
 | Virtualization | Enable KVM under Resources for any distribution on supported Macs. |
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |
 | Networking | Forward Linux ports to `localhost` on the Mac or use an existing [socket_vmnet bridge](docs/architecture.md#port-forwarding). |

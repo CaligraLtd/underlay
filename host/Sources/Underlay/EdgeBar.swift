@@ -18,9 +18,9 @@ final class EdgeBar {
     /// put when the bar comes.
     let pill: NSRect
 
-    init(over window: NSWindow, machine: Machine, library: @escaping () -> Void, folder: (() -> Void)?,
+    init(over window: NSWindow, machine: Machine, library: @escaping () -> Void, sharing: @escaping () -> Void, folder: (() -> Void)?,
          mac: @escaping () -> Void, gone: @escaping () -> Void) {
-        let host = FirstClickHost(rootView: EdgeBarView(machine: machine, library: library, folder: folder, mac: mac))
+        let host = FirstClickHost(rootView: EdgeBarView(machine: machine, library: library, sharing: sharing, folder: folder, mac: mac))
         let size = host.fittingSize
         let f = (window.screen ?? NSScreen.main)?.frame ?? window.frame
         // Under the notch, where the screen has one.
@@ -64,17 +64,20 @@ final class EdgeBar {
 private struct EdgeBarView: View {
     let machine: Machine
     let library: () -> Void
+    let sharing: () -> Void
     let folder: (() -> Void)?
     let mac: () -> Void
 
     var body: some View {
         HStack(spacing: 4) {
             DistroMark(distro: machine.distro, size: 22)
-            Text(machine.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).padding(.leading, 6).padding(.trailing, 10)
+            Text(machine.name).lineLimit(1).truncationMode(.tail).frame(maxWidth: 140).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).padding(.leading, 6).padding(.trailing, 10)
             Rectangle().fill(Theme.edge).frame(width: 1, height: 20).padding(.trailing, 4)
             Button(action: library) { Label("Underlay", systemImage: "macwindow") }.ubutton(.quiet)
+            Button(action: sharing) { Label("Sharing", systemImage: "externaldrive.connected.to.line.below") }
+                .ubutton(.quiet).help("Camera, microphone, shared folders and USB")
             if let folder, let share = machine.shares.first {
-                Button(action: folder) { Label((share.path as NSString).lastPathComponent, systemImage: "folder") }.ubutton(.quiet)
+                Button(action: folder) { Label((share.path as NSString).lastPathComponent, systemImage: "folder").lineLimit(1).frame(maxWidth: 130) }.ubutton(.quiet)
             }
             Button(action: mac) {
                 HStack(spacing: 7) {
@@ -125,6 +128,7 @@ extension App {
         NSLog("Underlay: the bar at the top shows")
         let bar = EdgeBar(over: w, machine: machine,
                           library: { [weak self] in self?.showLibrary() },
+                          sharing: { [weak self] in self?.showLibrary(tab: .sharing) },
                           folder: share.map { s in { [weak self] in
                               self?.hideEdgeBar()
                               NSWorkspace.shared.open(URL(fileURLWithPath: s.path))

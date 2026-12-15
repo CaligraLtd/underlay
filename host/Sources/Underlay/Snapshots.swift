@@ -90,15 +90,17 @@ enum Snapshots {
         ]
         for tab in [LibraryModel.Tab.sharing, .resources, .snapshots] {
             steps.append(shot("tab-\(tab.title.lowercased())") {
-                model.stage(all, selected: "fedora", guest: "fedora", run: .running)
+                if tab == .sharing { model.stage(all, selected: "fedora") }
+                else { model.stage(all, selected: "fedora", guest: "fedora", run: .running) }
                 model.tab = tab
             })
         }
-        for (i, name) in ["general", "displays", "keys", "advanced", "integrations"].enumerated() {
+        for tab in LibraryModel.SettingsTab.allCases {
+            let name = tab.title.lowercased()
             steps.append(shot("settings-\(name)") {
                 model.stage(all, selected: "fedora", guest: "fedora", run: .running)
                 model.pane = .settings
-                model.settingsTab = i
+                model.settingsTab = tab
             })
         }
         steps.append(shot("small-retry") {
