@@ -3,10 +3,8 @@
 //
 //   Underlay --ui-snapshots DIR
 //
-// shows the library in each of its states, the bar at the top of Linux's
-// screen and the list of keys in turn, has screencapture take the window,
-// and exits. Library snapshots use the view directly. No guest runs and nothing is read from the machines on disk.
-// Needs the Screen Recording permission for whatever started it.
+// Renders the app's own views offscreen using staged machines. No guest
+// runs. A test can supply a Linux frame for the running overview.
 import AppKit
 
 enum Snapshots {
@@ -19,9 +17,7 @@ enum Snapshots {
         let model = library.model
         let env = ProcessInfo.processInfo.environment
         library.window.appearance = NSAppearance(named: env["UNDERLAY_PREVIEW_APPEARANCE"] == "light" ? .aqua : .darkAqua)
-        if let frame = env["UNDERLAY_PREVIEW_FRAME"].flatMap({ NSImage(contentsOfFile: $0) }) {
-            model.previews["fedora"] = frame
-        }
+        let frame = env["UNDERLAY_PREVIEW_FRAME"].flatMap { NSImage(contentsOfFile: $0) }
         let backdrop = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 760, height: 260),
                                 styleMask: [.borderless], backing: .buffered, defer: false)
         backdrop.backgroundColor = .darkGray
@@ -38,7 +34,14 @@ enum Snapshots {
 
         func shot(_ name: String, _ set: @escaping () -> Void) -> (String, () -> Int) {
             (name, {
+                library.window.setContentSize(NSSize(width: 1040, height: 680))
+                model.previews.removeAll()
+                model.tip = false
+                model.tab = .overview
+                model.stage([], selected: nil)
+                model.preferences.setAccess(RequiredAccess(keys: true, microphone: .authorized, camera: .authorized))
                 set()
+                if model.setup == nil { model.previews["fedora"] = frame }
                 library.window.orderBack(nil)
                 return library.window.windowNumber
             })
@@ -91,6 +94,38 @@ enum Snapshots {
                 model.tip = true
                 model.tab = .overview
             },
+            shot("suspended") {
+                model.stage(all, selected: "fedora", guest: "fedora", run: .suspended)
+            },
+            shot("pending") {
+                model.stage(all, selected: "fedora", guest: "fedora", run: .running)
+                model.settings?.booted = model.settings?.machine
+                model.settings?.booted?.cpus += 1
+                model.settings?.booted?.openOnMac.toggle()
+                model.tab = .resources
+            },
+            shot("second") {
+                model.stage(all, selected: "fedora", guest: "fedora", run: .running)
+                model.new()
+            },
+            shot("import") {
+                model.stage(all, selected: "arch")
+                model.new(image: URL(fileURLWithPath: "/Volumes/Linux/system.qcow2"))
+            },
+            shot("small") {
+                library.window.setContentSize(NSSize(width: 870, height: 550))
+                var long = fedora
+                long.name = "Fedora development workstation"
+                model.stage([long, arch, work], selected: "fedora", guest: "fedora", run: .running)
+            },
+            shot("small-new") {
+                library.window.setContentSize(NSSize(width: 870, height: 550))
+                model.new(.arch)
+                model.draft.name = "alex"
+                model.draft.desktop = .hyprland
+                model.draft.password = "example"
+                model.draft.again = "mismatch"
+            },
             shot("off") {
                 model.tip = false
                 model.stage(all, selected: "arch")
@@ -122,7 +157,7 @@ enum Snapshots {
             })
         }
         steps.append(shot("small-retry") {
-            library.window.setContentSize(NSSize(width: 960, height: 628))
+            library.window.setContentSize(NSSize(width: 870, height: 550))
             var setup = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
             setup.phase = .firstBoot
             setup.boot = .interrupted
