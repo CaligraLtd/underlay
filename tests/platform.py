@@ -137,16 +137,7 @@ def exercise(vm, conn, work, args, proxy, lan):
         if args.kvm_probe:
             print(guest("install -m755 /mnt/mac/read/kvm-probe /run/kvm-probe; /run/kvm-probe").stdout.strip(), flush=True)
     if lan:
-        with lan.accept()[0] as peer:
-            peer.settimeout(8)
-            size, = struct.unpack(">I", peer.recv(4, socket.MSG_WAITALL))
-            if not 14 <= size <= 16384:
-                raise RuntimeError(f"Bad Ethernet length {size}")
-            packet = peer.recv(size, socket.MSG_WAITALL)
-            addr = packet[6:12].hex(":")
-            if len(packet) != size or packet[6] != 2 or addr not in guest("cat /sys/class/net/*/address").stdout.split():
-                raise RuntimeError(f"Wrong Ethernet frame from {addr}")
-            print("Isolated bridge received a guest Ethernet frame", flush=True)
+        lan.verify(guest, await_guest, conn, bridge)
     if proxy:
         proxy.verify(guest, await_guest, conn, bridge)
     if args.memory:
@@ -194,11 +185,10 @@ def run(args, reclaim):
             shutil.copyfile(args.kvm_probe, work / "read/kvm-probe")
         lan = None
         if args.bridge:
-            lan = cleanup.enter_context(socket.socket(socket.AF_UNIX))
-            lan.bind(str(work / "bridge.sock"))
-            lan.listen(1)
-            lan.settimeout(5)
-            cmd += ["--bridge-socket", work / "bridge.sock"]
+            from bridge import Bridge
+            lan = Bridge(work / "bridge.sock")
+            cleanup.callback(lan.stop)
+            cmd += ["--bridge-socket", lan.path]
         proxy = None
         if args.network:
             from proxy import Proxy
@@ -238,7 +228,7 @@ if __name__ == "__main__":
     parser.add_argument("--check-kit", action="store_true", help="check the installed guest kit and virtual devices")
     parser.add_argument("--agent", type=Path, help="exercise a replacement Linux agent in the temporary guest")
     network = parser.add_mutually_exclusive_group()
-    network.add_argument("--bridge", action="store_true", help="receive a guest frame on an isolated socket_vmnet stand-in")
+    network.add_argument("--bridge", action="store_true", help="test DHCP, DNS, restart and localhost isolation over a private Unix socket")
     network.add_argument("--network", action="store_true", help="restart a temporary gvproxy and test port replay")
     parser.add_argument("--nested", action="store_true", help="start Linux at EL2 and verify KVM")
     parser.add_argument("--kvm-probe", type=Path, help="run a Linux arm64 KVM test executable inside the nested guest")

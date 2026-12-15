@@ -57,8 +57,12 @@ is not exposed to the network through that forward.
 **Bridged networking.** Selecting an existing socket_vmnet bridge puts
 Linux on that network. Services bound to its LAN address may be reachable
 from other machines. Underlay disables its localhost relays and waits for
-an agent that supports this restriction before connecting the bridge.
-The guest remains responsible for its own firewall.
+an agent that supports this restriction before passing Ethernet traffic.
+If the service stops, Underlay discards traffic during the outage and
+retries the same socket path. A replacement must have the original socket
+owner and service user ID. Underlay does not switch to a different
+interface or enable port forwarding during recovery. The guest remains
+responsible for its own firewall.
 
 **Revealing files.** Revealing a file in the Finder executes nothing.
 Opening it could run whatever the guest wrote into a share, so the host

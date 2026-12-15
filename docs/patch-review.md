@@ -89,7 +89,10 @@ for the two-output timing test. Run `bash tests/mesa/run.sh` for Mesa.
 Use `--check-kit --network` with the platform test for proxy recovery.
 For an isolated bridge and nested VM test, build `tests/kvm.c` with an
 arm64 Linux compiler and pass `--check-kit --bridge --kvm-probe PATH`.
-Use the same kernel image and kit as the app under test.
+The bridge fixture serves DHCP, ARP and two DNS lookups over a private
+Unix socket. It replaces the socket between lookups and checks that a guest
+localhost service stays private. Use the same kernel image and kit as the
+app under test.
 
 ## Public issue triage
 
