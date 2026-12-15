@@ -123,9 +123,6 @@ final class App: NSObject, NSApplicationDelegate {
         let mouse = MouseInput { [weak self] in self?.sendInput(Proto.mouse, $0) }
         return PointerCapture(trackpad: trackpad, mouse: mouse)
     }()
-    /// The trackpad's contacts with their sizes, for palm rejection in the
-    /// guest; nil without MultitouchSupport (AppKit's touches are used).
-    var multitouch: Multitouch?
     var display: DisplayChannel!
     var frames = 0
     let framesLock = NSLock()
@@ -283,10 +280,8 @@ final class App: NSObject, NSApplicationDelegate {
         display.start()
         boot()
         if trackpadSize != nil {
-            // Straight from the framework's thread: see TrackpadInput.
-            let trackpad = capture.trackpad
-            multitouch = Multitouch { contacts in trackpad?.updateRaw(contacts) }
-            synthetic = SyntheticTouch(trackpad: trackpad)
+            capture.trackpad?.connect()
+            synthetic = SyntheticTouch(trackpad: capture.trackpad)
         }
 
         NSApp.setActivationPolicy(.regular)
@@ -321,6 +316,7 @@ final class App: NSObject, NSApplicationDelegate {
                                                           object: nil, queue: .main) { [weak self] _ in
             self?.sleep.manual = false
             self?.control.send(Proto.wake())
+            self?.capture.trackpad?.connect()
         }
         sleep.onWillSleep = { [weak self] in self?.control.send(Proto.sleep()) }
         sleep.onNoSleep = { [weak self] in self?.control.send(Proto.wake()) }

@@ -81,6 +81,23 @@ final class TrackpadInput {
     /// touches, which have none, are then ignored.
     private(set) var raw = false
 
+    private var reader: Multitouch?
+
+    /// macOS can replace the built-in trackpad during sleep. Stop the
+    /// previous reader before looking up the current device.
+    func connect() {
+        reader = nil
+        resetForReconnect()
+        reader = Multitouch { [weak self] in self?.updateRaw($0) }
+    }
+
+    /// Accept AppKit touches until the first raw frame arrives.
+    func resetForReconnect() {
+        lock.lock(); defer { lock.unlock() }
+        releaseAll()
+        raw = false
+    }
+
     /// Takes AppKit's touches on the trackpad now, unless raw contacts come.
     func update(_ touches: Set<NSTouch>) {
         lock.lock(); defer { lock.unlock() }

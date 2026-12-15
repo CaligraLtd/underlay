@@ -51,45 +51,66 @@ final class Multitouch {
 
     private typealias Callback = @convention(c) (UnsafeMutableRawPointer?, UnsafeMutableRawPointer?, Int32, Double, Int32) -> Int32
 
-    private let device: UnsafeMutableRawPointer
+    private static let framework = dlopen("/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", RTLD_NOW)
+    private static let lock = NSLock()
+    private static let callback: Callback = { _, touches, count, timestamp, _ in
+        lock.lock(); defer { lock.unlock() }
+        guard let onFrame else { return 0 }
+        Multitouch.rate(timestamp)
+        var contacts: [Contact] = []
+        if let touches {
+            for i in 0..<Int(max(count, 0)) {
+                let t = touches + i * Touch.stride
+                func int(_ o: Int) -> Int32 { t.loadUnaligned(fromByteOffset: o, as: Int32.self) }
+                func float(_ o: Int) -> Double { Double(t.loadUnaligned(fromByteOffset: o, as: Float.self)) }
+                guard Multitouch.touching.contains(int(Touch.state)) else { continue }
+                contacts.append(Contact(id: AnyHashable(int(Touch.pathIndex)), x: float(Touch.x), y: float(Touch.y),
+                                        major: float(Touch.majorAxis), minor: float(Touch.minorAxis)))
+            }
+        }
+        onFrame(contacts)
+        return 0
+    }
+
+    private let disconnect: () -> Void
+
+    deinit { disconnect() }
 
     /// Starts reading the built-in trackpad, or nil when there is none or
     /// the framework is not as expected.
     init?(onFrame: @escaping ([Contact]) -> Void) {
-        guard let h = dlopen("/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport", RTLD_NOW),
+        guard let h = Self.framework,
               let createList = dlsym(h, "MTDeviceCreateList"),
               let isBuiltIn = dlsym(h, "MTDeviceIsBuiltIn"),
               let register = dlsym(h, "MTRegisterContactFrameCallback"),
-              let start = dlsym(h, "MTDeviceStart")
+              let unregister = dlsym(h, "MTUnregisterContactFrameCallback"),
+              let start = dlsym(h, "MTDeviceStart"),
+              let stop = dlsym(h, "MTDeviceStop")
         else { return nil }
         typealias CreateList = @convention(c) () -> Unmanaged<CFArray>?
         typealias IsBuiltIn = @convention(c) (UnsafeMutableRawPointer) -> Bool
         typealias Register = @convention(c) (UnsafeMutableRawPointer, Callback) -> Void
         typealias Start = @convention(c) (UnsafeMutableRawPointer, Int32) -> Int32
+        typealias Stop = @convention(c) (UnsafeMutableRawPointer) -> Void
         guard let list = unsafeBitCast(createList, to: CreateList.self)()?.takeRetainedValue() as? [AnyObject]
         else { return nil }
         let devices = list.map { Unmanaged.passUnretained($0).toOpaque() }
         guard let device = devices.first(where: { unsafeBitCast(isBuiltIn, to: IsBuiltIn.self)($0) }) else { return nil }
-        self.device = device
-        // The list holds the device; keep it alive with the reader.
-        _ = Unmanaged.passRetained(list as CFArray)
-        Multitouch.onFrame = onFrame
-        unsafeBitCast(register, to: Register.self)(device, { _, touches, count, timestamp, _ in
-            Multitouch.rate(timestamp)
-            var contacts: [Contact] = []
-            if let touches {
-                for i in 0..<Int(max(count, 0)) {
-                    let t = touches + i * Touch.stride
-                    func int(_ o: Int) -> Int32 { t.loadUnaligned(fromByteOffset: o, as: Int32.self) }
-                    func float(_ o: Int) -> Double { Double(t.loadUnaligned(fromByteOffset: o, as: Float.self)) }
-                    guard Multitouch.touching.contains(int(Touch.state)) else { continue }
-                    contacts.append(Contact(id: AnyHashable(int(Touch.pathIndex)), x: float(Touch.x), y: float(Touch.y),
-                                            major: float(Touch.majorAxis), minor: float(Touch.minorAxis)))
-                }
+        // Drain any in-flight frame before releasing the device. Never hold
+        // the lock while waiting for the framework to stop its thread.
+        disconnect = {
+            Self.lock.withLock {
+                Self.onFrame = nil
             }
-            Multitouch.onFrame?(contacts)
-            return 0
-        })
+            withExtendedLifetime(list) {
+                unsafeBitCast(unregister, to: Register.self)(device, Self.callback)
+                unsafeBitCast(stop, to: Stop.self)(device)
+            }
+        }
+        unsafeBitCast(register, to: Register.self)(device, Self.callback)
         guard unsafeBitCast(start, to: Start.self)(device, 0) == 0 else { return nil }
+        Self.lock.withLock {
+            Self.onFrame = onFrame
+        }
     }
 }
