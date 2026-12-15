@@ -9,6 +9,7 @@ preserves the machine.
 
 | Stage | Owner | Evidence and recovery |
 | --- | --- | --- |
+| macOS access | `AccessSetup`, `LibraryModel` | Require Accessibility, Microphone and Camera before provisioning. Review Permissions opens the recovery controls for existing machines. |
 | Choose Linux | `Onboarding.swift`, `LibraryModel.Draft` | Distribution determines available desktops. An import bypasses account creation. |
 | Prepare disk | `Bundled.prepareDisk`, `ImageBuild` | The builder reports progress. Disk errors offer the build log and a retry. Cancellation waits for the worker before discarding the new machine. |
 | Encrypt disk (optional) | `DiskCreation`, `ImageBuild.provision` | New installs only. Confirm a recovery passphrase and optionally save a key for Touch ID. Verify the encrypted copy before creating the account. |
@@ -16,6 +17,18 @@ preserves the machine.
 | Install desktop | `setup-desktop` | Package and configuration failures leave a pending desktop. Restart and Retry reboots that machine and reuses the existing account. Save any open work first. |
 | Start session | `FirstBoot.swift` | Automatic login requires a Wayland socket and the corresponding desktop process under the same UID. Manual GNOME and Arch Plasma require a working graphical greeter or an active desktop. Other manual Plasma installs, Hyprland and console installs use tty1. |
 | Hand over | `LibraryModel.setupDone`, `desk.rs` | Clear the pending preference, request fresh Mesa information and show the shortcut back to macOS. |
+
+Disk progress and completion must match the pending writer ID. A cancel
+or quit keeps the process alive until the writer returns. Only then can
+the app remove the partial disk. Once Linux has started, **Finish Later**
+shuts it down and keeps the disk. If the account never reached Linux, the
+console prompts for it on the next boot. **Restart and Retry** continues
+an interrupted desktop install with the existing account.
+
+While the setup page is visible the library refreshes its console preview
+once per second. **Open Linux** opens the interactive guest. An imported
+machine goes straight to its own console or session without waiting for
+Underlay's desktop installer.
 
 The Mac sends a `setup-v1` bridge request every three seconds with a
 fresh request ID, desktop and login mode. Each reply belongs to one
@@ -47,8 +60,9 @@ successful install removes it. No account creation output is captured.
    console frame during startup. A guest-provided session identifier on
    the first graphical frame would remove that ambiguity.
 2. **Give each setup attempt a single Swift owner.** Disk preparation,
-   cancellation, process lifetime and selection currently span
-   `LibraryModel`, `App`, `ImageBuild` and the global `Machines.current`.
+   cancellation, process lifetime and selection span `LibraryModel`,
+   `App`, `ImageBuild` and `Machines.current`. Writer IDs and per-boot
+   control channels already reject stale responses.
    Pass an immutable machine ID and paths into a worker. Make an actor
    own cancellation and cleanup, with a main-actor view model publishing
    one state. Test rapid cancellation, switching machines, reopening and
@@ -60,13 +74,13 @@ successful install removes it. No account creation output is captured.
    validation step. Preserve existing user files. Record the failed step
    and a bounded diagnostic log without credentials. A retry currently
    reruns the installer and can encounter the same package-manager error.
-4. **Make the library adaptive.** The 1040 × 680 window and overlay form
-   assume a single content size. Move the form into a native sheet with
-   keyboard focus restoration, field-level validation and a scrollable
-   layout. Test long translated labels, increased text size, VoiceOver,
-   reduced motion and keyboard-only completion. Keep the shared SwiftUI
-   controls and AppKit integration. A framework replacement would leave
-   the lifecycle and accessibility problems unresolved.
+4. **Separate app settings from machine storage.** The library keeps the
+   running editor and the selected editor distinct. Global preferences
+   still live on the same Swift type as machine settings. Give them a
+   separate model so opening Settings without a machine needs no temporary
+   target. Preserve selection, draft contents and keyboard focus when
+   moving between the library and Settings. A short display currently
+   uses a scrollable layout inside the visible screen bounds.
 
 ## Verification
 
@@ -83,11 +97,22 @@ launch a real application, verify DNS and audio, then switch to macOS and
 back. Repeat on an external display. Keep the guest disk separate from
 the user's machines.
 
-During this review, disposable Debian 13 guests booted from a cached base.
-GNOME displayed its welcome screen and opened Files. A deliberately failed
-Plasma install reported interruption, resumed after restart and opened
-Dolphin. The host received Mesa 26.1.6 after installation. Those
-desktop runs used intermediate revisions of the development app and
-guest kit. A final console run downloaded a fresh Debian 13 image, built
-the disk, created the user and reached an automatic tty1 login. Physical
-input and the rest of the release matrix remain unverified.
+Also verify the following on the release build.
+
+- Deny each grant separately, then restore it in System Settings. Revoke
+  one during setup. Confirm the form survives, provisioning stays blocked
+  and existing machines remain accessible. Check that the camera stays
+  off until a session is explicitly shared.
+- Use only the keyboard, then VoiceOver. Verify machine name, state,
+  selection, reorder actions and the return from Settings. Check long
+  names and short screens. With A running and B selected, confirm changes
+  to B leave A unchanged and a restart prompt identifies its target.
+- Create an encrypted machine, use Touch ID, cancel and use the passphrase.
+  Forget the saved key and reboot. Test a duplicate and a separate Mac
+  with the recovery passphrase.
+- Run the [platform checks](building.md#tests-and-checks). Exercise a
+  physical 4K60 display alongside a 120 Hz panel. Mirror, disconnect,
+  reconnect and switch full screen. Measure each output and idle CPU.
+  Test a lid cycle, mouse handoff, Bluetooth routing and [USB device
+  release](peripherals.md) with two identical devices. Check DHCP, DNS
+  and localhost isolation on the physical bridge.

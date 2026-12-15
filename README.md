@@ -14,9 +14,15 @@ GPU at the panel's refresh rate. macOS keeps running underneath and
 provides the drivers, the GPU and power management, and it is one
 keystroke away.
 
-There is nothing to install besides the app. On first launch Underlay
-asks which Linux, for an account and a desktop, downloads the distribution
-from its own servers, builds the disk and boots it.
+Before creating or importing a machine, grant Underlay **Accessibility**,
+**Microphone** and **Camera** access in macOS. Camera sharing stays off
+until you enable it for a running machine. If you revoke a permission,
+existing machines remain available. Restore access in **Settings → Permissions**
+before creating another machine.
+
+Choose a distribution and desktop, then create a Linux account. Underlay
+downloads the image, prepares the disk and shows the live Linux console
+during installation.
 
 ## Features
 

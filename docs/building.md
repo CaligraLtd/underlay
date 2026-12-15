@@ -242,10 +242,31 @@ The website in `site/` is deployed to GitHub Pages by
 ## Tests and checks
 
 ```sh
-cargo test
-cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --locked
+cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo fmt --all --check
+swift test --package-path host
+bash guest/tests/firstboot.sh
+bash guest/tests/kit.sh
+bash guest/tests/mount-shares.sh
 ```
+
+With the local vendor builds and a standalone app, run the driver and
+bundle checks. The bundle test injects failures in a temporary copy.
+
+```sh
+bash tests/bundle.sh target/Underlay.app
+bash tests/audio.sh
+bash tests/mesa/run.sh
+cargo test --release -p underlayd --locked -- --ignored --test-threads=1
+```
+
+With cached bases and a matching kernel and kit, use `tests/platform.py`
+with `--check-kit --bridge` to test virtual displays and an isolated
+network. Use `tests/live_shares.py BASE IMAGE KIT` for busy folders,
+permission changes and restarts. See [first-run verification](first-run.md#verification)
+for physical checks. Verify a published build with the release certificate
+as described above.
 
 ## Development options
 

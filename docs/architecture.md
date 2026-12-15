@@ -548,11 +548,16 @@ base saves the image download. Installing desktop packages still needs a network
 
 ### First-run window
 
-With no machines, the library offers the available distributions and a
-disk import. For a new installation it asks for a desktop or console,
-an account and a login preference. During setup the user can optionally
-grant Accessibility permission for Mac shortcuts. An imported disk
-keeps its existing accounts and skips desktop provisioning.
+The library checks macOS Accessibility, microphone and camera access
+before creating, importing or duplicating a machine. Each grant requires
+a user action. Revocation leaves existing disks accessible and blocks
+new provisioning. The app checks again before writing the disk.
+Camera sharing requires a separate action on the running machine.
+
+The user selects a distribution, desktop or console, account, login mode
+and disk protection. Once Linux starts, the library shows its console
+until the session is ready. Imports keep their existing accounts and skip
+desktop provisioning.
 
 The app sends account details to the agent in memory. The guest reads
 them from a root-only file on tmpfs and removes the file. If no account
