@@ -229,6 +229,14 @@ extension GuestSpaceWindow {
     }
 }
 
+/// The captured pointer parks in the notch. Forward strip clicks and
+/// trackpad presses to Linux even though its view stops below the strip.
+private final class BelowNotch: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        frame.contains(point) ? subviews.first : nil
+    }
+}
+
 final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
     let view: ScreenView
     private var bar: WindowBar?
@@ -366,9 +374,9 @@ final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
         view.setRefreshRate(screen.maximumFramesPerSecond)
         let inset = styleMask.contains(.titled) ? 0 : topInset
         if inset > 0 {
-            if contentView === view {
+            if !(contentView is BelowNotch) {
                 view.removeFromSuperview()
-                let below = NSView(frame: NSRect(origin: .zero, size: screen.frame.size))
+                let below = BelowNotch(frame: NSRect(origin: .zero, size: screen.frame.size))
                 below.addSubview(view)
                 contentView = below
             }
