@@ -114,7 +114,7 @@ final class App: NSObject, NSApplicationDelegate {
     let sleep = SleepWatch()
     var synthetic: SyntheticTouch?
     var control: Control!
-    let clipboard = Clipboard()
+    lazy var clipboard = Clipboard(isolated: options.background && remote != nil)
     /// The trackpad's surface, which the guest's touchpad is made to match.
     let trackpadSize = TrackpadSurface.size()
     lazy var capture: PointerCapture = {
@@ -223,14 +223,16 @@ final class App: NSObject, NSApplicationDelegate {
         installMainMenu(false)
         setupStatusItem()
         InputTranslator.onModifiers = { [weak self] in self?.modifiers($0) }
-        hotKey = HotKey { [weak self] in
-            guard let self else { return }
-            // In front with the guest showing: to macOS. So too with the
-            // pointer on a display of macOS's beside Linux's. Else: to Linux.
-            let beside = mixed && !NSApp.isHidden && !windows.isEmpty
-            if !away, NSApp.isActive || beside { hideEscape(); NSApp.hide(nil) } else { goToLinux() }
+        if !options.background {
+            hotKey = HotKey { [weak self] in
+                guard let self else { return }
+                // In front with the guest showing: to macOS. So too with the
+                // pointer on a display of macOS's beside Linux's. Else: to Linux.
+                let beside = mixed && !NSApp.isHidden && !windows.isEmpty
+                if !away, NSApp.isActive || beside { hideEscape(); NSApp.hide(nil) } else { goToLinux() }
+            }
+            flipKey = HotKey(key: kVK_ANSI_D, id: 2) { [weak self] in self?.flipDisplayUnderPointer() }
         }
-        flipKey = HotKey(key: kVK_ANSI_D, id: 2) { [weak self] in self?.flipDisplayUnderPointer() }
         lastOther = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
                                                           object: nil, queue: .main) { [weak self] note in
@@ -314,9 +316,9 @@ final class App: NSObject, NSApplicationDelegate {
         Focus.shared.has = { [weak self] in NSApp.isActive && self?.away == false }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Focus.shared.check() }
         awake.start()
-        if KeyTap.allowed() {
+        if !options.background, KeyTap.allowed() {
             startKeyTap()
-        } else {
+        } else if !options.background {
             NSLog("Underlay: no Accessibility permission; system shortcuts stay with macOS")
             // Granted while running: start the tap then, without a relaunch.
             accessWatch = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] t in

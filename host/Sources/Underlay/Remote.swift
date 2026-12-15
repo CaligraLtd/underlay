@@ -6,6 +6,8 @@
 //                           make a new Linux, as the library's sheet does
 //   start                   the library's Start, for the machine chosen
 //   library | settings | linux | mac | suspend | restart | stop | keys | edge
+//   type CODE...            tap Linux key codes in the guest (e.g. 28 for Enter)
+//   copy WORD | pasted WORD  test the private pasteboard in background mode
 //   state                   how the guest and its set-up are, in the log
 //   blink [fix]             the guest's windows away for three seconds
 //   shot FILE               a picture of the main screen (screencapture)
@@ -62,6 +64,22 @@ final class Remote {
         case "library": app.showLibrary()
         case "settings": app.showLibrary(settings: true)
         case "edge": app.edgeBar == nil ? app.windows.values.first.map { app.showEdgeBar(over: $0) } : app.hideEdgeBar()
+        case "type":
+            guard let input = app.windows.values.first?.view.input else { return }
+            for value in w.dropFirst() {
+                guard let code = UInt16(value), (1...255).contains(code) else { break }
+                input.key(code, down: true)
+                input.key(code, down: false)
+            }
+        case "copy" where w.count == 2:
+            guard let board = app.clipboard.testBoard else { return }
+            board.clearContents()
+            board.setString(w[1], forType: .string)
+            app.sendClipboard()
+        case "pasted" where w.count == 2:
+            guard let board = app.clipboard.testBoard else { return }
+            app.clipboard.leaving()
+            NSLog("Underlay: pasteboard matches %d", board.string(forType: .string) == w[1] ? 1 : 0)
         case "state":
             let m = app.library?.model
             NSLog("Underlay: state: run %@, setup %@, boot %@, tip %d", String(describing: app.guestState.run),

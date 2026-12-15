@@ -11,6 +11,13 @@ final class Clipboard {
     static let text = "text/plain;charset=utf-8"
     static let png = "image/png"
 
+    // A background UI test must never read or replace the user's copy.
+    let testBoard: NSPasteboard?
+    init(isolated: Bool = false) {
+        testBoard = isolated ? NSPasteboard.withUniqueName() : nil
+    }
+    deinit { testBoard?.releaseGlobally() }
+
     private let lock = NSLock()
     private var pending: (serial: UInt32, mime: String, data: Data, total: Int)?
     /// The guest's newest whole copy, not yet on the pasteboard.
@@ -27,7 +34,7 @@ final class Clipboard {
     /// guest last saw it.
     func comingIn() -> [Data] {
         guard Config.clipboardToLinux else { return [] }
-        let pb = NSPasteboard.general
+        let pb = testBoard ?? NSPasteboard.general
         guard pb.changeCount != seen else { return [] }
         seen = pb.changeCount
         let copy: (String, Data)?
@@ -54,7 +61,7 @@ final class Clipboard {
         guestCopy = nil
         lock.unlock()
         guard Config.clipboardToMac, let (mime, data) = copy else { return }
-        let pb = NSPasteboard.general
+        let pb = testBoard ?? NSPasteboard.general
         pb.clearContents()
         if mime == Clipboard.png {
             pb.setData(data, forType: .png)
