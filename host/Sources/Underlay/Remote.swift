@@ -4,6 +4,7 @@
 //
 //   onboard NAME PASSWORD [plasma|hyprland|gnome] [arch|fedora|ubuntu|debian|/a/disk.img] [auto|manual] [CPUS MIB]
 //                           make a new Linux, as the library's sheet does
+//   cancel | retry | quit   cancel or retry a disk build, or quit the app
 //   start                   the library's Start, for the machine chosen
 //   library | settings | linux | mac | suspend | restart | stop | keys | edge
 //   type CODE...            tap Linux key codes in the guest (e.g. 28 for Enter)
@@ -60,6 +61,9 @@ final class Remote {
             }
             model.draft = d
             model.create(resources: resources)
+        case "cancel": app.library?.model.cancelSetup()
+        case "retry": app.library?.model.prepare()
+        case "quit": NSApp.terminate(nil)
         case "start": app.library?.model.start()
         case "library": app.showLibrary()
         case "settings": app.showLibrary(settings: true)

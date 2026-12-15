@@ -287,6 +287,12 @@ struct SetupPage: View {
                      line: setup.imported ? "From a disk image" : setup.desktop == .none ? setup.source : "\(setup.source) with \(setup.desktop.title)",
                      badge: setup.needsAttention ? ("Check setup", .off) : ("Setting up", .busy)) {
                 if first {
+                    if setup.boot == .installing || setup.boot == .interrupted {
+                        Button(model.run == .stopping ? "Stopping…" : "Finish Later") {
+                            guard Ask.text("Finish setting up later?", "Linux will shut down. Start this machine again to retry the installation on the same disk.", button: "Shut Down") != nil else { return }
+                            if model.setup?.machine == setup.machine { model.powerOff() }
+                        }.ubutton(.secondary).disabled(model.run == .stopping)
+                    }
                     if setup.boot == .interrupted {
                         Button("Open Linux") { model.onGo() }.ubutton(.secondary)
                         Button("Restart and Retry") {

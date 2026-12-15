@@ -140,6 +140,9 @@ final class App: NSObject, NSApplicationDelegate {
     var library: LibraryWindow?
     /// launch() ran: this run of the app has, or had, its guest.
     var launched = false
+    // Keep the app alive until a worker that may have started gvproxy
+    // has handed back its process, even if Quit arrived before launch.
+    private var preparingBoot = false
     /// The guest's agent has spoken on this boot.
     var agentUp = false
     /// Quit was asked for: the guest's end is the app's.
@@ -388,23 +391,6 @@ final class App: NSObject, NSApplicationDelegate {
         bootedWith = MachineSettings()
         library?.model.settings?.booted = bootedWith
         agentUp = false
-        // underlayd's exit, not the socket closing, ends or restarts a boot.
-        control.serve(onOpen: { [weak self] in
-            DispatchQueue.main.async { self?.agentUp = true }
-            self?.sendNotches()
-            self?.power.resend()
-            self?.prefs.resend()
-            if let a = self?.firstAccount { self?.control.send(Proto.account(a)) }
-            self?.clipboard.newBoot()
-            Stutter.newBoot()
-            if NSApp.isActive { self?.sendClipboard() }
-        }, onFrame: { [clipboard, sleep] kind, payload in
-            if kind == Proto.Kind.clip.rawValue { clipboard.feed(payload) }
-            if kind == Proto.Kind.suspended.rawValue { DispatchQueue.main.async { sleep.guestSuspended() } }
-            if kind == Proto.Kind.stats.rawValue { Stutter.stats(payload) }
-            if kind == Proto.Kind.bridge.rawValue { Bridge.receive(payload) }
-        }) {}
-        Bridge.send = { [weak self] data in self?.control.send(data) }
         _ = Media.shared
 
         // Launching is asking for Linux: it has a display to come up on.
@@ -420,9 +406,9 @@ final class App: NSObject, NSApplicationDelegate {
         if let t = trackpadSize { args += ["--touchpad", "\(t.width)x\(t.height)"] }
         let vmArgs = args + ["--control", control.path, "--display-service", display.name]
         if options.bundled {
-            // Unpacking the image on first run takes a while; the screen is
-            // already the guest's, black, meanwhile.
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            preparingBoot = true
+            let bootControl = control!
+            DispatchQueue.global(qos: .userInitiated).async { [self] in
                 do {
                     try Bundled.prepareDisk()
                     let net: Process?, sock: URL, bridge: String?
@@ -437,18 +423,78 @@ final class App: NSObject, NSApplicationDelegate {
                         (net, sock) = try Bundled.startNetwork()
                         bridge = nil
                     }
-                    DispatchQueue.main.async {
-                        self?.execSocket = sock.deletingLastPathComponent().appendingPathComponent("exec.sock")
-                        if let net { self?.watchNetwork(net) }
-                        self?.startVM(Bundled.underlaydArguments(net: sock, bridge: bridge) + vmArgs)
+                    DispatchQueue.main.async { [self] in
+                        guard control === bootControl else {
+                            if let net, net.isRunning { net.terminate() }
+                            return
+                        }
+                        preparingBoot = false
+                        execSocket = sock.deletingLastPathComponent().appendingPathComponent("exec.sock")
+                        if let net { watchNetwork(net) }
+                        startVM(Bundled.underlaydArguments(net: sock, bridge: bridge) + vmArgs)
                     }
                 } catch {
-                    DispatchQueue.main.async { self?.fail("\(error.localizedDescription)") }
+                    DispatchQueue.main.async { [self] in
+                        guard control === bootControl else { return }
+                        preparingBoot = false
+                        startupFailed(error)
+                    }
                 }
             }
         } else {
             startVM(options.passthrough + vmArgs)
         }
+    }
+
+    private func startupFailed(_ error: Error) {
+        DiskLock.shared.begin(nil)
+        if stopping { return vmGone() }
+        guard options.bundled, !options.background else { fail(error.localizedDescription) }
+        NSApp.presentationOptions = []
+        NSApp.activate()
+        Ask.failed("Couldn't start \(Machines.current.name)", error)
+        openAgain = !quitting
+        vmGone()
+    }
+
+    private func connectControl(to pid: pid_t) {
+        // underlayd's exit, not the socket closing, ends or restarts a boot.
+        let bootControl = control!
+        clipboard.newBoot(bootControl)
+        Bridge.current = bootControl
+        bootControl.serve(peer: pid, onOpen: { [weak self] in
+            guard Bridge.current === bootControl, self?.stopping == false, self?.restarting == false else { return }
+            self?.agentUp = true
+            self?.sendNotches()
+            self?.power.resend()
+            self?.prefs.resend()
+            if let a = self?.firstAccount { self?.control.send(Proto.account(a)) }
+            Stutter.newBoot()
+            if NSApp.isActive { self?.sendClipboard() }
+        }, onFrame: { [clipboard, sleep] kind, payload in
+            if kind == Proto.Kind.clip.rawValue { clipboard.feed(payload, from: bootControl) }
+            if kind == Proto.Kind.suspended.rawValue {
+                DispatchQueue.main.async {
+                    if Bridge.current === bootControl { sleep.guestSuspended() }
+                }
+            }
+            if kind == Proto.Kind.stats.rawValue { Stutter.stats(payload) }
+            if kind == Proto.Kind.bridge.rawValue { Bridge.receive(payload, from: bootControl) }
+        }) {}
+        Bridge.send = { [weak bootControl] data in bootControl?.send(data) }
+    }
+
+    private func finishBoot() {
+        firstBootWatch?.invalidate()
+        firstBootWatch = nil
+        Bridge.setupReply = nil
+        clipboard.newBoot(nil)
+        Bridge.current = nil
+        control?.invalidate()
+        execSocket = nil
+        agentUp = false
+        CameraSharing.shared.detach()
+        DiskLock.shared.begin(nil)
     }
 
     func startVM(_ arguments: [String]) {
@@ -462,9 +508,9 @@ final class App: NSObject, NSApplicationDelegate {
         p.terminationHandler = { [weak self] proc in
             NSLog("Underlay: underlayd exited with %d", proc.terminationStatus)
             DispatchQueue.main.async {
-                guard let self else { return }
-                CameraSharing.shared.detach()
-                DiskLock.shared.begin(nil)
+                guard let self, self.vm === proc else { return }
+                self.finishBoot()
+                self.vm = nil
                 if self.restarting, !self.stopping {
                     self.restarting = false
                     self.reboot()
@@ -488,8 +534,9 @@ final class App: NSObject, NSApplicationDelegate {
             FileManager.default.createFile(atPath: log.path, contents: nil)
             p.standardError = try? FileHandle(forWritingTo: log)
         }
-        do { try p.run() } catch { fail("starting \(options.underlayd): \(error.localizedDescription)") }
+        do { try p.run() } catch { return startupFailed(error) }
         vm = p
+        connectControl(to: p.processIdentifier)
         DiskLock.shared.begin(options.bundled && Machines.current.encryptedVolume != nil ? p : nil)
         if options.bundled, let index = arguments.firstIndex(of: "--webcam"), arguments.indices.contains(index + 1) {
             CameraSharing.shared.attach(machine: Machines.current.id, endpoint: WebcamEndpoint(path: arguments[index + 1], process: p))
@@ -838,6 +885,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func fail(_ msg: String) -> Never {
+        DiskLock.shared.begin(nil)
         FileHandle.standardError.write("Underlay: \(msg)\n".data(using: .utf8)!)
         NSLog("Underlay: %@", msg)
         network?.terminate()
@@ -955,6 +1003,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// The deadline belongs to this process. A blocked main queue or
     /// another boot must not delay it or redirect it to the next VM.
     func requestPowerOff() {
+        DiskLock.shared.begin(nil)
         guard let vm, vm.isRunning else { return }
         DispatchQueue.global().asyncAfter(deadline: .now() + 15) { [weak vm] in
             if let vm, vm.isRunning { vm.terminate() }
@@ -1025,6 +1074,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// The guest has ended. With the library showing, the app opens again
     /// on it, for another start; else the guest's end is the app's.
     func vmGone() {
+        finishBoot()
         if vm?.isRunning == true { vm?.terminate() }
         if network?.isRunning == true { network?.terminate() }
         if !quitting, !openAgain, options.bundled, library?.isVisible == true { openAgain = true }
@@ -1044,7 +1094,8 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let vm, vm.isRunning else { return .terminateNow }
+        if library?.model.cancelWriteBeforeQuit({ NSApp.terminate(nil) }) == true { return .terminateCancel }
+        guard preparingBoot || vm?.isRunning == true else { return .terminateNow }
         quitting = !openAgain
         stop()
         return .terminateCancel

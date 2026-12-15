@@ -27,8 +27,17 @@ final class Clipboard {
     private var seen = -1
     private var serial: UInt32 = 0
 
-    /// A new boot's underlayd has no copy of the Mac's: send it again.
-    func newBoot() { seen = -1 }
+    private weak var source: Control?
+
+    /// Never finish a copy with chunks from another boot.
+    func newBoot(_ control: Control?) {
+        seen = -1
+        lock.withLock {
+            source = control
+            pending = nil
+            guestCopy = nil
+        }
+    }
 
     /// The Mac's copy as chunk frames, if the pasteboard changed since the
     /// guest last saw it.
@@ -72,10 +81,11 @@ final class Clipboard {
     }
 
     /// A chunk from the guest (any thread).
-    func feed(_ p: Data) {
+    func feed(_ p: Data, from control: Control) {
         guard let c = Proto.Clip(p) else { return }
         lock.lock()
         defer { lock.unlock() }
+        guard source === control else { return }
         if c.offset == 0 {
             pending = (c.serial, c.mime, Data(capacity: Int(c.total)), Int(c.total))
         }

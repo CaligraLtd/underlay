@@ -195,7 +195,7 @@ extension App {
                     Bridge.setupReply = nil
                     self.firstBootWatch = nil
                     self.firstAccount = nil
-                    model.setupDone()
+                    model.setupDone(machine: setup.machine)
                 } else if model.setup?.boot != state {
                     model.setup?.boot = state
                     model.setup?.installLog = nil

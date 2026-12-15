@@ -88,6 +88,30 @@ final class LibraryModel: ObservableObject {
         var boot = FirstBoot.booting
         var installLog: String?
         var showConsole = false
+
+        // Retrying keeps the machine id. Bind the callbacks to this one
+        // write, too, until the worker returns (including after cancel).
+        private(set) var writer: UUID?
+
+        mutating func beginWrite() -> UUID? {
+            guard writer == nil else { return nil }
+            switch phase {
+            case .disk, .failed: break
+            case .firstBoot, .cancelling: return nil
+            }
+            let id = UUID()
+            writer = id
+            phase = .disk
+            progress = 0
+            status = "Preparing the disk"
+            return id
+        }
+
+        mutating func finishWrite(_ id: UUID) -> Bool {
+            guard writer == id else { return false }
+            writer = nil
+            return true
+        }
     }
 
     @Published var machines: [Machine] = []
@@ -118,6 +142,7 @@ final class LibraryModel: ObservableObject {
     let offered = Distro.offered
     /// Pictures of the window are being taken: nothing is read from disk.
     var staged = false
+    private var afterCancellation: (() -> Void)?
     private var account: FirstAccount?
     private var diskCreation: DiskCreation?
 
@@ -338,10 +363,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func prepare() {
-        guard var s = setup else { return }
-        s.progress = 0
-        s.status = "Preparing the disk"
-        s.phase = .disk
+        guard var s = setup, current == s.machine, guest == nil, let write = s.beginWrite() else { return }
         setup = s
         ImageBuild.begin()
         let encryption = diskCreation
@@ -354,12 +376,13 @@ final class LibraryModel: ObservableObject {
                     guard text != shown else { return }
                     shown = text
                     DispatchQueue.main.async { [self] in
-                        guard setup?.phase == .disk else { return }
+                        guard setup?.writer == write, setup?.phase == .disk else { return }
                         setup?.progress = fraction
                         setup?.status = status
                     }
                 }
                 DispatchQueue.main.async { [self] in
+                    guard setup?.finishWrite(write) == true else { return }
                     guard setup?.phase == .disk else { return discardCancelled() }
                     reload()
                     makeSettings()
@@ -381,6 +404,7 @@ final class LibraryModel: ObservableObject {
                 }
             } catch {
                 DispatchQueue.main.async { [self] in
+                    guard setup?.finishWrite(write) == true else { return }
                     guard setup?.phase == .disk else { return discardCancelled() }
                     setup?.phase = .failed(error.localizedDescription)
                 }
@@ -389,8 +413,9 @@ final class LibraryModel: ObservableObject {
     }
 
     /// The guest's first start has set itself up.
-    func setupDone() {
-        guard setup?.phase == .firstBoot else { return }
+    func setupDone(machine: String) {
+        guard setup?.phase == .firstBoot, setup?.machine == machine, guest == machine,
+              current == machine, run != .stopping else { return }
         // The driver reported at boot predates the package install.
         Machines.update {
             $0.pendingAutologin = nil
@@ -401,6 +426,15 @@ final class LibraryModel: ObservableObject {
         tip = true
         reload()
         NSApp.requestUserAttention(.informationalRequest)
+    }
+
+    /// Closing the library while copying must not exit mid-write. A disk
+    /// that has already booted belongs to the user and is never discarded.
+    func cancelWriteBeforeQuit(_ done: @escaping () -> Void) -> Bool {
+        guard setup?.writer != nil else { return false }
+        afterCancellation = done
+        cancelSetup()
+        return true
     }
 
     func cancelSetup() {
@@ -418,13 +452,16 @@ final class LibraryModel: ObservableObject {
     // The builder uses Machines.current throughout. Keep it selected until
     // the worker has stopped writing, even if a copy was already in flight.
     private func discardCancelled() {
-        guard let s = setup, s.phase == .cancelling else { return }
+        guard let s = setup, s.phase == .cancelling, s.writer == nil else { return }
         setup = nil
         current = nil
         settings = nil
         Machines.discard(s.machine)
         reload()
         select(machines.first?.id)
+        let done = afterCancellation
+        afterCancellation = nil
+        done?()
     }
 
     // MARK: Looking after one
@@ -444,11 +481,11 @@ final class LibraryModel: ObservableObject {
     }
 
     func delete() {
-        guard let m = chosen, guest != m.id else { return }
+        guard let m = chosen, guest != m.id, setup?.machine != m.id else { return }
         guard Ask.text("Delete \(m.name)?", "This deletes its disk (\(Config.gigabytes(m.diskUsedBytes))), its snapshots and everything in them. You can't undo this.",
                        button: "Delete", destructive: true) != nil else { return }
+        do { try Machines.delete(m.id) } catch { Ask.failed("Couldn't delete \(m.name)", error); return }
         if current == m.id { current = nil; settings = nil }
-        Machines.discard(m.id)
         previews[m.id] = nil
         reload()
         select(machines.first?.id)
