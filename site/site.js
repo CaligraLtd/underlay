@@ -58,42 +58,49 @@ document.querySelectorAll('dialog').forEach(dialog => {
   });
 });
 
-const gallery = document.querySelector('.gallery > a');
-const tabs = document.querySelectorAll('.tabs a');
-const viewer = document.querySelector('#viewer');
-const large = viewer.querySelector('img');
-
 function plainClick(event) {
   return !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 
+const gallery = document.querySelector('.gallery > a');
+const tabs = document.querySelectorAll('.tabs a');
+const descriptions = document.querySelectorAll('.descriptions p');
+const viewer = document.querySelector('#viewer');
+const large = viewer.querySelector('img');
 const appearance = matchMedia('(prefers-color-scheme: light)');
 const screenshots = document.querySelectorAll('.shot > a');
 let enlarged;
 
+function lightVersion(file) {
+  return file.replace('.webp', '-light.webp');
+}
+
+// Keep the full-size links and an open viewer in sync with the pictures.
 function updateImages() {
   for (const link of [...screenshots, ...tabs]) {
-    const file = link.querySelector('img')?.src ?? link.dataset.original ?? link.href;
-    link.dataset.original = file;
-    link.href = appearance.matches ? file.replace('.webp', '-light.webp') : file;
+    const file = link.querySelector('img')?.src ?? link.dataset.original;
+    link.href = appearance.matches ? lightVersion(file) : file;
   }
   if (enlarged) large.src = enlarged.href;
 }
+
+tabs.forEach((link, index) => {
+  link.dataset.original = link.href;
+  link.addEventListener('click', event => {
+    if (!plainClick(event)) return;
+    event.preventDefault();
+    tabs.forEach(tab => tab.removeAttribute('aria-current'));
+    link.setAttribute('aria-current', 'true');
+    descriptions.forEach((item, i) => { item.hidden = index !== i; });
+    const shot = gallery.querySelector('img');
+    gallery.querySelector('source').srcset = lightVersion(link.dataset.original);
+    shot.src = link.dataset.original;
+    shot.alt = link.dataset.alt;
+    gallery.href = link.href;
+  });
+});
 appearance.addEventListener('change', updateImages);
 updateImages();
-
-tabs.forEach(link => link.addEventListener('click', event => {
-  if (!plainClick(event)) return;
-  event.preventDefault();
-  tabs.forEach(tab => tab.removeAttribute('aria-current'));
-  link.setAttribute('aria-current', 'true');
-  const shot = gallery.querySelector('img');
-  const file = link.dataset.original;
-  gallery.querySelector('source').srcset = file.replace('.webp', '-light.webp');
-  shot.src = file;
-  shot.alt = link.dataset.alt;
-  gallery.href = link.href;
-}));
 
 screenshots.forEach(link => link.addEventListener('click', event => {
   if (!plainClick(event) || !viewer.showModal) return;

@@ -56,52 +56,72 @@
     </button>
   </div>
 </header>
-<main id="tour" class="wrap">
-  <section class="spread">
-    <div class="copy">
-      <span class="index">01 / Setup</span>
-      <h2>Which Linux?</h2>
-      <p>Pick Arch Linux, Fedora, Ubuntu or Debian. Choose GNOME, KDE Plasma or a console. On Arch, you can start with Hyprland, too.</p>
-      <p>Underlay downloads the system and shows the install log as it runs. You’ll need 1–3 GB for the download.</p>
-      <a class="textlink" href="https://github.com/seg6/underlay#installation">Read the setup guide ↗</a>
+<main id="tour">
+  <section class="row setup">
+    <div class="panel copy">
+      <h2>Choose your Linux desktop. <span>Underlay downloads the system and installs it for you.</span></h2>
+      <div>
+        <p>Start with GNOME, KDE Plasma or a console on any of the four distributions. Arch also offers Hyprland.</p>
+        <p>Set up a Linux account and choose whether to encrypt the disk. You can follow the installation in the live console.</p>
+        <a class="link" href="https://github.com/seg6/underlay#installation">Installation guide ↗</a>
+      </div>
     </div>
-    <div class="shot">
-      <a href="media/welcome.webp"><picture><source media="(prefers-color-scheme: light)" srcset="media/welcome-light.webp"><img src="media/welcome.webp" loading="lazy" width="2080" height="1360" alt="The distribution picker, with options to install four Linux systems or import a disk"></picture></a>
-    </div>
-  </section>
-
-  <section class="spread reverse">
-    <div class="copy">
-      <span class="index">02 / Switching</span>
-      <h2>Mac to Linux <br>and back.</h2>
-      <p>Give Linux the whole screen, keyboard and trackpad. Even Command–Tab stays in Linux. Your first shortcut takes you home.</p>
-      <dl class="keys">
-        <div><dt><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>H</kbd></dt><dd>Switch systems</dd></div>
-        <div><dt><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>W</kbd></dt><dd>Toggle full screen</dd></div>
-      </dl>
-      <p class="note">Hold Control, Option and Command to see all shortcuts.</p>
-    </div>
-    <div class="shot">
-      <a href="media/practice-held.webp"><picture><source media="(prefers-color-scheme: light)" srcset="media/practice-held-light.webp"><img src="media/practice-held.webp" loading="lazy" width="2080" height="1360" alt="Underlay’s shortcut practice with Control, Option and Command held down"></picture></a>
+    <div class="shot panel detail">
+      <a href="media/welcome.webp">
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset="media/welcome-light.webp">
+          <img src="media/welcome.webp" loading="lazy" width="2080" height="1360" alt="Choose Arch Linux, Fedora, Ubuntu, Debian or import an ARM64 disk">
+        </picture>
+      </a>
     </div>
   </section>
 
-  <section class="spread">
-    <div class="copy">
-      <span class="index">03 / The library</span>
-      <h2>A place for each machine.</h2>
-      <p>Keep a few systems ready and run one at a time. Give each its own folders, memory and displays. Save a snapshot before upgrading.</p>
-      <p>For an encrypted disk, choose LUKS2 at setup. Save a key in Keychain to unlock with Touch ID, and keep your passphrase for recovery.</p>
-      <a class="textlink" href="https://github.com/seg6/underlay/blob/main/docs/security.md#disk-encryption">How disk unlock works ↗</a>
+  <section class="row switching">
+    <div class="panel copy">
+      <h2>Switch back to macOS. <span>Linux keeps running right where you left it.</span></h2>
+      <div>
+        <p>Linux gets the keyboard and trackpad, including Command–Tab. Hold Control, Option and Command to see Underlay’s shortcuts.</p>
+        <dl class="keys">
+          <div><dt><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>H</kbd></dt><dd>Switch systems</dd></div>
+          <div><dt><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>W</kbd></dt><dd>Toggle full screen</dd></div>
+        </dl>
+      </div>
     </div>
-    <div class="shot gallery">
-      <a href="media/library.webp"><picture><source media="(prefers-color-scheme: light)" srcset="media/library-light.webp"><img src="media/library.webp" width="2080" height="1360" loading="lazy" alt="The Underlay library running Fedora Linux with KDE Plasma"></picture></a>
-      <nav class="tabs mono" aria-label="Explore the library">
-        <a href="media/library.webp" aria-current="true" data-alt="Underlay’s library with a live preview of Fedora">Overview</a>
-        <a href="media/sharing.webp" data-alt="Read and write access to a shared Projects folder and the per-machine camera switch">Sharing</a>
-        <a href="media/resources.webp" data-alt="CPU, memory, disk and virtualization settings for Fedora">Resources</a>
+    <div class="shot panel detail">
+      <a href="media/practice-held.webp">
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset="media/practice-held-light.webp">
+          <img src="media/practice-held.webp" loading="lazy" width="2080" height="1360" alt="Underlay’s shortcut practice with Control, Option and Command held down">
+        </picture>
+      </a>
+    </div>
+  </section>
+
+  <section class="row library">
+    <div class="panel copy">
+      <h2>One library. <span>Keep several machines and run one at a time.</span></h2>
+      <nav class="tabs" aria-label="Explore the library">
+        <a href="media/library.webp" data-alt="Underlay’s library with a live preview of Fedora">Overview</a>
+        <a href="media/sharing.webp" aria-current="true" data-alt="A shared Projects folder and the per-machine camera switch">Sharing</a>
+        <a href="media/resources.webp" data-alt="Processor, memory, disk and virtualization settings for Fedora">Resources</a>
         <a href="media/displays.webp" data-alt="The built-in Retina display assigned to Linux">Displays</a>
+        <a href="media/snapshots.webp" data-alt="A disk snapshot saved before a Fedora system update">Snapshots</a>
       </nav>
+      <div class="descriptions" aria-live="polite">
+        <p hidden>Start a machine and click its preview to open Linux. Return to the library to see what’s running.</p>
+        <p>Share a Mac folder while Linux runs. Choose read-only or read and write access. Camera sharing is off until you enable it for that machine.</p>
+        <p hidden>Set the processor count, adjust memory or grow the disk. On supported Macs, enable nested virtualization to use KVM inside Linux.</p>
+        <p hidden>Use Linux in a window or give it a whole display. With two screens, you can leave one for macOS.</p>
+        <p hidden>Save a copy of the disk before an upgrade. Shut down the machine to save or restore a snapshot. Shared Mac folders stay outside the snapshot.</p>
+      </div>
+    </div>
+    <div class="shot panel gallery grain">
+      <a href="media/sharing.webp">
+        <picture>
+          <source media="(prefers-color-scheme: light)" srcset="media/sharing-light.webp">
+          <img src="media/sharing.webp" width="2080" height="1360" loading="lazy" alt="A shared Projects folder and the per-machine camera switch">
+        </picture>
+      </a>
     </div>
   </section>
 
