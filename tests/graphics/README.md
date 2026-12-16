@@ -196,6 +196,23 @@ Add `--patch` to a motion run to animate only the 128×128 logical-pixel
 marker. This holds the display mode, window size and measurement point
 constant while changing how much the client repaints.
 
+For a second full-screen client, add `--gl` to a motion run instead of
+`--patch`. It needs GTK3 with GtkGLArea, libGL and a working desktop
+OpenGL 3.2 context. The harness combines `opengl.py` and `animate.py`
+before sending the script to the guest. The GL variant draws the same
+stripes and marker with one fullscreen triangle and a fragment shader.
+Check `renderer.txt` for the renderer string. The run fails if the
+renderer does not report Venus.
+
+This compares two application paths, including GTK's handling of the GL
+widget and its framebuffer. It cannot isolate shader time or predict
+direct scanout, Vulkan, browser or video performance. Both runs use the
+same guest desktop and the same Metal copy into the IOSurface.
+
+During the absolute pointer sweep, `pointer_shapes` counts cursor images
+and hide requests. `pointer_moves` counts position messages. A compositor
+can issue more than one message for a single pointer report.
+
 ## Built-in display clock
 
 ```sh

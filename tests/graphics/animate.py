@@ -10,10 +10,16 @@ gtk.gtk_drawing_area_new.restype = ptr
 gtk.gdk_frame_clock_get_frame_time.restype = c.c_int64
 gtk.gtk_init(None, None)
 window = ptr(gtk.gtk_window_new(0))
-area = ptr(gtk.gtk_drawing_area_new())
+gpu = sys.argv[1] == "gl"
+if gpu:
+    gtk.gtk_gl_area_new.restype = ptr
+    area = ptr(gtk.gtk_gl_area_new())
+    gtk.gtk_gl_area_set_required_version(area, 3, 2)
+else:
+    area = ptr(gtk.gtk_drawing_area_new())
 gtk.gtk_container_add(window, area)
 ticks = []
-motion = sys.argv[1] in ("motion", "patch")
+motion = sys.argv[1] in ("motion", "patch", "gl")
 limit = int(sys.argv[2]) if motion else 240
 if motion:
     gtk.gtk_window_fullscreen(window)
@@ -52,7 +58,9 @@ def tick(_, clock, data):
     if len(ticks) >= limit:
         gtk.gtk_main_quit()
         return 0
-    if sys.argv[1] == "patch":
+    if gpu:
+        gtk.gtk_gl_area_queue_render(area)
+    elif sys.argv[1] == "patch":
         width = gtk.gtk_widget_get_allocated_width(area)
         height = gtk.gtk_widget_get_allocated_height(area)
         gtk.gtk_widget_queue_draw_area(area, width // 2 - 64, height // 2 - 64, 128, 128)
@@ -63,9 +71,32 @@ def tick(_, clock, data):
     return 1
 
 
-gtk.g_signal_connect_data(area, b"draw", draw, None, None, 0)
+renderer = None
+failure = None
+
+
+@c.CFUNCTYPE(integer, ptr, ptr, ptr)
+def render(_, context, data):
+    global renderer, failure
+    try:
+        if renderer is None:
+            renderer = ScrollGL()
+        renderer.render(gtk.gtk_widget_get_allocated_width(area), gtk.gtk_widget_get_allocated_height(area),
+                        gtk.gtk_widget_get_scale_factor(area), len(ticks))
+    except Exception as error:
+        failure = error
+        gtk.gtk_main_quit()
+    return 1
+
+
+if gpu:
+    gtk.g_signal_connect_data(area, b"render", render, None, None, 0)
+else:
+    gtk.g_signal_connect_data(area, b"draw", draw, None, None, 0)
 gtk.gtk_widget_add_tick_callback(area, tick, None, None)
 gtk.gtk_widget_show_all(window)
 gtk.gtk_main()
+if failure:
+    raise failure
 for pair in ticks:
     print(*pair)

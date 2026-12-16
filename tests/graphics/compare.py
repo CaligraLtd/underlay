@@ -134,6 +134,9 @@ END""")
         return measure(guest, wayland, conn, rows, packet, now, args.out)
     script = Path(__file__).with_name('animate.py').read_text()
     workload = 'motion' if args.motion else args.variant
+    if args.gl:
+        workload = 'gl'
+        script = Path(__file__).with_name('opengl.py').read_text() + '\n' + script
     if args.patch:
         workload = 'patch'
         (args.out / 'patch.txt').write_text('128x128')
@@ -145,7 +148,13 @@ END""")
     result = guest('runuser -u "$(id -nu 1000)" -- env XDG_RUNTIME_DIR=/run/user/1000 '
                    f'WAYLAND_DISPLAY={wayland} GDK_BACKEND=wayland python3 - '
                    + f"{workload} {args.motion}" + " <<'END'\n" + script + "\nEND")
-    (args.out / 'ticks.txt').write_text(result.stdout)
+    ticks = result.stdout
+    if args.gl:
+        info, _, ticks = ticks.partition('\n')
+        (args.out / 'renderer.txt').write_text(info)
+        if not info.startswith('GL_RENDERER ') or 'venus' not in info.lower():
+            raise RuntimeError(f'Missing Venus GL renderer: {info!r}')
+    (args.out / 'ticks.txt').write_text(ticks)
     rows.append(['closed', now()])
     time.sleep(2)  # Keep closing effects out of the idle and pointer windows.
     rows.append(['idle', now()])
@@ -244,11 +253,13 @@ if __name__ == '__main__':
     parser.add_argument('--panel', choices=['1080p', 'retina'], default='1080p')
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--latency', action='store_true')
-    parser.add_argument('--patch', action='store_true', help='animate only the marker during --motion')
+    paint = parser.add_mutually_exclusive_group()
+    paint.add_argument('--gl', action='store_true', help='draw --motion with OpenGL')
+    paint.add_argument('--patch', action='store_true', help='animate only the marker during --motion')
     modes.add_argument('--motion', type=int, default=0, metavar='TICKS')
     args = parser.parse_args()
-    if args.patch and not args.motion:
-        parser.error('patch requires motion')
+    if (args.patch or args.gl) and not args.motion:
+        parser.error('patch and gl require motion')
     if args.motion and not 240 <= args.motion <= 14400:
         parser.error('motion needs 240 to 14400 ticks')
     if (args.latency or args.motion) and args.variant == 'full':

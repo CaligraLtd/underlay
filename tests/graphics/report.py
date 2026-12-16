@@ -70,6 +70,9 @@ def report(path):
     idle = [r for r in rows if marks.get("idle", marks["pointer"]) < r[1] < marks["pointer"]]
     periods = [b[4] - a[4] for a, b in zip(reports, reports[1:])]
     extra = {}
+    renderer = path / "renderer.txt"
+    if renderer.exists():
+        extra["renderer"] = renderer.read_text().strip()
     links = [r[2] for r in steady if r[0] == "link"]
     if links:
         if len(links) < 2 or any(a >= b for a, b in zip(links, links[1:])):
