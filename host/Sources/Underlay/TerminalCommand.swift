@@ -25,7 +25,7 @@ struct TerminalCommand {
         case .available: break
         }
         guard fm.isExecutableFile(atPath: executable.path) else {
-            return "The underlay command is missing from this copy of Underlay."
+            return "The \(link.lastPathComponent) command is missing from this copy of \(BrandConfig.current.resolvedAppName)."
         }
         let dir = link.deletingLastPathComponent()
         if fm.isWritableFile(atPath: dir.path) {

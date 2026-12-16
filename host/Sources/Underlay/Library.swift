@@ -159,12 +159,14 @@ final class LibraryModel: ObservableObject {
         }
 
         var subtitle: String {
+            let app = BrandConfig.current.resolvedAppName
+            let guest = BrandConfig.current.resolvedGuestLabel
             switch self {
-            case .general: "Startup and behavior on this Mac"
-            case .permissions: "Access for Underlay and all machines"
-            case .integrations: "Connections between macOS and all Linux machines"
-            case .displays: "Applies to machines without a custom layout"
-            case .shortcuts: "Hold ⌃⌥⌘ in Linux to see these shortcuts"
+            case .general: return "Startup and behavior on this Mac"
+            case .permissions: return "Access for \(app) and all machines"
+            case .integrations: return "Connections between macOS and all \(guest) machines"
+            case .displays: return "Applies to machines without a custom layout"
+            case .shortcuts: return "Hold ⌃⌥⌘ in \(guest) to see these shortcuts"
             }
         }
 
@@ -463,7 +465,7 @@ final class LibraryModel: ObservableObject {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.prompt = "Use"
-        panel.message = "Choose a raw or qcow2 disk image of an arm64 Linux system. Underlay makes a copy and leaves the original unchanged."
+        panel.message = "Choose a raw or qcow2 disk image of an arm64 Linux system. \(BrandConfig.current.resolvedAppName) makes a copy and leaves the original unchanged."
         let use = { [weak self] (r: NSApplication.ModalResponse) in
             guard r == .OK, let url = panel.url else { return }
             self?.new(image: url)
@@ -610,7 +612,7 @@ final class LibraryModel: ObservableObject {
     // MARK: Looking after one
 
     func rename() {
-        guard let m = chosen, let name = Ask.text("Rename \(m.name)", "The Linux hostname will stay the same.",
+        guard let m = chosen, let name = Ask.text("Rename \(m.name)", "The \(BrandConfig.current.resolvedGuestLabel) hostname will stay the same.",
                                                   field: m.name, button: "Rename") else { return }
         Machines.rename(m.id, to: name)
         Machines.renamed()
@@ -672,7 +674,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         window = NSWindow(contentRect: NSRect(origin: .zero, size: Layout.size),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init()
-        window.title = "Underlay"
+        window.title = BrandConfig.current.resolvedAppName
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -1133,7 +1135,7 @@ private struct MachinePage: View {
                 if mine {
                     Button { model.powerOff() } label: { Label("Power Off", systemImage: "power") }
                         .ubutton(.secondary).disabled(model.run == .stopping)
-                    Button { model.onGo() } label: { Label(model.run == .suspended ? "Resume" : "Open Linux", systemImage: model.run == .suspended ? "play" : "arrow.up.right") }
+                    Button { model.onGo() } label: { Label(model.run == .suspended ? "Resume" : "Open \(BrandConfig.current.resolvedGuestLabel)", systemImage: model.run == .suspended ? "play" : "arrow.up.right") }
                         .ubutton(.primary).keyboardShortcut(model.settingsMenuOpen ? nil : .defaultAction).disabled(model.run == .stopping)
                 } else {
                     Button { model.start() } label: { Label(machine.pendingAutologin == nil ? "Start" : "Resume Setup", systemImage: "play.fill") }
@@ -1241,7 +1243,7 @@ private struct MachineSummary: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(mine ? model.run == .stopping : model.setup != nil)
-                .help(mine ? "Open Linux" : "Start \(machine.name)")
+                .help(mine ? "Open \(BrandConfig.current.resolvedGuestLabel)" : "Start \(machine.name)")
             }
             VStack(alignment: .leading, spacing: 10) {
                 title("Sharing", opens: .sharing)

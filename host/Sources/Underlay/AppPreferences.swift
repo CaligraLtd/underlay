@@ -83,7 +83,7 @@ final class AppPreferences: ObservableObject {
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = true
         panel.prompt = "Add"
-        panel.message = "Choose Mac apps to show in the Linux launcher."
+        panel.message = "Choose Mac apps to show in the \(BrandConfig.current.resolvedGuestLabel) launcher."
         let add = { [weak self] (r: NSApplication.ModalResponse) in
             guard r == .OK, let self else { return }
             panel.urls.forEach(MacApps.add)
@@ -102,21 +102,22 @@ extension ConnectedDisplay {
 /// These preferences are shared across machines.
 struct IntegrationsTab: View {
     @ObservedObject var model: AppPreferences
+    private var guest: String { BrandConfig.current.resolvedGuestLabel }
 
     var body: some View {
         SettingsPage {
             SettingsGroup("Clipboard") {
-                Toggle("Mac to Linux", isOn: $model.clipToLinux)
-                Toggle("Linux to Mac", isOn: $model.clipToMac)
+                Toggle("Mac to \(guest)", isOn: $model.clipToLinux)
+                Toggle("\(guest) to Mac", isOn: $model.clipToMac)
             }
             SettingsGroup("Network") {
                 Toggle(isOn: $model.forwardPorts) {
-                    Text("Forward Linux ports to localhost")
+                    Text("Forward \(guest) ports to localhost")
                     Text("Applies to ports 1024 and above on the shared network.")
                 }
             }
             SettingsGroup("Mac apps") {
-                Toggle("Open Linux links and shared files on the Mac", isOn: $model.openOnMac)
+                Toggle("Open \(guest) links and shared files on the Mac", isOn: $model.openOnMac)
                 if model.openOnMac {
                     ForEach(model.macApps) { app in
                         HStack {
@@ -131,16 +132,16 @@ struct IntegrationsTab: View {
                             .accessibilityLabel("Remove \(app.name)")
                         }
                     }
-                    LabeledContent("Show Mac apps in the Linux launcher") {
+                    LabeledContent("Show Mac apps in the \(guest) launcher") {
                         Button("Add App…") { model.addApp(in: NSApp.keyWindow) }
                     }
                 }
             }
             SettingsGroup("Notifications and media") {
-                Toggle("Show Linux notifications on the Mac", isOn: $model.noticesOnMac)
+                Toggle("Show \(guest) notifications on the Mac", isOn: $model.noticesOnMac)
                 Toggle(isOn: $model.mediaInLinux) {
-                    Text("Control Music and Spotify from Linux")
-                    Text("Share the track title, artist and album with Linux.")
+                    Text("Control Music and Spotify from \(guest)")
+                    Text("Share the track title, artist and album with \(guest).")
                 }
             }
 
@@ -154,7 +155,9 @@ struct TerminalCommandRow: View {
     private var detail: String {
         if let failure = model.commandFailure { return failure }
         switch model.commandStatus {
-        case .available: return "Install the underlay command in /usr/local/bin on this Mac."
+        case .available:
+            let link = Bundled.terminal.link
+            return "Install the \(link.lastPathComponent) command in \(link.deletingLastPathComponent().path) on this Mac."
         case .installed: return Bundled.terminal.link.path
         case .occupied: return "Another file already exists at \(Bundled.terminal.link.path)."
         }
@@ -164,7 +167,7 @@ struct TerminalCommandRow: View {
         HStack(spacing: 12) {
             Image(systemName: "terminal").font(.system(size: 19)).foregroundStyle(Theme.text2)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Run Linux commands from Terminal").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
+                Text("Run \(BrandConfig.current.resolvedGuestLabel) commands from Terminal").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
                 Text(detail).font(.system(size: 12)).foregroundStyle(model.commandFailure == nil ? Theme.text2 : Theme.red)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
@@ -193,7 +196,7 @@ struct GeneralTab: View {
     var body: some View {
         SettingsPage {
             SettingsGroup("On this Mac") {
-                Toggle("Open Underlay at login", isOn: $model.startAtLogin)
+                Toggle("Open \(BrandConfig.current.resolvedAppName) at login", isOn: $model.startAtLogin)
                 Toggle("Show the toolbar in full screen", isOn: $model.edgeBar)
             }
             SettingsGroup("All machines") {
@@ -229,7 +232,7 @@ enum GuestShortcut: String {
 
     var title: String {
         switch self {
-        case .switchSystem: "Switch between Linux and macOS"
+        case .switchSystem: "Switch between \(BrandConfig.current.resolvedGuestLabel) and macOS"
         case .window: "Toggle Full Screen"
         case .settings: "Open Settings"
         case .display: "Switch the display under the pointer"

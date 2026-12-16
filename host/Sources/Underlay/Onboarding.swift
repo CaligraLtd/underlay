@@ -87,7 +87,7 @@ struct NewLinux: View {
                     Text("Import a Linux disk").font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text)
                     Text((image.path as NSString).abbreviatingWithTildeInPath)
                         .font(.system(size: 13, design: .monospaced)).foregroundStyle(Theme.text).lineLimit(1).truncationMode(.middle)
-                    Note("Underlay copies the disk and keeps its accounts and desktop. The original stays unchanged.")
+                    Note("\(BrandConfig.current.resolvedAppName) copies the disk and keeps its accounts and desktop. The original stays unchanged.")
                 } else {
                     HStack(spacing: 14) {
                         DistroMark(distro: d.distro.rawValue, size: 46)
@@ -405,7 +405,7 @@ struct SetupPage: View {
                     VStack(spacing: 0) {
                         DistroMark(distro: m?.distro, size: 76)
                         Text(said.what).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 22)
-                        Text(setup.imported ? "Linux will start from the copy." : "Linux will start automatically.")
+                        Text(setup.imported ? "\(BrandConfig.current.resolvedGuestLabel) will start from the copy." : "\(BrandConfig.current.resolvedGuestLabel) will start automatically.")
                             .font(.system(size: 13.5)).foregroundStyle(Theme.text2).padding(.top, 6)
                         bar(setup.progress).frame(width: 440).padding(.top, 28)
                         HStack {

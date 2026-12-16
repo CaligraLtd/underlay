@@ -65,10 +65,11 @@ private struct AccessAction: View {
 
 extension Permissions.Privacy {
     var detail: String {
+        let guest = BrandConfig.current.resolvedGuestLabel
         switch self {
-        case .accessibility: "Send shortcuts like ⌘Tab and ⌘Space to Linux."
-        case .microphone: "Let Linux apps use the Mac’s microphone."
-        case .camera: "Camera access stays off until you enable it in Sharing."
+        case .accessibility: return "Send shortcuts like ⌘Tab and ⌘Space to \(guest)."
+        case .microphone: return "Let \(guest) apps use the Mac’s microphone."
+        case .camera: return "Camera access stays off until you enable it in Sharing."
         }
     }
 }
@@ -129,7 +130,7 @@ struct PermissionsTab: View {
             }
             SettingsGroup("Authentication") {
                 Toggle(isOn: $touch.enabled) {
-                    Text("Use Touch ID in Linux")
+                    Text("Use Touch ID in \(BrandConfig.current.resolvedGuestLabel)")
                     Text(touch.available
                          ? "Unlock the screen and approve administrator requests."
                          : "Set up Touch ID on this Mac first.")

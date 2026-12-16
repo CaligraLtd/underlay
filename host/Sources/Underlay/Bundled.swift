@@ -64,7 +64,7 @@ enum Bundled {
         // For trying a bundle beside an installed one.
         if let dir = ProcessInfo.processInfo.environment["UNDERLAY_SUPPORT"] { return URL(fileURLWithPath: dir) }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("Underlay")
+        return base.appendingPathComponent(BrandConfig.current.resolvedSupportDir)
     }
 
     static var disk: URL { Machines.current.disk }
@@ -75,7 +75,7 @@ enum Bundled {
             return support.appendingPathComponent("Logs/console.log")
         }
         let base = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("Logs/Underlay/console.log")
+        return base.appendingPathComponent("Logs/\(BrandConfig.current.resolvedLogDir)/console.log")
     }
 
     /// What underlayd logged in its last run.
@@ -135,7 +135,7 @@ enum Bundled {
 
     static func networkPath() throws -> URL {
         sweepStale()
-        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("underlay-\(getpid())")
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("\(BrandConfig.current.resolvedSocketPrefix)-\(getpid())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
         return dir.appendingPathComponent("net.sock")
@@ -180,8 +180,9 @@ enum Bundled {
     static func sweepStale() {
         let tmp = NSTemporaryDirectory()
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: tmp) else { return }
-        for name in names where name.hasPrefix("underlay-") {
-            let rest = name.dropFirst("underlay-".count)
+        let prefix = "\(BrandConfig.current.resolvedSocketPrefix)-"
+        for name in names where name.hasPrefix(prefix) {
+            let rest = name.dropFirst(prefix.count)
             guard let pid = Int32(rest.prefix { $0.isNumber }), pid != getpid(),
                   kill(pid, 0) != 0, errno == ESRCH else { continue }
             let path = (tmp as NSString).appendingPathComponent(name)
@@ -194,7 +195,7 @@ enum Bundled {
         }
     }
 
-    static let terminal = TerminalCommand(executable: command, link: URL(fileURLWithPath: "/usr/local/bin/underlay"))
+    static let terminal = TerminalCommand(executable: command, link: URL(fileURLWithPath: BrandConfig.current.resolvedCommandLinkPath))
 
     private static func isGvproxy(_ pid: Int32) -> Bool {
         var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))

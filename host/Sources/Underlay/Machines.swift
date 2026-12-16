@@ -30,7 +30,7 @@ struct Machine: Codable, Equatable, Identifiable {
     var diskGiB = 0
     var effectiveCPUs: Int { cpus > 0 ? cpus : max(2, ProcessInfo.processInfo.activeProcessorCount - 2) }
     var effectiveMemoryMiB: Int { memoryMiB > 0 ? memoryMiB : Int(ProcessInfo.processInfo.physicalMemory / 2 / (1 << 20)) }
-    var effectiveDiskGB: Int { diskGiB > 0 ? diskGiB : 128 }
+    var effectiveDiskGB: Int { diskGiB > 0 ? diskGiB : BrandConfig.current.resolvedDefaultDiskGiB }
     var shares: [SharedFolder] = []
     var created = Date()
     /// Which distribution, as Distro names them or as the system on an
@@ -78,7 +78,7 @@ struct Machine: Codable, Equatable, Identifiable {
 
     /// What the machine runs, in a line: "Fedora Linux 45, GNOME".
     var summary: String {
-        let name = system ?? kind?.title ?? distro ?? "Linux"
+        let name = system ?? kind?.title ?? distro ?? BrandConfig.current.resolvedGuestLabel
         guard let d = desktop.flatMap(Desktop.init(name:)), d != .none else { return name }
         return "\(name), \(d.title)"
     }
@@ -353,7 +353,8 @@ enum Machines {
         let old = Bundled.support.appendingPathComponent("disk.img")
         guard fm.fileExists(atPath: old.path), all.isEmpty else { return }
         let d = UserDefaults.standard
-        var m = Machine(id: "linux", name: "Linux")
+        let defaultName = BrandConfig.current.resolvedDefaultMachineName
+        var m = Machine(id: defaultName.lowercased(), name: defaultName)
         m.cpus = d.integer(forKey: "cpus")
         m.memoryMiB = d.integer(forKey: "memoryMiB")
         m.diskGiB = d.integer(forKey: "diskGiB")

@@ -52,8 +52,9 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             let word = run == .running ? "running for " + Self.since(bootedAt) : run == .suspended ? "suspended"
                 : run == .stopping ? "powering off" : "starting"
             menu.addItem(withTitle: "\(m.name) (\(word))", action: nil, keyEquivalent: "")
+            let guestLabel = BrandConfig.current.resolvedGuestLabel
             if run != .stopping {
-                _ = add(run == .suspended ? "Resume Linux" : "Open Linux", #selector(menuGoToLinux),
+                _ = add(run == .suspended ? "Resume \(guestLabel)" : "Open \(guestLabel)", #selector(menuGoToLinux),
                         "h", run == .suspended ? "play" : "arrow.up.right", menu)
             }
             if options.bundled, run == .running {
@@ -61,7 +62,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
                 _ = add(GuestAction.resources.label, #selector(menuResources), "", GuestAction.resources.symbol, menu)
             }
             if run == .running, library?.model.setup == nil {
-                _ = add("Suspend Linux", #selector(menuSuspend), "s", "pause", menu)
+                _ = add("Suspend \(guestLabel)", #selector(menuSuspend), "s", "pause", menu)
             }
             if run != .stopping {
                 _ = add("Restart", #selector(menuRestart), "r", "arrow.clockwise", menu)
@@ -90,7 +91,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
                     #selector(menuHUD), "f", "waveform.path.ecg", menu)
         }
         menu.addItem(.separator())
-        let quit = menu.addItem(withTitle: vm?.isRunning == true ? "Power Off Linux and Quit" : "Quit Underlay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        let quit = menu.addItem(withTitle: vm?.isRunning == true ? "Power Off \(BrandConfig.current.resolvedGuestLabel) and Quit" : "Quit \(BrandConfig.current.resolvedAppName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         if vm?.isRunning == true {
             quit.keyEquivalent = "q"
             quit.keyEquivalentModifierMask = chord
@@ -166,6 +167,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         // A run on a folder of its own (a test) opens again on the same.
         var open = ["/usr/bin/open", "-n"]
         if let support = ProcessInfo.processInfo.environment["UNDERLAY_SUPPORT"] { open += ["--env", "UNDERLAY_SUPPORT=\(support)"] }
+        if let manifest = ProcessInfo.processInfo.environment["UNDERLAY_MANIFEST_URL"] { open += ["--env", "UNDERLAY_MANIFEST_URL=\(manifest)"] }
         open += [Bundle.main.bundlePath]
         let arguments = (options.windowed ? ["--windowed"] : []) + openArguments
         if !arguments.isEmpty { open += ["--args"] + arguments }
@@ -190,15 +192,17 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         guard on else { NSApp.mainMenu = nil; return }
         let main = NSMenu()
         let app = NSMenu()
-        app.addItem(withTitle: "About Underlay", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let appName = BrandConfig.current.resolvedAppName
+        let guestLabel = BrandConfig.current.resolvedGuestLabel
+        app.addItem(withTitle: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         if guest {
             app.addItem(.separator())
             app.addItem(withTitle: "Settings…", action: #selector(menuSettings), keyEquivalent: ",").target = self
         }
         app.addItem(.separator())
-        app.addItem(withTitle: vm?.isRunning == true ? "Power Off Linux and Quit" : "Quit Underlay",
+        app.addItem(withTitle: vm?.isRunning == true ? "Power Off \(guestLabel) and Quit" : "Quit \(appName)",
                     action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        main.addItem(withTitle: "Underlay", action: nil, keyEquivalent: "").submenu = app
+        main.addItem(withTitle: appName, action: nil, keyEquivalent: "").submenu = app
         if guest {
             let file = NSMenu(title: "File")
             file.addItem(withTitle: "New Machine…", action: #selector(menuNewMachine), keyEquivalent: "n").target = self

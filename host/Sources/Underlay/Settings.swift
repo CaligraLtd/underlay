@@ -161,7 +161,7 @@ final class SettingsModel: ObservableObject {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = true
         panel.prompt = "Share"
-        panel.message = "Choose folders for Linux to see under /mnt/mac."
+        panel.message = "Choose folders for \(BrandConfig.current.resolvedGuestLabel) to see under /mnt/mac."
         let add = { [weak self] (r: NSApplication.ModalResponse) in
             guard r == .OK, let self else { return }
             self.shares = SharedFolder.adding(panel.urls, to: self.shares)
@@ -220,12 +220,12 @@ struct MachineTab: View {
                     Text("Disk capacity")
                     Text("\(Config.gigabytes(model.diskUsed)) used on this Mac")
                 }
-                if SettingsModel.canNest || model.nested {
+                if (SettingsModel.canNest || model.nested) && (model.target.kernelArguments != nil || BrandConfig.current.remoteImage == nil) {
                     Toggle(isOn: $model.nested) {
                         Text("Nested virtualization")
                         Text(SettingsModel.canNest
-                             ? "Run virtual machines with KVM in Linux. This may reduce performance."
-                             : "Turn this off to start Linux on this Mac.")
+                             ? "Run virtual machines with KVM in \(BrandConfig.current.resolvedGuestLabel). This may reduce performance."
+                             : "Turn this off to start \(BrandConfig.current.resolvedGuestLabel) on this Mac.")
                     }
                 }
             }
@@ -243,7 +243,7 @@ struct MachineTab: View {
                     if let nic = model.bridgeInterface {
                         Text(model.bridges[nic] == nil
                              ? "Start the bridge or use the shared network."
-                             : "Linux is visible on the local network. Port forwarding is off.")
+                             : "\(BrandConfig.current.resolvedGuestLabel) is visible on the local network. Port forwarding is off.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 } else {
@@ -361,13 +361,14 @@ struct SharingTab: View {
                     ? "Allowed for all machines" : "No access")
             }
             SettingsGroup("Shared folders", note: model.shares.isEmpty ? nil :
-                "Close open files in Linux before changing access.") {
+                "Close open files in \(BrandConfig.current.resolvedGuestLabel) before changing access.") {
                 ForEach($model.shares) { folderRow($0) }
                 ForEach(removedFolders) { old in
                     VStack(alignment: .leading) {
                         Text((old.path as NSString).abbreviatingWithTildeInPath)
                         if model.booted?.shares.contains(old) == true {
-                            Text(old.readOnly ? "Linux still has read access." : "Linux still has read and write access.")
+                            let guest = BrandConfig.current.resolvedGuestLabel
+                            Text(old.readOnly ? "\(guest) still has read access." : "\(guest) still has read and write access.")
                                 .font(.callout).foregroundStyle(.secondary)
                         }
                         changeStatus(old)
@@ -420,7 +421,7 @@ struct DefaultDisplaysTab: View {
             DisplayAssignment(displays: model.defaultDisplays, following: false, give: model.give)
             SettingsGroup("New displays") {
                 Picker("Assign new displays to", selection: $model.newDisplayOwner) {
-                    Text("Linux").tag(Owner.linux)
+                    Text(BrandConfig.current.resolvedGuestLabel).tag(Owner.linux)
                     Text("macOS").tag(Owner.mac)
                 }
                 if model.defaultDisplays.count > 1 { LabeledContent(GuestShortcut.display.title) { GuestShortcut.display.keys } }
@@ -449,7 +450,7 @@ private struct DisplayAssignment: View {
                 } label: {
                     VStack(spacing: 2) {
                         Text(d.name).font(.system(size: 11, weight: .medium)).lineLimit(1)
-                        Text(linux ? "Linux" : "macOS").font(.system(size: 10))
+                        Text(linux ? BrandConfig.current.resolvedGuestLabel : "macOS").font(.system(size: 10))
                     }
                     .padding(.horizontal, 4)
                     .frame(width: max(f.width * k - 4, 1), height: max(f.height * k - 4, 1))
@@ -462,7 +463,7 @@ private struct DisplayAssignment: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!choice || following)
-                .accessibilityLabel("\(d.name), \(linux ? "Linux" : "macOS")")
+                .accessibilityLabel("\(d.name), \(linux ? BrandConfig.current.resolvedGuestLabel : "macOS")")
                 .accessibilityHint("Gives the display to the other system")
                 // AppKit's y grows upwards from the main screen's bottom.
                 .offset(x: ox + (f.minX - all.minX) * k + 2, y: oy + (all.maxY - f.maxY) * k + 2)
@@ -481,7 +482,7 @@ private struct DisplayAssignment: View {
     var body: some View {
         SettingsGroup("Connected displays", note: choice
             ? "Arrange displays in macOS System Settings."
-            : "Connect another display to use Linux and macOS side by side.") {
+            : "Connect another display to use \(BrandConfig.current.resolvedGuestLabel) and macOS side by side.") {
             GeometryReader { g in arrangement(in: g.size) }
                 .frame(height: 170)
 
@@ -489,7 +490,7 @@ private struct DisplayAssignment: View {
                 ForEach(displays) { d in
                     LabeledContent {
                         Picker("System", selection: owner(d)) {
-                            Text("Linux").tag(Owner.linux)
+                            Text(BrandConfig.current.resolvedGuestLabel).tag(Owner.linux)
                             Text("macOS").tag(Owner.mac)
                         }
                         .labelsHidden().pickerStyle(.segmented).frame(width: 174)

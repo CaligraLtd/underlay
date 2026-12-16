@@ -45,7 +45,9 @@ fn main() {
         }
     }
     let Some((conn, socket)) = connect() else {
-        fail("no Linux machine is running (open Underlay first)", 1)
+        let app = brand_string("appName").unwrap_or_else(|| "Underlay".into());
+        let guest = brand_string("guestLabel").unwrap_or_else(|| "Linux".into());
+        fail(&format!("no {guest} machine is running (open {app} first)"), 1)
     };
     // A terminal that does not say its size is taken for the usual one.
     let tty = (std::io::stdin().is_terminal() && std::io::stdout().is_terminal())
@@ -84,16 +86,36 @@ fn fail(why: &str, code: i32) -> ! {
     std::process::exit(code)
 }
 
+/// Reads a top-level string field from `../Resources/brand.json` next to this
+/// helper binary (following symlinks such as `/usr/local/bin/...`).
+fn brand_string(key: &str) -> Option<String> {
+    let exe = std::env::current_exe().ok().and_then(|p| std::fs::canonicalize(p).ok())?;
+    let brand = exe.parent()?.parent()?.join("Resources/brand.json");
+    let text = std::fs::read_to_string(brand).ok()?;
+    parse_json_string(&text, key)
+}
+
+fn parse_json_string(text: &str, key: &str) -> Option<String> {
+    let needle = format!("\"{key}\"");
+    let after = text.split_once(&needle)?.1.trim_start();
+    let after = after.strip_prefix(':')?.trim_start();
+    let after = after.strip_prefix('"')?;
+    let end = after.find('"')?;
+    let val = &after[..end];
+    (!val.is_empty()).then(|| val.to_string())
+}
+
 /// The running machine's socket: the one named, or the one in the app's
-/// folder in the temporary directory (`underlay-PID/exec.sock`).
+/// folder in the temporary directory (`<socketPrefix>-PID/exec.sock`).
 fn connect() -> Option<(UnixStream, PathBuf)> {
     if let Some(path) = std::env::var_os("UNDERLAY_EXEC").map(PathBuf::from) {
         return UnixStream::connect(&path).ok().map(|s| (s, path));
     }
+    let prefix = format!("{}-", brand_string("socketPrefix").unwrap_or_else(|| "underlay".into()));
     let entries = std::fs::read_dir(temp_dir()).ok()?;
     entries
         .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("underlay-"))
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
         .map(|e| e.path().join("exec.sock"))
         .find_map(|path| UnixStream::connect(&path).ok().map(|s| (s, path)))
 }
