@@ -21,6 +21,26 @@ final class Tiles {
     private var overlays: [Int: CALayer] = [:]
     private var anchor: Int?
     private var latest: IOSurface?
+    private var visible = true
+    private var deferredIndex: Int?
+
+    // Each IOSurface holds a complete frame. Replay the newest one even
+    // when the guest has since stopped drawing, e.g. at the lock screen.
+    func setVisible(_ visible: Bool) {
+        locked {
+            self.visible = visible
+            if visible, let index = deferredIndex, let latest {
+                promote(latest, index: index)
+                deferredIndex = nil
+            }
+        }
+    }
+
+    private func promote(_ surface: IOSurface, index: Int) {
+        removeOverlays()
+        base.contents = surface
+        anchor = index
+    }
 
     init() {
         layer.isGeometryFlipped = true
@@ -55,31 +75,36 @@ final class Tiles {
     /// Keep at most two ring surfaces on screen. Every overlay follows the
     /// newest complete frame, even when the change was elsewhere. Promote
     /// that frame to the base once more than a quarter of the grid is dirty.
-    func show(_ surfaces: [IOSurface], index: Int, damage: CGRect) {
-        locked {
-            guard columns > 0, rows > 0, surfaces.indices.contains(index) else { return }
+    @discardableResult
+    func show(_ surfaces: [IOSurface], index: Int, damage: CGRect) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard columns > 0, rows > 0, surfaces.indices.contains(index) else { return false }
+        let new = surfaces[index]
+        guard visible else {
+            // No Core Animation transaction for a hidden frame. The VMM
+            // releases unreported flips on its existing fallback deadline.
+            latest = new
+            deferredIndex = index
+            return false
+        }
+        transaction {
             // The VMM still paces a flip whose pixels did not change.
             // Keep the existing layers, including any partial overlays.
             if anchor != nil && damage.isEmpty { return }
-            let new = surfaces[index]
-            func promote() {
-                removeOverlays()
-                base.contents = new
-                anchor = index
-            }
             latest = new
-            guard anchor != nil, anchor != index else { return promote() }
+            guard anchor != nil, anchor != index else { return promote(new, index: index) }
             let rect = damage.intersection(CGRect(origin: .zero, size: size))
             if !rect.isEmpty {
                 let left = Int(rect.minX) / Tiles.side, right = (Int(ceil(rect.maxX)) - 1) / Tiles.side
                 let top = Int(rect.minY) / Tiles.side, bottom = (Int(ceil(rect.maxY)) - 1) / Tiles.side
                 let limit = columns * rows / 4
-                guard (right - left + 1) * (bottom - top + 1) <= limit else { return promote() }
+                guard (right - left + 1) * (bottom - top + 1) <= limit else { return promote(new, index: index) }
                 for row in top...bottom {
                     for col in left...right {
                         let key = row * columns + col
                         guard overlays[key] == nil else { continue }
-                        guard overlays.count < limit else { return promote() }
+                        guard overlays.count < limit else { return promote(new, index: index) }
                         let tile = CALayer()
                         tile.actions = Tiles.still
                         tile.isOpaque = true
@@ -96,6 +121,7 @@ final class Tiles {
             }
             for tile in overlays.values { tile.contents = new }
         }
+        return true
     }
 
     func clear() { locked { resetFrames() } }
@@ -113,6 +139,7 @@ final class Tiles {
         removeOverlays()
         base.contents = nil
         latest = nil
+        deferredIndex = nil
         anchor = nil
     }
 
@@ -121,8 +148,13 @@ final class Tiles {
         var parts: [(CGRect, IOSurface)] = []
         var size = CGSize.zero
         locked {
-            guard let background = base.contents as? IOSurface, let latest else { return }
+            guard let latest else { return }
             size = self.size
+            if deferredIndex != nil {
+                parts = [(CGRect(origin: .zero, size: size), latest)]
+                return
+            }
+            guard let background = base.contents as? IOSurface else { return }
             parts = [(base.frame, background)] + overlays.values.map { ($0.frame, latest) }
         }
         let width = Int(size.width), height = Int(size.height)
@@ -179,11 +211,13 @@ final class Tiles {
     }
 
     private func locked(_ f: () -> Void) {
-        lock.lock()
+        lock.withLock { transaction(f) }
+    }
+
+    private func transaction(_ f: () -> Void) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         f()
         CATransaction.commit()
-        lock.unlock()
     }
 }

@@ -243,7 +243,7 @@ final class DisplayChannel {
             guard flush >= bootStart, flush > (shown[scanout]?.flush ?? 0) else { return }
             shown[scanout] = (s.surfaces[Int(index)], flush)
             guard let (tiles, pacer) = layer(scanout) else { return }
-            tiles.show(s.surfaces, index: Int(index), damage: damage)
+            guard tiles.show(s.surfaces, index: Int(index), damage: damage) else { return }
             let applied = uptimeNs()
             let times = Stutter.Times(
                 released: buf.loadUnaligned(fromByteOffset: 72, as: UInt64.self), why: u32(buf, 80),

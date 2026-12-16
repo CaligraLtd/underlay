@@ -21,6 +21,8 @@ final class Pacer: NSObject {
     /// The newest frames' ways here, shown or not, for a hitch's account.
     private var history: [(seq: UInt64, times: Stutter.Times)] = []
     private var running = false
+    private var visible = true
+    private var visibilityObserver: NSObjectProtocol?
     private var idleTicks = 0
     private var link: CADisplayLink?
 
@@ -46,8 +48,35 @@ final class Pacer: NSObject {
         self.link = link
     }
 
+    /// Each scanout can be covered independently. The display link can
+    /// stop ticking by itself, but the display channel still gets frames.
+    func trackVisibility(of window: ScreenWindow) {
+        visibilityObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+        ) { [weak self, weak window] _ in
+            guard let window else { return }
+            self?.setVisible(window.occlusionState.contains(.visible), on: window.view)
+        }
+        setVisible(window.occlusionState.contains(.visible), on: window.view)
+    }
+
+    func setVisible(_ visible: Bool, on view: ScreenView) {
+        lock.lock()
+        self.visible = visible
+        if !visible {
+            running = false
+            applied.removeAll()
+            history.removeAll()
+        }
+        lock.unlock()
+        if !visible { link?.isPaused = true }
+        view.tiles.setVisible(visible)
+    }
+
     /// Main thread. The display link holds its target; this lets go.
     func stop() {
+        if let visibilityObserver { NotificationCenter.default.removeObserver(visibilityObserver) }
+        visibilityObserver = nil
         link?.invalidate()
         link = nil
     }
@@ -68,6 +97,7 @@ final class Pacer: NSObject {
     /// (CLOCK_UPTIME_RAW ns).
     func applied(generation: UInt32, index: UInt32, seq: UInt64, times: Stutter.Times, dropped: UInt32 = 0) {
         lock.lock()
+        guard visible else { lock.unlock(); return }
         self.dropped = dropped
         applied.append(Applied(generation: generation, index: index, seq: seq, at: times.applied, times: times))
         if applied.count > 2 { applied.removeFirst() }
@@ -78,8 +108,9 @@ final class Pacer: NSObject {
         lock.unlock()
         if start {
             DispatchQueue.main.async { [weak self] in
-                self?.idleTicks = 0
-                self?.link?.isPaused = false
+                guard let self, self.lock.withLock({ self.running }) else { return }
+                idleTicks = 0
+                link?.isPaused = false
             }
         }
     }
