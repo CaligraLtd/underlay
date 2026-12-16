@@ -96,7 +96,7 @@
   </section>
 
   <section class="bridge">
-    <div class="wide">
+    <div>
       <span class="index">04 / Working together</span>
       <h2>Write it on a Mac.<br>Run it on Linux.</h2>
     </div>
@@ -110,23 +110,8 @@
     </div>
   </section>
 
-  <section class="speed">
-    <div class="wide">
-      <span class="index">05 / Graphics</span>
-      <h2>Scrolling at 120 Hz.</h2>
-      <p>Vulkan and OpenGL apps can draw with the Apple GPU. Here’s how many frames changed each second while scrolling a web page on an M4 Pro MacBook Pro.</p>
-    </div>
-    <dl class="nums">
-        <div><dt>119.8<i>fps</i></dt><dd><b>Arch Linux</b><br>Chromium on Hyprland</dd></div>
-        <div><dt>119.6<i>fps</i></dt><dd><b>Ubuntu</b><br>Firefox on GNOME</dd></div>
-        <div><dt>116.9<i>fps</i></dt><dd><b>Fedora</b><br>Firefox on Plasma</dd></div>
-        <div><dt>109.7<i>fps</i></dt><dd><b>Debian</b><br>Firefox ESR on Plasma</dd></div>
-      </dl>
-    <div class="measurement"><p class="note">One repeat run per system at 3024 × 1964, measured at the Mac frame receiver. Results vary by app and workload.</p><a class="textlink" href="https://github.com/seg6/underlay/tree/main/tests/graphics">How we measure ↗</a></div>
-  </section>
-
   <section class="under">
-    <span class="index">06 / Architecture</span>
+    <span class="index">05 / Architecture</span>
     <h2>Under the desktop.</h2>
     <div class="inside">
       <svg viewBox="0 0 520 487" aria-hidden="true"><g class="l5"><polygon fill="#161330" points="50,359 260,464 260,477 50,372"/><polygon fill="#201b41" points="470,359 260,464 260,477 470,372"/><polygon fill="#30275c" stroke="#898984" stroke-linejoin="round" points="260,254 470,359 260,464 50,359"/></g><g class="l4"><polygon fill="#3e2f75" points="50,299 260,404 260,417 50,312"/><polygon fill="#523e9a" points="470,299 260,404 260,417 470,312"/><polygon fill="#644ffd" stroke="#a391e4" stroke-linejoin="round" points="260,194 470,299 260,404 50,299"/></g><g class="l3"><polygon fill="#9a2714" points="50,239 260,344 260,357 50,252"/><polygon fill="#bb301d" points="470,239 260,344 260,357 470,252"/><polygon fill="#f4522d" stroke="#f98569" stroke-linejoin="round" points="260,134 470,239 260,344 50,239"/></g><g class="l2"><polygon fill="#c06d20" points="50,179 260,284 260,297 50,192"/><polygon fill="#db7722" points="470,179 260,284 260,297 470,192"/><polygon fill="#ffa456" stroke="#ffbc73" stroke-linejoin="round" points="260,74 470,179 260,284 50,179"/></g><g class="l1"><polygon fill="#878683" points="50,119 260,224 260,237 50,132"/><polygon fill="#b1b0ac" points="470,119 260,224 260,237 470,132"/><polygon fill="#f6f5ef" stroke="#f9f8f4" stroke-linejoin="round" points="260,14 470,119 260,224 50,119"/></g></svg>
@@ -135,8 +120,8 @@
           <li><b>Desktop</b><span>Hyprland, Plasma, GNOME or your own setup.</span></li>
           <li><b>Linux</b><span>One direct-boot kernel for all four distributions. Install packages with pacman, dnf or apt.</span></li>
           <li><b>underlayd</b><span>The Rust process that runs the virtual machine and its devices using libkrun and virtio.</span></li>
-          <li><b>Underlay</b><span>The Mac app displays Linux with Metal and passes through keys and trackpad input.</span></li>
-          <li><b>macOS</b><span>Manages the hardware, graphics drivers and power.</span></li>
+          <li><b>Underlay</b><span>Matches the Linux desktop to your display’s refresh rate, including 120 Hz on supported Macs.</span></li>
+          <li><b>macOS</b><span>Gives Linux apps access to the Apple GPU through Metal for Vulkan and OpenGL.</span></li>
         </ul>
         <a class="textlink" href="https://github.com/seg6/underlay/blob/main/docs/architecture.md">Read the architecture notes ↗</a>
       </div>
@@ -148,7 +133,6 @@
     <p>Free and open source for Apple silicon, macOS 26 or later.</p>
     <a class="getapp" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg"><svg viewBox="0 0 18 18" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 1v12m-5-5 5 5 5-5M2 16h14"/></svg>Download for Mac</a>
   </section>
-  <p class="upgrade note"><strong>Upgrading an Arch machine?</strong> Older EFI installations need their original app. Keep that version and back up your files before upgrading. <a href="https://github.com/seg6/underlay/blob/main/docs/releases/0.3.0.md">Release notes →</a></p>
 </main>
 
 <footer class="wrap">
