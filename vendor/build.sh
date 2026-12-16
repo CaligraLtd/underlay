@@ -98,14 +98,15 @@ build_virglrenderer() {
 build_libkrun() {
     checkout libkrun "$LIBKRUN_URL" "$LIBKRUN_REV" am
     local dir=$SRC/libkrun
-    # Underlay supplies the kernel and root disk for every boot.
-    # Neither the EFI firmware nor libkrun's init blob is needed.
+    # Enable libkrun's EFI feature (which implies blk and net) so machines can
+    # boot either a direct kernel or an EFI disk image (such as a remote image)
+    # without needing libkrun's Linux init blob.
     (
         cd "$dir"
         export PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig
         export LIBRARY_PATH=$PREFIX/lib:$BREW/lib
         export RUSTFLAGS="-C link-arg=-Wl,-headerpad_max_install_names"
-        cargo build -q --release -p libkrun --no-default-features --features blk,net,gpu,input,snd
+        cargo build -q --release -p libkrun --no-default-features --features efi,gpu,input,snd
     )
     mkdir -p "$PREFIX/lib" "$PREFIX/include"
     install -m 644 "$dir/target/release/libkrun.dylib" "$PREFIX/lib/libkrun.dylib"

@@ -34,10 +34,11 @@ enum Pace {
 #[derive(Parser)]
 #[command(version, about)]
 struct Args {
-    /// Guest kernel, a raw arm64 Image, booted directly.
+    /// Guest kernel, a raw arm64 Image, booted directly. Without one the
+    /// VM's EFI firmware boots the disk.
     #[arg(long)]
-    kernel: PathBuf,
-    #[arg(long)]
+    kernel: Option<PathBuf>,
+    #[arg(long, requires = "kernel")]
     initrd: Option<PathBuf>,
     /// Kernel command line, with --kernel.
     #[arg(long, default_value = "console=hvc0 root=/dev/vda rw rootwait")]
@@ -53,8 +54,8 @@ struct Args {
     /// Use libkrun’s default page reporting for diagnostic comparisons.
     #[arg(long)]
     no_reclaim_memory: bool,
-    /// Expose EL2 to Linux for KVM on supported Apple Silicon.
-    #[arg(long)]
+    /// Expose EL2 to a directly booted kernel. The bundled EFI firmware stalls at EL2.
+    #[arg(long, requires = "kernel")]
     nested: bool,
     /// Displays, as WIDTHxHEIGHT[@HZ][/WIDTHxHEIGHT mm][,off], one scanout
     /// each in order. The app turns them on and off as screens come and go;
@@ -495,8 +496,8 @@ fn main() -> Result<()> {
             krun::krun_set_reset_exit_code(ctx, underlay_proto::RESET_EXIT_CODE),
         )?;
     }
-    {
-        let kernel = cstr(&args.kernel)?;
+    if let Some(kernel) = &args.kernel {
+        let kernel = cstr(kernel)?;
         let initrd = args.initrd.as_deref().map(cstr).transpose()?;
         let cmdline = CString::new(args.cmdline.clone())?;
         unsafe {
@@ -542,9 +543,10 @@ mod boot_tests {
     use super::*;
 
     #[test]
-    fn all_machines_require_a_kernel() {
+    fn nested_requires_direct_boot() {
+        let efi = Args::try_parse_from(["underlayd", "--disk", "disk.img"]).unwrap();
+        assert!(efi.kernel.is_none());
         let args = ["underlayd", "--disk", "disk.img", "--nested"];
-        assert!(Args::try_parse_from(&args[..3]).is_err());
         let error = Args::try_parse_from(args).err().unwrap();
         assert_eq!(error.kind(), clap::error::ErrorKind::MissingRequiredArgument);
         assert!(error.to_string().contains("--kernel"));
