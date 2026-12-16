@@ -36,7 +36,7 @@ instead.
 | Protocol version | The agent | Can only lower the version the host speaks. One per connection. | None |
 | Guest suspended | Root, or anyone logind allows to suspend | Puts the Mac to sleep at most once in 30 seconds, and only while the guest has the screen | `guestSleepsMac` |
 | Setup and mount replies | Root | Match the current request and interpret only known setup states or share tags. | None |
-| Camera frames | A process with access to the guest camera | One frame per request during a user-approved session. See [camera sharing](camera.md). | Off at each boot |
+| Camera frames | A process with access to the guest camera | One frame per request from a machine with [camera sharing](camera.md) enabled. | Off by default, saved per machine |
 | USB transfers | Guest kernel | The helper takes exclusive control of the selected device. See [USB handoff](peripherals.md). | Manual per device |
 | Clipboard contents | Any process that can set the Wayland selection | One copy is kept, up to 32 MiB. It reaches the pasteboard only when the user leaves the app. | `clipboard` |
 | Listening ports | Root | Forwarded on the Mac's `127.0.0.1` only, for ports 1024 and above, to the guest's own address. At most 128 ports. | `forwardPorts` |

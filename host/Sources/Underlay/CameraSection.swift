@@ -5,118 +5,124 @@ protocol WebcamRouting: AnyObject {
     func useEndpoint(_ endpoint: WebcamEndpoint?, onProblem: ((String?) -> Void)?)
 }
 
-/// A grant belongs to one child process. Closing settings does not stop
-/// an ongoing call, but another boot must always get a new grant.
+/// Sharing is a Mac preference for a particular installation. A live
+/// connection is always scoped to one verified helper process.
 final class CameraSharing: ObservableObject {
     static let shared = CameraSharing()
     private let webcam: WebcamRouting
+    private let defaults: UserDefaults
     private let authorized: () -> Bool
     private var accessTimer: Timer?
     private var endpoint: WebcamEndpoint?
-    @Published private(set) var machine: String?
+    private(set) var machine: Machine?
     @Published private(set) var enabled = false
     @Published private(set) var problem: String?
-    @Published private(set) var denied = false
     private var request = UUID()
 
-    private let ask: (@escaping (Bool) -> Void) -> Void
+    var sleeping = false { didSet { reconcile() } }
+    var sessionActive = true { didSet { reconcile() } }
+    var suspended = false { didSet { reconcile() } }
 
-    init(webcam: WebcamRouting = Webcam(),
-         authorized: @escaping () -> Bool = { AVCaptureDevice.authorizationStatus(for: .video) == .authorized },
-         ask: @escaping (@escaping (Bool) -> Void) -> Void = {
-             AVCaptureDevice.requestAccess(for: .video, completionHandler: $0)
-         }) {
+    init(webcam: WebcamRouting = Webcam(), defaults: UserDefaults = .standard,
+         authorized: @escaping () -> Bool = { AVCaptureDevice.authorizationStatus(for: .video) == .authorized }) {
         self.webcam = webcam
+        self.defaults = defaults
         self.authorized = authorized
-        self.ask = ask
     }
 
     deinit { accessTimer?.invalidate() }
 
-    // Revocation also matters when no app is requesting frames. A later
-    // grant in System Settings must not silently restart this session.
-    @discardableResult
-    func refreshAccess() -> Bool {
-        guard enabled else { return false }
-        guard endpoint?.process.isRunning == true else { detach(); return false }
-        guard authorized() else {
-            disable()
-            denied = true
-            return false
-        }
-        return true
+    // IDs can be reused. Include the installation date at machine.json's
+    // resolution, and scope the preference to this app's support directory.
+    private func key(_ id: String) -> String { "cameraSharing/" + Machines.root.appendingPathComponent(id).path }
+
+    func shares(_ target: Machine) -> Bool {
+        defaults.object(forKey: key(target.id)) as? Int == Int(target.created.timeIntervalSince1970)
     }
 
-    func attach(machine: String, endpoint: WebcamEndpoint) {
-        disable()
+    func setSharing(_ on: Bool, for target: Machine) {
+        if !on { forget(target.id); return }
+        guard authorized() else { return }
+        objectWillChange.send()
+        defaults.set(Int(target.created.timeIntervalSince1970), forKey: key(target.id))
+        if machine?.id == target.id { reconcile() }
+    }
+
+    func forget(_ id: String) {
+        objectWillChange.send()
+        defaults.removeObject(forKey: key(id))
+        if machine?.id == id { stop() }
+    }
+
+    func attach(machine: Machine, endpoint: WebcamEndpoint) {
+        detach()
         self.endpoint = endpoint
         self.machine = machine
+        reconcile()
     }
 
     func detach() {
-        disable()
+        stop()
         endpoint = nil
         machine = nil
+        suspended = false
     }
 
-    func disable() {
+    private func stop() {
         accessTimer?.invalidate()
         accessTimer = nil
         request = UUID()
         enabled = false
-        denied = false
         problem = nil
         webcam.useEndpoint(nil, onProblem: nil)
     }
 
-    func enable(for id: String) {
-        guard id == machine, let endpoint, endpoint.process.isRunning else { return }
-        disable()
+    // Setup owns permission prompts. Never prompt in the background or
+    // reopen the relay after a detected revocation without a new opt-in.
+    private func reconcile() {
+        guard let machine, let endpoint else { return }
+        guard endpoint.process.isRunning else { detach(); return }
+        guard shares(machine), sessionActive, !sleeping, !suspended else {
+            if enabled { stop() }
+            return
+        }
+        guard authorized() else { forget(machine.id); return }
+        guard !enabled else { return }
         enabled = true
         let token = request
-        ask { [weak self] granted in
-            DispatchQueue.main.async {
-                guard let self, self.request == token else { return }
-                guard endpoint.process.isRunning else { self.detach(); return }
-                guard granted else {
-                    self.disable()
-                    self.denied = true
-                    return
-                }
-                guard self.refreshAccess() else { return }
-                self.accessTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-                    self?.refreshAccess()
-                }
-                self.webcam.useEndpoint(endpoint) { [weak self] problem in
-                    guard let self, self.request == token else { return }
-                    self.problem = problem
-                }
-            }
+        accessTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            self?.refreshAccess()
         }
+        webcam.useEndpoint(endpoint) { [weak self] problem in
+            guard let self, self.request == token else { return }
+            self.problem = problem
+        }
+    }
+
+    @discardableResult
+    func refreshAccess() -> Bool {
+        guard enabled else { return false }
+        reconcile()
+        return enabled
     }
 }
 
 struct CameraControl: View {
-    let machineID: String
+    let machine: Machine
     let allowed: Bool
     @ObservedObject private var camera = CameraSharing.shared
 
     var body: some View {
-        let running = camera.machine == machineID
         Toggle(isOn: Binding(
-            get: { running && camera.enabled },
-            set: { on in
-                guard running else { return }
-                if on { camera.enable(for: machineID) } else { camera.disable() }
-            }
+            get: { camera.shares(machine) },
+            set: { camera.setSharing($0, for: machine) }
         )) {
             Text("Share the built-in camera")
-            Text(!allowed ? "Allow camera access in Permissions." : running
-                 ? "Sharing stops when Linux sleeps or restarts."
-                 : "Start this machine to share the camera.")
+            Text(allowed ? "Linux apps can use the camera whenever this machine runs."
+                         : "Allow camera access in Permissions.")
         }
-        .disabled(!running || !allowed)
-        if running, let problem = camera.problem {
+        .disabled(!allowed && !camera.shares(machine))
+        if camera.machine?.id == machine.id, let problem = camera.problem {
             Text(problem).foregroundStyle(.secondary)
         }
     }

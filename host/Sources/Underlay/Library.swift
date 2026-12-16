@@ -1260,12 +1260,12 @@ private struct SharingSummary: View {
 
     var body: some View {
         let count = (editor.booted?.shares ?? editor.shares).count
-        let live = camera.enabled && camera.machine == editor.target.id
+        let shared = camera.shares(editor.target)
         Card {
             HStack(spacing: 0) {
                 device("folder", "Shared folders", count == 0 ? "None" : "\(count) \(count == 1 ? "folder" : "folders")")
                 Divider()
-                device("video", "Camera", preferences.access.camera != .authorized ? "No access" : live ? "Sharing" : "Off")
+                device("video", "Camera", preferences.access.camera != .authorized ? "No access" : shared ? "Allowed" : "Off")
                 Divider()
                 device("mic", "Microphone", preferences.access.microphone == .authorized ? "Allowed" : "No access")
             }

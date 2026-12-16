@@ -1,14 +1,19 @@
 # Camera sharing
 
-Start the machine and open **Sharing**. Turn on **Share the built-in camera**
-and choose **Underlay Camera** in Linux. If macOS access is missing, use
-the **Permissions** link above the switch to restore it. Microphone access
-applies to all machines. Camera sharing lasts for one session.
-Any process with access to that video device, including guest root, can
-request video until you turn sharing off. Closing settings leaves the call
-running. Sleep, switching macOS users, suspension and restarting the VM
-end sharing. The next boot needs a fresh grant even if macOS remembers
-its permission. Custom command-line launches do not receive a grant.
+Open a machine's **Sharing** tab and turn on **Share the built-in camera**.
+You can do this while the machine is off. Choose **Underlay Camera** in
+Linux. Use **Permissions** above the switch to restore macOS access if
+needed. Microphone permission applies to all machines.
+
+Camera sharing starts off for each machine, including copies. The Mac
+remembers your choice across restarts. Any process with access to the
+guest video device, including guest root, can request video while sharing
+is enabled. Turn the switch off to stop sharing and clear the preference.
+
+Sleep, user switching and suspension close the relay. Underlay checks
+macOS permission again before reconnecting on return. If the relay
+detects revocation, turn sharing on again after restoring permission.
+Custom command-line launches do not receive a camera connection.
 
 The camera uses a separate relay from USB. The app checks the peer PID
 against the launched helper before sending a greeting. A systemd socket

@@ -385,6 +385,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         windows.keys.forEach(reattachLinks)
         if sleep.manual {
             sleep.manual = false
+            CameraSharing.shared.suspended = false
             control?.send(Proto.wake())
         }
         // Not from under a window of the app's own that has them (an alert).
@@ -402,7 +403,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     func suspendGuest() {
         guard vm?.isRunning == true, !sleep.manual else { return }
         NSLog("Underlay: suspending the guest")
-        CameraSharing.shared.disable()
+        CameraSharing.shared.suspended = true
         sleep.manual = true
         Gamepads.shared.focusChanged()
         control?.send(Proto.sleep())
@@ -415,7 +416,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     func restartGuest() {
         guard vm?.isRunning == true, !restarting, !stopping else { return }
         NSLog("Underlay: restarting the guest")
-        CameraSharing.shared.disable()
+        CameraSharing.shared.detach()
         restarting = true
         Gamepads.shared.focusChanged()
         sleep.manual = false

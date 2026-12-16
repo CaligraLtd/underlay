@@ -244,6 +244,7 @@ enum Machines {
     /// included.
     static func discard(_ id: String) {
         guard kept else { return }
+        CameraSharing.shared.forget(id)
         if cached?.id == id { cached = nil }
         try? fm.removeItem(at: root.appendingPathComponent(id))
         if UserDefaults.standard.string(forKey: "machine") == id { UserDefaults.standard.removeObject(forKey: "machine") }

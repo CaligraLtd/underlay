@@ -324,6 +324,8 @@ final class App: NSObject, NSApplicationDelegate {
             self?.sleep.manual = false
             self?.control.send(Proto.wake())
             Gamepads.shared.sleeping = false
+            CameraSharing.shared.suspended = false
+            CameraSharing.shared.sleeping = false
             self?.releasePointer()
             self?.capture.trackpad?.connect()
             self?.keyTap?.refresh()
@@ -337,23 +339,25 @@ final class App: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
             Gamepads.shared.sessionActive = false
-            CameraSharing.shared.disable()
+            CameraSharing.shared.sessionActive = false
             self?.windows.values.forEach { $0.view.input.releaseAll() }
             self?.releasePointer()
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
             Gamepads.shared.sessionActive = true
+            CameraSharing.shared.sessionActive = true
             self?.takePointer()
         }
         sleep.onWillSleep = { [weak self] in
             Gamepads.shared.sleeping = true
-            CameraSharing.shared.disable()
+            CameraSharing.shared.sleeping = true
             self?.windows.values.forEach { $0.view.input.releaseAll() }
             self?.releasePointer()
             self?.control.send(Proto.sleep())
         }
         sleep.onNoSleep = { [weak self] in
+            CameraSharing.shared.sleeping = false
             self?.control.send(Proto.wake())
             Gamepads.shared.sleeping = false
         }
@@ -589,7 +593,7 @@ final class App: NSObject, NSApplicationDelegate {
         connectControl(to: p.processIdentifier)
         DiskLock.shared.begin(options.bundled && Machines.current.encryptedVolume != nil ? p : nil)
         if options.bundled, let index = arguments.firstIndex(of: "--webcam"), arguments.indices.contains(index + 1) {
-            CameraSharing.shared.attach(machine: Machines.current.id, endpoint: WebcamEndpoint(path: arguments[index + 1], process: p))
+            CameraSharing.shared.attach(machine: Machines.current, endpoint: WebcamEndpoint(path: arguments[index + 1], process: p))
         }
     }
 

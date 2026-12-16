@@ -575,7 +575,7 @@ The library checks macOS Accessibility, microphone and camera access
 before creating, importing or duplicating a machine. Each grant requires
 a user action. Revocation leaves existing disks accessible and blocks
 new provisioning. The app checks again before writing the disk.
-Camera sharing requires a separate action on the running machine.
+Camera sharing is off by default. Each machine has a separate switch in Sharing.
 
 The user selects a distribution, desktop or console, account, login mode
 and disk protection. Once Linux starts, the library shows its console

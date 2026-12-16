@@ -6,27 +6,57 @@ import XCTest
 
 final class WebcamTests: XCTestCase {
     @MainActor
-    func testLateConsentDoesNotCarryToAnotherBoot() async throws {
+    func testOfflineChoiceSurvivesRelaunchAndIsScopedToTheInstallation() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let route = Route()
+        let a = Machine(id: "A", name: "One")
+        let b = Machine(id: "B", name: "Two")
+        let first = CameraSharing(webcam: route, defaults: defaults, authorized: { true })
+        XCTAssertFalse(first.shares(a))
+        first.setSharing(true, for: a)
+        XCTAssertFalse(route.active)
+
+        let sharing = CameraSharing(webcam: route, defaults: defaults, authorized: { true })
+        XCTAssertTrue(sharing.shares(a))
+        XCTAssertFalse(sharing.shares(b))
+        var recreated = a
+        recreated.created.addTimeInterval(10)
+        XCTAssertFalse(sharing.shares(recreated))
+
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sleep")
-        process.arguments = ["5"]
+        process.arguments = ["10"]
         try process.run()
         defer { process.terminate(); process.waitUntilExit() }
-        var pending: ((Bool) -> Void)?
-        let sharing = CameraSharing(ask: { pending = $0 })
         let endpoint = WebcamEndpoint(path: "", process: process)
-        sharing.attach(machine: "A", endpoint: endpoint)
-        sharing.enable(for: "B")
-        XCTAssertNil(pending)
-        sharing.enable(for: "A")
-        XCTAssertTrue(sharing.enabled)
-        let callback = try XCTUnwrap(pending)
+        sharing.attach(machine: b, endpoint: endpoint)
+        XCTAssertFalse(route.active)
+        sharing.attach(machine: a, endpoint: endpoint)
+        XCTAssertTrue(route.active)
+        sharing.setSharing(false, for: b)
+        XCTAssertTrue(route.active)
+        sharing.sleeping = true
+        XCTAssertFalse(route.active)
+        sharing.sessionActive = false
+        sharing.sleeping = false
+        XCTAssertFalse(route.active)
+        sharing.sessionActive = true
+        XCTAssertTrue(route.active)
+        sharing.suspended = true
+        XCTAssertFalse(route.active)
+        sharing.suspended = false
+        XCTAssertTrue(route.active)
         sharing.detach()
-        sharing.attach(machine: "B", endpoint: endpoint)
-        callback(false)
-        await Task.yield()
-        XCTAssertFalse(sharing.enabled)
-        XCTAssertFalse(sharing.denied)
+        XCTAssertFalse(route.active)
+        sharing.attach(machine: a, endpoint: endpoint)
+        XCTAssertTrue(route.active)
+        sharing.setSharing(false, for: a)
+        XCTAssertFalse(route.active)
+        sharing.detach()
+        sharing.attach(machine: a, endpoint: endpoint)
+        XCTAssertFalse(route.active)
     }
 
     private final class Route: WebcamRouting {
@@ -39,7 +69,7 @@ final class WebcamTests: XCTestCase {
     }
 
     @MainActor
-    func testRevocationEndsSharingAndInvalidatesPreviousCallbacks() async throws {
+    func testRevocationEndsSharingAndInvalidatesPreviousCallbacks() throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sleep")
         process.arguments = ["5"]
@@ -47,22 +77,24 @@ final class WebcamTests: XCTestCase {
         defer { if process.isRunning { process.terminate(); process.waitUntilExit() } }
         let route = Route()
         var allowed = true
-        let sharing = CameraSharing(webcam: route, authorized: { allowed }, ask: { $0(true) })
-        sharing.attach(machine: "A", endpoint: WebcamEndpoint(path: "", process: process))
-        sharing.enable(for: "A")
-        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let a = Machine(id: "A", name: "One")
+        let sharing = CameraSharing(webcam: route, defaults: defaults, authorized: { allowed })
+        sharing.attach(machine: a, endpoint: WebcamEndpoint(path: "", process: process))
+        sharing.setSharing(true, for: a)
         XCTAssertTrue(route.active)
         let stale = try XCTUnwrap(route.problem)
         allowed = false
         XCTAssertFalse(sharing.refreshAccess())
         XCTAssertFalse(sharing.enabled)
-        XCTAssertTrue(sharing.denied)
+        XCTAssertFalse(sharing.shares(a))
         XCTAssertFalse(route.active)
         allowed = true
         XCTAssertFalse(sharing.refreshAccess())
         XCTAssertFalse(route.active)
-        sharing.enable(for: "A")
-        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+        sharing.setSharing(true, for: a)
         stale("Stale error")
         XCTAssertNil(sharing.problem)
         XCTAssertTrue(route.active)

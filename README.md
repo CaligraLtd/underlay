@@ -16,7 +16,7 @@ keystroke away.
 
 Before creating or importing a machine, grant Underlay **Accessibility**,
 **Microphone** and **Camera** access in macOS. Camera sharing stays off
-until you enable it for a running machine. If you revoke a permission,
+until you enable it for a machine. If you revoke a permission,
 existing machines remain available. Restore access in **Settings → Permissions**
 before creating another machine.
 
@@ -46,6 +46,10 @@ for Mac access and Touch ID in Linux, **Integrations** for the clipboard,
 Mac apps and port forwarding, or **Display Defaults** for the shared layout.
 A restart prompt names the affected machine and the changes still pending.
 
+To troubleshoot graphics or startup problems, open **Settings → General**
+and choose **Review** under **Diagnostics**. You can inspect the report
+before saving it locally. Underlay never sends it automatically.
+
 If you’ve set up Touch ID on the Mac, Linux uses it by default for
 administrator requests and screen unlock. You can still use your Linux
 password. Saving a disk unlock key in Keychain is a separate choice.
@@ -70,9 +74,10 @@ on **Resources → Nested virtualization** and restart the machine.
 | Hardware | Sound, the microphone, networking, the battery, the lid, sleep, the clock and the time zone. |
 | Storage | A sparse disk that grows on demand. New installations can use LUKS2 with a passphrase and optional Touch ID. |
 | Shared folders | Edit access under Sharing while Linux runs. Close files in Linux and retry if a folder is busy. Add up to four new folders per boot. Restart for additional folders or to reuse a removed name. |
-| Camera and microphone | Open **Sharing** on the running machine. [Camera sharing](docs/camera.md) ends at sleep or restart. Microphone permission applies to all machines. Manage macOS access in **Settings → Permissions**. |
+| Camera and microphone | Set [camera sharing](docs/camera.md) per machine, even while it’s off. Microphone permission applies to all machines. Manage macOS access in **Settings → Permissions**. |
 | Virtualization | Enable KVM under Resources for any distribution on supported Macs. |
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |
+| Gamepads | Use up to four [Mac controllers](docs/peripherals.md) while Linux has focus. |
 | Networking | Forward Linux ports to `localhost` on the Mac or use an existing [socket_vmnet bridge](docs/architecture.md#port-forwarding). |
 | Command line | `underlay CMD` runs a command in Linux from the Mac's terminal. `mac-open` in Linux opens a URL, a shared file or a Mac application. |
 | Desktop integration | Mac applications in the Linux launcher, Linux notifications on the Mac, the Mac's media player exposed over MPRIS, and Touch ID for `sudo`, polkit and the lock screen. |

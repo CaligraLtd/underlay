@@ -100,7 +100,7 @@ Also verify the following on the release build.
 - Deny each grant separately, then restore it in System Settings. Revoke
   one during setup. Confirm the form survives, provisioning stays blocked
   and existing machines remain accessible. Check that the camera stays
-  off until a session is explicitly shared.
+  off until you enable sharing for that machine.
 - Try the switch shortcut with a missing modifier, then with all three.
   Verify that the picker appears after release and stays available on
   relaunch. During practice from Shortcuts, verify that a mistyped power

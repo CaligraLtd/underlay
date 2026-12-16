@@ -315,7 +315,7 @@ struct SharingTab: View {
     var body: some View {
         SettingsPage {
             SettingsGroup("Camera and microphone", link: "Permissions", action: openPermissions) {
-                CameraControl(machineID: model.target.id, allowed: preferences.access.camera == .authorized)
+                CameraControl(machine: model.target, allowed: preferences.access.camera == .authorized)
                 LabeledContent("Microphone", value: preferences.access.microphone == .authorized
                     ? "Allowed for all machines" : "No access")
             }
