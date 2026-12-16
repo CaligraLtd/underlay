@@ -24,7 +24,7 @@ enum TrackpadSurface {
                 IORegistryEntryCreateCFProperty(s, key as CFString, kCFAllocatorDefault, 0)?
                     .takeRetainedValue() as? Bool ?? false
             }
-            guard let w = int("Sensor Surface Width"), let h = int("Sensor Surface Height"), w > 0, h > 0 else { continue }
+            guard let w = int("Sensor Surface Width"), let h = int("Sensor Surface Height"), w > h, h > 0 else { continue }
             found.append((bool("MT Built-In"), (w, h)))
         }
         return (found.first { $0.builtIn } ?? found.first)?.size
@@ -478,12 +478,6 @@ final class PointerCapture {
 
     func button(_ e: NSEvent, down: Bool) {
         let trackpad = self.trackpad?.representsMotion() == true
-        if !trackpad, e.subtype == .touch, e.buttonNumber == 0, let pad = self.trackpad {
-            // With no touch feed a tap is a mouse click. Deduplicate it
-            // against the pressure stage of a physical click.
-            pad.pressure(stage: down ? 1 : 0)
-            return
-        }
         if log { NSLog("Underlay: button %d %@ from %@ (stage %d)", e.buttonNumber, down ? "down" : "up", trackpad ? "trackpad" : "mouse", e.stage) }
         // A finger can land between a mouse down and up. Always release
         // a held mouse button even if the trackpad is now active.
@@ -504,7 +498,8 @@ final class PointerCapture {
     }
 
     func touches(_ e: NSEvent, in view: NSView) {
-        trackpad?.update(e.touches(matching: .touching, in: view))
+        let touches = e.touches(matching: .touching, in: view).filter { $0.deviceSize.width > $0.deviceSize.height }
+        trackpad?.update(touches)
     }
 
     func pressure(_ e: NSEvent) {
