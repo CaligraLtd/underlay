@@ -285,3 +285,54 @@ tested, for example `UNDERLAY_BENCH_APP=/Applications/Underlay.app cargo run
 package filenames and kit digest. It stays null for an unspecified or
 inconsistent kit. Record the active guest separately, especially for Arch
 machines which install packages on disk.
+
+## Where to spend the next performance pass
+
+The 0.3.0 candidate uses the same direct-boot kernel and guest kit on all
+four distributions. Keep that control for the following experiments. Use
+a pinned guest filesystem and the same Mac power state. Change one thing
+at a time and record p50, p95 and p99 alongside wrong pixels, missed
+deadlines, idle power and memory use. A faster frame that arrives too late
+doesn't help.
+
+1. **Find where damage becomes a full frame.** In two Debian Plasma runs
+   per clock source, all 672 steady frames were full-screen for a 64 × 64
+   GTK repaint. The [test](../tests/graphics/README.md) sees the rectangle
+   published to the host. It cannot say which component enlarged it. On
+   the M4 Pro, the standalone 4K Metal test at the candidate revision took
+   165–169 µs median for clipped copies and 692–704 µs for full copies.
+   This measures one stage of a synthetic workload.
+
+   Compare the compositor's atomic FB_DAMAGE_CLIPS, the rectangle after
+   Linux 0104, libkrun's RESOURCE_FLUSH, and the actual region copied by
+   Display::present_blob. Record the scanout, buffer ID and sequence
+   with each area. Repeat for GNOME, Plasma and Hyprland with a blinking
+   caret, pointer motion, scrolling and fullscreen video. Fix the first
+   stage that discards valid damage. If clips survive but two distant
+   updates become one large rectangle in Region::union, test a small
+   bounded list of rectangles against the current single blit. Require
+   identical output after dropped frames, buffer reuse and mode changes.
+2. **Measure queue blocking separately from GPU time.** The VMM waits for
+   Metal completion before returning a guest buffer. Profile queue delay,
+   execution and wakeup separately. If the wait blocks cursor work or the
+   other display, prototype completion-driven release with bounded
+   in-flight frames per screen. Keep the guest resource pinned and prevent
+   reuse until the GPU has finished reading. Handle unmap, mode changes
+   and failures. Recheck a stalled secondary display with the mixed-refresh
+   test and then real panels. Keep presentation feedback distinct from
+   safe source reuse.
+3. **Fix rendering before advertising additional driver capabilities.**
+   The [border probe](../tests/graphics/border.py) reproduced incorrect
+   color samples on Debian. KosmicKrisp's experimental custom borders
+   improved color sampling but broke standard shadow comparisons in three
+   trials. Preserve native comparison samplers and cover filtered shadows,
+   gathers and swizzled views before considering an extension change.
+4. **Protect the ordinary desktop from optional costs.** On this M4 Pro
+   running 240 short processes with nested virtualization enabled took
+   22–27% longer on Arch and Fedora. Keep KVM opt-in. Keep memory
+   reclamation enabled. In the Debian memory test, nine seconds after the
+   third 1 GiB write and delete the process used about 913 MiB with
+   reclamation and 2.4 GiB without. Measure allocation latency too before
+   changing the batching policy. For development workloads, compare an
+   incremental build on the guest disk and a shared tree, separating
+   metadata round trips from compiler time before extending cache lifetimes.
