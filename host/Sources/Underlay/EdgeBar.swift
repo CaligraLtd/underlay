@@ -11,12 +11,58 @@ private final class FirstClickHost<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
+/// A short, continuous push. Discard isolated flicks and old motion.
+struct EdgePush {
+    private var distance: CGFloat = 0
+    private var start: TimeInterval = 0
+    private var last: TimeInterval = -.infinity
+
+    mutating func update(atTop: Bool, dx: CGFloat, dy: CGFloat, now: TimeInterval) -> Bool {
+        guard atTop, dy < 0, abs(dy) > abs(dx) else {
+            self = EdgePush()
+            return false
+        }
+        if now - last > 0.12 { distance = 0; start = now }
+        last = now
+        distance -= dy
+        guard distance > 90, now - start >= 0.12 else { return false }
+        self = EdgePush()
+        return true
+    }
+}
+
+struct EdgeHover {
+    let pill: NSRect
+    let shown: TimeInterval
+    private var left: TimeInterval?
+    private var entered = false
+
+    init(pill: NSRect, shown: TimeInterval) {
+        self.pill = pill
+        self.shown = shown
+    }
+
+    mutating func dismiss(at point: NSPoint, now: TimeInterval) -> Bool {
+        if pill.insetBy(dx: -6, dy: -6).contains(point) {
+            entered = true
+            left = nil
+            return false
+        }
+        // Allow travel from the top edge to the controls. Once inside,
+        // moving away in any direction returns control to Linux.
+        if !entered, point.y >= pill.maxY, abs(point.x - pill.midX) <= pill.width / 2 + 12 {
+            left = nil
+            return now - shown >= 1.2
+        }
+        let since = left ?? now
+        left = since
+        return now - since >= 0.12
+    }
+}
+
 final class EdgeBar {
     private let panel: NSPanel
     private var watch: Timer?
-    /// The pill itself, in screen coordinates: where the Mac's cursor is
-    /// put when the bar comes.
-    let pill: NSRect
 
     init(over window: NSWindow, machine: Machine, action: @escaping (GuestAction) -> Void,
          mac: @escaping () -> Void, gone: @escaping () -> Void) {
@@ -35,21 +81,11 @@ final class EdgeBar {
         panel.contentView = host
         panel.alphaValue = 0
         panel.orderFront(nil)
-        pill = panel.frame.insetBy(dx: 30, dy: 0).offsetBy(dx: 0, dy: 15).insetBy(dx: 0, dy: 15)
+        let pill = panel.frame.insetBy(dx: 30, dy: 15).offsetBy(dx: 0, dy: 15)
         NSAnimationContext.runAnimationGroup { $0.duration = 0.12; panel.animator().alphaValue = 1 }
-        // It stays while the pointer is anywhere near the top of the
-        // screen, and for a while after it has left: time to read it and
-        // to come back to it. Well away for a second, the pointer is
-        // Linux's again.
-        let zone = NSRect(x: f.minX, y: panel.frame.minY - 140, width: f.width, height: f.maxY - panel.frame.minY + 140)
-        let shown = Date()
-        var left: Date?
-        watch = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in
-            if zone.contains(NSEvent.mouseLocation) { left = nil; return }
-            let since = left ?? Date()
-            left = since
-            guard Date().timeIntervalSince(shown) > 2.5, Date().timeIntervalSince(since) > 1 else { return }
-            gone()
+        var hover = EdgeHover(pill: pill, shown: ProcessInfo.processInfo.systemUptime)
+        watch = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { _ in
+            if hover.dismiss(at: NSEvent.mouseLocation, now: ProcessInfo.processInfo.systemUptime) { gone() }
         }
     }
 
@@ -101,14 +137,9 @@ extension App {
         let picture = w.view.tiles.rect(in: w.view.bounds)
         // The view's y grows upwards; an event's dy grows downwards. The
         // corners are the desktop's own (a hot corner, a menu).
-        let middle = hot.x > picture.minX + picture.width * 0.3 && hot.x < picture.maxX - picture.width * 0.3
-        guard middle, hot.y >= picture.maxY - 2, dy < 0, abs(dy) > abs(dx) else {
-            if dy > 0 || hot.y < picture.maxY - 2 { edgePush = 0 }
-            return false
-        }
-        edgePush -= dy
-        guard edgePush > 90 else { return false }
-        edgePush = 0
+        let middle = abs(hot.x - picture.midX) < min(180, picture.width * 0.15)
+        guard edgePush.update(atTop: middle && hot.y >= picture.maxY - 2,
+                              dx: dx, dy: dy, now: ProcessInfo.processInfo.systemUptime) else { return false }
         // A display of macOS's above this one takes the pointer itself.
         let at = w.convertPoint(toScreen: w.view.convert(hot, to: nil))
         if mixed, Screens.display(at: NSPoint(x: at.x, y: at.y + 3))?.owner == .mac { return false }
@@ -131,17 +162,15 @@ extension App {
                               if NSApp.isActive, self?.away == false { self?.takePointer() }
                           })
         edgeBar = bar
-        // The Mac's cursor comes out on the bar, under where the pointer
-        // was pushed.
-        let at = cursorWindow().flatMap { w in w.view.overlay.hotSpot().map { w.convertPoint(toScreen: w.view.convert($0, to: nil)).x } }
-        let x = min(max(at ?? bar.pill.midX, bar.pill.minX + 24), bar.pill.maxX - 24)
-        releasePointer(at: globalPoint(NSPoint(x: x, y: bar.pill.midY)))
+        // Keep the pointer at the guest hot spot. Let the user move
+        // down to a control rather than warping onto a button.
+        releasePointer()
     }
 
     func hideEdgeBar() {
         if edgeBar != nil { NSLog("Underlay: the bar at the top goes") }
         edgeBar?.close()
         edgeBar = nil
-        edgePush = 0
+        edgePush = EdgePush()
     }
 }

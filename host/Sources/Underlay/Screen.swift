@@ -56,7 +56,7 @@ final class ScreenView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Motion while the guest has the pointer, as the event gives it.
-    var onCapturedMotion: ((CGFloat, CGFloat) -> Void)?
+    var onCapturedMotion: ((CGFloat, CGFloat, Bool) -> Void)?
     /// The Mac's pointer came onto the view, at this point of it.
     var onEntered: ((NSPoint) -> Void)?
 
@@ -140,7 +140,7 @@ final class ScreenView: NSView {
             // front, and the parked cursor never moves to ask again.
             if NSCursor.current != blank { blank.set() }
             capture.moved(e)
-            onCapturedMotion?(e.deltaX, e.deltaY)
+            onCapturedMotion?(e.deltaX, e.deltaY, capture.dragging(e.type, buttons: NSEvent.pressedMouseButtons))
         } else {
             input.move(to: convert(e.locationInWindow, from: nil), in: tiles.rect(in: bounds))
         }

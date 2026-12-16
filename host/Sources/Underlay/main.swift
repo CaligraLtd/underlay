@@ -156,7 +156,7 @@ final class App: NSObject, NSApplicationDelegate {
     var execSocket: URL?
     var firstBootWatch: Timer?
     var edgeBar: EdgeBar?
-    var edgePush: CGFloat = 0
+    var edgePush = EdgePush()
     var escape: EscapeOverlay?
     var escapeTimer: Timer?
     /// The display on each scanout that has a window.
@@ -719,9 +719,16 @@ final class App: NSObject, NSApplicationDelegate {
     /// Pointer motion while the guest has the pointer. The guest's cursor
     /// stops at the edge of its outputs; pushed on against an edge with a
     /// display of macOS's behind it, the pointer goes over to macOS there.
-    func pointerMoved(dx: CGFloat, dy: CGFloat) {
+    func pointerMoved(dx: CGFloat, dy: CGFloat, dragging: Bool) {
         Touch.shared.presence()
         guard capture.on, !options.windowed else { return }
+        // A drag belongs to Linux through button-up, even at a boundary
+        // with a Mac display. Releasing capture would release the button.
+        if dragging {
+            edgePush = EdgePush()
+            edgePressure = 0
+            return
+        }
         if pushedAtTop(dx: dx, dy: dy) { return }
         guard mixed else { return }
         guard let w = cursorWindow(), let hot = w.view.overlay.hotSpot() else { return }
@@ -801,7 +808,7 @@ final class App: NSObject, NSApplicationDelegate {
     func takePointer() {
         // Not while the settings show: the pointer is macOS's then, whatever
         // else (a change of screens, the menu bar coming back) asks.
-        guard !options.windowed, !options.background, !away, !capture.on,
+        guard !options.windowed, !options.background, !away, !capture.on, edgeBar == nil,
               NSApp.isActive, !NSApp.isHidden, NSApp.modalWindow == nil,
               let w = NSApp.keyWindow as? ScreenWindow, let screen = w.screen else { return }
         capture.begin(park: globalPoint(parkingPlace(on: screen)))
@@ -828,6 +835,8 @@ final class App: NSObject, NSApplicationDelegate {
     /// macOS takes the pointer back, its cursor where the guest's was.
     func releasePointer(at place: CGPoint? = nil) {
         guard capture.on else { return }
+        edgePush = EdgePush()
+        edgePressure = 0
         let point = place ?? cursorWindow().flatMap { w in
             w.view.overlay.hotSpot().map { globalPoint(w.convertPoint(toScreen: w.view.convert($0, to: nil))) }
         }
@@ -902,7 +911,9 @@ final class App: NSObject, NSApplicationDelegate {
                 self?.performGuestAction(action)
             }
         }
-        win.view.onCapturedMotion = { [weak self] dx, dy in self?.pointerMoved(dx: dx, dy: dy) }
+        win.view.onCapturedMotion = { [weak self] dx, dy, dragging in
+            self?.pointerMoved(dx: dx, dy: dy, dragging: dragging)
+        }
         win.view.onEntered = { [weak self, weak win] point in win.map { self?.enterFromMac($0, at: point) } }
         let pacer = Pacer(scanout: UInt32(slot), view: win.view) { [weak self] in self?.control.send($0) }
         pacers[slot] = pacer

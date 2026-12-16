@@ -65,6 +65,8 @@ final class TrackpadInput {
     /// Fingers are on the trackpad now.
     var active: Bool { lock.lock(); defer { lock.unlock() }; return count > 0 }
 
+    var buttonDown: Bool { lock.lock(); defer { lock.unlock() }; return pressed }
+
     /// Main thread: the guest gets the trackpad, or loses it and every
     /// finger and the button lift.
     func enable(_ on: Bool) {
@@ -299,6 +301,7 @@ final class MouseInput {
     private var remainder = (x: 0.0, y: 0.0)
     private var wheel = WheelSteps()
     private var pressed = Set<UInt16>()
+    var buttonDown: Bool { !pressed.isEmpty }
 
     init(send: @escaping ([Proto.Event]) -> Void) { self.send = send }
 
@@ -407,6 +410,11 @@ final class PointerCapture {
     let mouse: MouseInput
     private(set) var on = false
     private var hidden = false
+
+    func dragging(_ type: NSEvent.EventType, buttons: Int) -> Bool {
+        type == .leftMouseDragged || type == .rightMouseDragged || type == .otherMouseDragged
+            || buttons != 0 || mouse.buttonDown || trackpad?.buttonDown == true
+    }
     /// Logs where pointer events go (UNDERLAY_INPUT_LOG=1).
     let log = ProcessInfo.processInfo.environment["UNDERLAY_INPUT_LOG"] == "1"
 
