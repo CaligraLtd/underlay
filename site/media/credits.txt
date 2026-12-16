@@ -1,16 +1,16 @@
 Underlay 0.3.0
 
 The library, setup and settings screens are captured from Underlay's
-native views with sample machines. The desktop and terminal recording
-show Fedora Linux 45 with KDE Plasma in an Underlay test VM.
+native views with sample machines. The 19-second demo is one continuous
+recording of Fedora Linux 45 in Underlay at 60 fps. It shows KDE Plasma,
+Dolphin, Konsole and the Vulkan Tools vkcube sample.
 
 Altai by Alesya Khoteeva, from KDE Plasma Workspace Wallpapers
 https://invent.kde.org/plasma/plasma-workspace-wallpapers/-/tree/master/Altai
 https://creativecommons.org/licenses/by-sa/4.0/
 
-The wallpaper is resized and converted to WebP for the background.
-It also appears in the Fedora desktop captures. The wallpaper and
-its resized copy are available under CC BY-SA 4.0.
+Altai appears as the desktop wallpaper in the recording and screenshots.
+The wallpaper is available under CC BY-SA 4.0.
 
 Geist by the Geist Project Authors is bundled as a Latin subset under
 the SIL Open Font License 1.1. See ../fonts/OFL.txt.

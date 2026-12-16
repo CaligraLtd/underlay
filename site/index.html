@@ -17,149 +17,179 @@
   <script defer src="site.js"></script>
 </head>
 <body>
-  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
-    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
-    <symbol id="play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m10 8.5 5.5 3.5-5.5 3.5Z" fill="currentColor" stroke-width="1"/></symbol>
-    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
-    <symbol id="expand" viewBox="0 0 24 24"><path d="M14 4h6v6M4 14v6h6M20 4l-6 6M4 20l6-6"/></symbol>
-  </svg>
-  <a class="skip" href="#main">Skip to content</a>
-  <div class="summit" id="top">
-    <header class="wrap">
-      <a class="brand" href="#top"><img src="media/icon.png" width="38" height="38" alt="">Underlay</a>
-      <nav aria-label="Main">
-        <a href="#tour">Features</a>
-        <a href="#how">Setup</a>
-        <a href="#faq">FAQ</a>
-        <a class="external" href="https://github.com/seg6/underlay">GitHub <svg aria-hidden="true"><use href="#arrow"/></svg></a>
-      </nav>
-    </header>
-    <section class="intro" id="main" aria-labelledby="headline">
-      <a class="version" href="#changes">What’s new in 0.3.0 <svg aria-hidden="true" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></svg></a>
-      <h1 id="headline">Linux on your Mac.</h1>
-      <p>Run a full Linux desktop on Apple silicon.<br>Switch back to macOS with one shortcut.</p>
-      <div class="actions">
-        <a class="button primary" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg">
-          <svg aria-hidden="true"><use href="#download"/></svg>Download for Mac
-        </a>
-        <a class="button secondary" href="media/demo.mp4" data-play>
-          <svg aria-hidden="true"><use href="#play"/></svg>Watch demo
-        </a>
-      </div>
-      <div class="requirements">Free and open source <span>/</span> macOS 26 or later</div>
-    </section>
-    <figure class="showcase">
-      <a class="screen" href="media/fedora.webp" aria-label="Open the Fedora desktop screenshot">
-        <img src="media/library.webp" width="2080" height="1360" fetchpriority="high" alt="Underlay 0.3.0 with Fedora running, and Arch and Ubuntu ready to start">
-        <img class="guest" src="media/fedora.webp" width="1920" height="1247" alt="Fedora KDE Plasma with Dolphin and Konsole" hidden>
-      </a>
-      <figcaption class="switch" hidden>
-        <button type="button" aria-pressed="true">Underlay</button>
-        <button type="button" aria-pressed="false">Linux desktop</button>
-      </figcaption>
-    </figure>
-  </div>
-  <main>
-    <section id="tour" class="wrap section tour">
-      <div>
-        <h2>One Mac. <br>Your Linux machines.</h2>
-        <div class="topics">
-          <details name="tour" open>
-            <summary>Choose your desktop</summary>
-            <p>Start with Arch Linux, Fedora, Ubuntu or Debian. Choose GNOME, KDE Plasma or a console. Arch also offers Hyprland.</p>
-            <a href="media/welcome.webp"><img src="media/welcome.webp" loading="lazy" width="2080" height="1360" alt="Underlay’s distribution picker with four Linux distributions and a disk import option"></a>
-          </details>
-          <details name="tour">
-            <summary>Share a project folder</summary>
-            <p>Open a Mac folder in Linux under <code>/mnt/mac</code>. Choose read-only access or edit the same files on both sides. Change sharing while Linux runs.</p>
-            <a href="media/sharing.webp"><img src="media/sharing.webp" loading="lazy" width="2080" height="1360" alt="The Sharing tab with a Projects folder, camera switch and microphone access"></a>
-          </details>
-          <details name="tour">
-            <summary>Set aside CPU, memory and disk</summary>
-            <p>Give each machine its own resources. On supported Macs, enable nested virtualization to run KVM inside Linux.</p>
-            <a href="media/resources.webp"><img src="media/resources.webp" loading="lazy" width="2080" height="1360" alt="CPU, memory, disk and virtualization controls for Fedora"></a>
-          </details>
-          <details name="tour">
-            <summary>Pick a display for Linux</summary>
-            <p>Press Control–Option–Command–W to switch between a window and full screen. With a second display, you can give one screen to Linux and keep macOS on the other.</p>
-            <a href="media/displays.webp"><img src="media/displays.webp" loading="lazy" width="2080" height="1360" alt="The Displays tab with the built-in Retina display assigned to Linux"></a>
-          </details>
-        </div>
-      </div>
-      <a class="tour-shot" href="media/welcome.webp" hidden>
-        <img width="2080" height="1360" loading="lazy" src="media/welcome.webp" alt="">
-        <span><svg aria-hidden="true"><use href="#expand"/></svg></span>
-      </a>
-    </section>
-    <section class="dark" id="changes">
-      <div class="wrap section">
-        <p class="eyebrow">Underlay 0.3.0</p>
-        <h2>What’s new</h2>
-        <div class="columns">
-          <article>
-            <h3>One boot path</h3>
-            <p>All four distributions boot directly into the same Linux kernel with Underlay’s drivers and guest tools already in place.</p>
-          </article>
-          <article>
-            <h3>Optional disk encryption</h3>
-            <p>Choose LUKS2 when you create a machine. Unlock it with a passphrase or save a key in Keychain to use Touch ID.</p>
-          </article>
-          <article>
-            <h3>Shader caching</h3>
-            <p>Underlay keeps translated shaders on your Mac. When an app needs the same shader again, the graphics driver can skip that work.</p>
-          </article>
-        </div>
-        <aside><strong>Upgrading an Arch machine?</strong> Older Arch installations that boot with EFI need their original version of Underlay. Keep a copy of that app and back up your files before upgrading.</aside>
-      </div>
-    </section>
-    <section id="how" class="wrap section setup">
-      <img src="media/practice-held.webp" alt="Underlay's interactive shortcut practice, with Control, Option and Command held down" width="2080" height="1360" loading="lazy">
-      <div>
-        <h2>First boot</h2>
-        <ol>
-          <li><h3>Open Underlay</h3><p>Drag the app into Applications. Grant Accessibility, Microphone and Camera access when prompted. Camera sharing starts off for each machine.</p></li>
-          <li><h3>Practice switching</h3><p>Hold Control, Option and Command, then press H. Release the keys to continue. The same shortcut takes you back to macOS while Linux keeps running.</p></li>
-          <li><h3>Create your machine</h3><p>Pick a distribution, desktop and Linux account. Underlay downloads 1–3 GB and shows the installation in a live console. When the desktop appears, click the preview.</p></li>
-        </ol>
-      </div>
-    </section>
-    <section id="faq" class="wrap section faq">
-      <h2>Questions</h2>
-      <div>
-        <details><summary>Which Macs can run Underlay?</summary><p>You need a Mac with Apple silicon, macOS 26 or later and an internet connection for setup. Intel Macs aren’t supported.</p></details>
-        <details><summary>Does this replace macOS?</summary><p>No. Linux runs in a virtual machine with its own disk. You can use it full screen, switch back to your Mac apps and return to the same Linux session.</p></details>
-        <details><summary>Does Linux use the Mac’s GPU?</summary><p>Yes. Vulkan and OpenGL applications can use the Apple GPU. Underlay paces frames with your display, including 120 Hz ProMotion panels. Actual frame rates depend on the app and desktop. Video decoding still runs on the CPU.</p></details>
-        <details><summary>How do the keyboard and trackpad work?</summary><p>In full screen, Linux handles your trackpad gestures, media keys and shortcuts like Command–Tab. Hold Control, Option and Command to see Underlay’s own shortcuts.</p></details>
-        <details><summary>Can I keep more than one machine?</summary><p>Yes. Each machine has its own files, settings and snapshots. You can keep several machines in the library and run one at a time.</p></details>
-        <details><summary>Can I use my Mac terminal?</summary><p>Install the command under Settings → General. Then run <code>underlay</code> to open a shell or <code>underlay uname -a</code> to run a single command in Linux.</p></details>
-      </div>
-    </section>
-    <section class="get">
-      <img src="media/icon.png" width="84" height="84" alt="">
-      <h2>Get Underlay</h2>
-      <p>Free and open source for Apple silicon.</p>
-      <a class="button primary" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg"><svg aria-hidden="true"><use href="#download"/></svg>Download for Mac</a>
-    </section>
-  </main>
-  <footer class="wrap">
-    <a class="brand" href="#top"><img src="media/icon.png" width="32" height="32" alt="">Underlay</a>
-    <nav aria-label="More">
-      <a href="https://github.com/seg6/underlay">GitHub</a>
-      <a href="https://github.com/seg6/underlay/tree/main/docs">Docs</a>
-      <a href="https://github.com/seg6/underlay/releases">Releases</a>
-      <a href="https://ko-fi.com/seg6_">Ko-fi</a>
-      <a href="media/credits.txt">Credits</a>
-    </nav>
-  </footer>
-  <dialog aria-labelledby="viewer-label">
-    <div class="dialog-head">
-      <strong id="viewer-label"></strong>
-      <button type="button" aria-label="Close"><svg aria-hidden="true"><use href="#close"/></svg></button>
+<header class="open">
+  <div class="panel say">
+    <div class="top mono">
+      <span>v0.3.0</span>
+      <nav><a href="https://github.com/seg6/underlay">Source</a><a href="https://github.com/seg6/underlay/tree/main/docs">Docs</a></nav>
     </div>
-    <video aria-label="Underlay on Apple silicon" controls playsinline preload="none" hidden></video>
-    <img alt="" hidden>
-    <p hidden>In Fedora, the terminal shows the Linux release and kernel, then runs a Python script from a shared Mac folder to draw a color palette.</p>
-  </dialog>
+    <img class="icon" src="media/icon.png" alt="">
+    <h1 class="two">Underlay. <span>Linux on your Mac, in one app.</span></h1>
+    <div class="buttons">
+      <a class="pill light" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 1.5v8M3.5 6.5 7 10l3.5-3.5M2 12.5h10"/></svg>Download</a>
+      <a class="pill" href="#tour">Take a tour</a>
+    </div>
+    <div class="mono runs">Runs <b id="runs">Arch Linux</b><br>Apple silicon, macOS 26 or later<br>Free and open source</div>
+  </div>
+  <div class="panel show">
+    <div class="display">
+      <video aria-label="Underlay 0.3.0 demo on Apple silicon" aria-describedby="description" src="media/demo.mp4" poster="media/fedora.webp" muted loop playsinline controls preload="none">
+        <a href="media/demo.mp4">Watch the Underlay demo</a>
+      </video>
+      <p class="sr" id="description">Underlay opens Fedora with KDE Plasma. A terminal shows the Linux kernel and runs a Python script from a shared project. A Vulkan cube spins as Plasma switches to its window overview.</p>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="row a" id="tour">
+    <div class="panel pad app">
+      <h2 class="two lede">Pick a distribution. <span>Underlay downloads it, sets up the disk and installs your desktop.</span></h2>
+      <ol>
+        <li><b>Open the app</b>Drag Underlay to Applications. Grant Accessibility, Microphone and Camera access, then practice switching back to macOS.</li>
+        <li><b>Choose Linux</b>Pick Arch Linux, Fedora, Ubuntu or Debian. Choose GNOME, Plasma or a console. Arch also offers Hyprland.</li>
+        <li><b>Start working</b>Setup downloads 1–3 GB and shows the live console. When the desktop appears, click the preview to open Linux.</li>
+      </ol>
+    </div>
+    <div class="panel shot">
+      <a href="media/welcome.webp"><img src="media/welcome.webp" loading="lazy" width="2080" height="1360" alt="The distribution picker, with options to install four Linux systems or import a disk"></a>
+    </div>
+  </section>
+
+  <section class="row c">
+    <div class="panel shot gallery">
+      <a href="media/library.webp"><img src="media/library.webp" width="2080" height="1360" loading="lazy" alt="The Underlay library running Fedora Linux with KDE Plasma"></a>
+      <nav class="tabs mono" aria-label="Explore the library">
+        <a href="media/library.webp" aria-current="true" data-alt="Underlay’s library with a live preview of Fedora">Overview</a>
+        <a href="media/sharing.webp" data-alt="Read and write access to a shared Projects folder and the per-machine camera switch">Sharing</a>
+        <a href="media/resources.webp" data-alt="CPU, memory, disk and virtualization settings for Fedora">Resources</a>
+        <a href="media/displays.webp" data-alt="The built-in Retina display assigned to Linux">Displays</a>
+      </nav>
+    </div>
+    <div class="panel pad">
+      <h2 class="two">Your machines, side by side. <span>Keep several in the library and run one at a time.</span></h2>
+      <div class="facts">
+        <div><b>Sharing</b>Add a Mac folder while Linux runs. Make it read-only or writable. Enable the camera for individual machines.</div>
+        <div><b>Resources</b>Choose how much CPU, memory and disk each machine gets. Enable KVM on supported Macs.</div>
+        <div><b>Displays</b>Give Linux a whole display, keep it in a window or leave a second screen to macOS.</div>
+        <div><b>Snapshots</b>Save a copy of a powered-off machine before an upgrade. Restore it from the library.</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="row a">
+    <div class="panel pad">
+      <h2 class="two">The whole keyboard and trackpad. <span>Linux handles your gestures and shortcuts, including Command–Tab.</span></h2>
+      <div class="facts">
+        <div><b>⌃⌥⌘H</b>Switch to macOS and back. Linux keeps running.</div>
+        <div><b>⌃⌥⌘W</b>Move between a window and full screen without restarting.</div>
+      </div>
+      <p class="mono hint">Hold Control, Option and Command to see all shortcuts.</p>
+    </div>
+    <div class="panel shot">
+      <a href="media/practice-held.webp"><img src="media/practice-held.webp" loading="lazy" width="2080" height="1360" alt="Underlay’s shortcut practice with Control, Option and Command held down"></a>
+    </div>
+  </section>
+
+  <section class="row">
+    <div class="panel pad">
+      <div class="head">
+        <h2 class="two">Scrolling at 120 Hz. <span>Frames that changed during a browser scroll on an M4 Pro MacBook Pro.</span></h2>
+        <a class="pill" href="https://github.com/seg6/underlay/tree/main/tests/graphics">How we measure</a>
+      </div>
+      <dl class="nums">
+        <div><dt>119.8<i>fps</i></dt><dd><b>Arch Linux</b><br>Chromium on Hyprland</dd></div>
+        <div><dt>119.6<i>fps</i></dt><dd><b>Ubuntu</b><br>Firefox on GNOME</dd></div>
+        <div><dt>116.9<i>fps</i></dt><dd><b>Fedora</b><br>Firefox on Plasma</dd></div>
+        <div><dt>109.7<i>fps</i></dt><dd><b>Debian</b><br>Firefox ESR on Plasma</dd></div>
+      </dl>
+      <p class="mono">One repeat run per guest at 3024 × 1964, measured at the Mac frame receiver. Results vary by app and workload.</p>
+    </div>
+  </section>
+
+  <section class="row three">
+    <div class="panel pad why">
+      <span class="mono">01 / Direct boot</span>
+      <h3>One kernel for all four distributions.</h3>
+      <p>Underlay boots Linux directly with the drivers for graphics, input and sound. You still install packages with pacman, dnf or apt.</p>
+      <a class="mono" href="https://github.com/seg6/underlay/blob/main/docs/architecture.md">How it works →</a>
+    </div>
+    <div class="panel pad why">
+      <span class="mono">02 / Apple GPU</span>
+      <h3>Linux draws with your Mac’s GPU.</h3>
+      <p>Vulkan and OpenGL apps can use Apple silicon graphics. Underlay reuses translated shaders between launches. Video decoding still runs on the CPU.</p>
+      <a class="mono" href="https://github.com/seg6/underlay/blob/main/docs/patches.md#shader-compilation">The graphics driver →</a>
+    </div>
+    <div class="panel pad why">
+      <span class="mono">03 / Encryption</span>
+      <h3>A passphrase for the whole disk.</h3>
+      <p>Choose LUKS2 when creating a machine. You can save a key in Keychain to unlock it with Touch ID. Keep your passphrase for recovery.</p>
+      <a class="mono" href="https://github.com/seg6/underlay/blob/main/docs/security.md#disk-encryption">How disk unlock works →</a>
+    </div>
+  </section>
+
+  <section class="row" id="how">
+    <div class="panel pad">
+      <p class="two">macOS is still right there. <span>Linux has the screen, but your Mac folders, clipboard and apps are a shortcut or a command away.</span></p>
+      <ul class="list">
+        <li><code>/mnt/mac</code><span>Your Mac folders inside Linux, with read-only or read and write access.</span></li>
+        <li><code>localhost</code><span>A web server in Linux opens in a browser on the Mac.</span></li>
+        <li><code>Clipboard</code><span>Copy in one system and paste in the other, each with its own keys.</span></li>
+        <li><code>underlay make</code><span>Run a Linux command from the Mac's Terminal.</span></li>
+        <li><code>mac-open</code><span>Open links, files and Mac apps from the Linux shell.</span></li>
+        <li><code>sudo</code><span>Approve administrator requests with Touch ID.</span></li>
+        <li><code>Encryption</code><span>Choose disk encryption at setup on any distribution. Unlock with a passphrase or Touch ID.</span></li>
+        <li><code>Media keys</code><span>Play, pause and skip control Spotify and Music on the Mac.</span></li>
+        <li><code>pacman, dnf, apt</code><span>It's the standard distribution. Install and update packages the usual way.</span></li>
+        <li><code>⌃⌥⌘H</code><span>Jump back to macOS. Linux keeps running.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="row">
+    <div class="panel pad inside">
+      <svg viewBox="0 0 520 487" aria-hidden="true"><g class="l5"><polygon fill="#282824" points="50,359 260,464 260,477 50,372"/><polygon fill="#353530" points="470,359 260,464 260,477 470,372"/><polygon fill="#4a4a43" stroke="#898984" stroke-linejoin="round" points="260,254 470,359 260,464 50,359"/></g><g class="l4"><polygon fill="#3e2f75" points="50,299 260,404 260,417 50,312"/><polygon fill="#523e9a" points="470,299 260,404 260,417 470,312"/><polygon fill="#7257d6" stroke="#a391e4" stroke-linejoin="round" points="260,194 470,299 260,404 50,299"/></g><g class="l3"><polygon fill="#20427f" points="50,239 260,344 260,357 50,252"/><polygon fill="#2a56a6" points="470,239 260,344 260,357 470,252"/><polygon fill="#3b78e7" stroke="#7fa7ef" stroke-linejoin="round" points="260,134 470,239 260,344 50,239"/></g><g class="l2"><polygon fill="#356c87" points="50,179 260,284 260,297 50,192"/><polygon fill="#468eb1" points="470,179 260,284 260,297 470,192"/><polygon fill="#62c6f6" stroke="#98d9f9" stroke-linejoin="round" points="260,74 470,179 260,284 50,179"/></g><g class="l1"><polygon fill="#878683" points="50,119 260,224 260,237 50,132"/><polygon fill="#b1b0ac" points="470,119 260,224 260,237 470,132"/><polygon fill="#f6f5ef" stroke="#f9f8f4" stroke-linejoin="round" points="260,14 470,119 260,224 50,119"/></g></svg>
+      <div>
+        <p class="two">Inside Underlay. <span>Everything involved, from your desktop down to macOS.</span></p>
+        <ul class="parts">
+          <li style="--c:#f6f5ef"><b>Your desktop</b><span class="mono">yours</span><span>Hyprland, Plasma, GNOME or whatever you set up.</span></li>
+          <li style="--c:#62c6f6"><b>Your Linux</b><span class="mono">unmodified packages</span><span>Arch Linux, Fedora, Ubuntu or Debian, from the distribution's own servers.</span></li>
+          <li style="--c:#3b78e7"><b>underlayd</b><span class="mono">Rust, libkrun, virtio</span><span>Runs the virtual machine and its devices.</span></li>
+          <li style="--c:#7257d6"><b>The app</b><span class="mono">Swift, Metal</span><span>Puts Linux on the display and sends it your keys and touches.</span></li>
+          <li style="--c:#4a4a43"><b>macOS</b><span class="mono">drivers, GPU, power</span><span>Runs underneath and manages the hardware.</span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section class="row">
+    <div class="panel pad get">
+      <div>
+        <p class="two">Underlay is free and open source. <span>For Macs with Apple silicon running macOS 26 or later.</span></p>
+      </div>
+      <div class="buttons">
+        <a class="pill light" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg">Download Underlay</a>
+        <a class="pill" href="https://github.com/seg6/underlay">Source</a>
+      </div>
+      <p class="mono first"><strong>Upgrading an Arch machine?</strong> Older EFI installations need their original app. Keep that version and back up your files before upgrading. <a href="https://github.com/seg6/underlay/blob/main/docs/releases/0.3.0.md">Release notes →</a></p>
+    </div>
+  </section>
+</main>
+
+<footer class="mono">
+  <span class="word"><img src="media/icon.png" alt="">Underlay</span>
+  <hr>
+  <a href="https://github.com/seg6/underlay/releases">Releases</a>
+  <a href="https://github.com/seg6/underlay/tree/main/docs">Docs</a>
+  <a href="https://github.com/seg6/underlay">GitHub</a>
+  <a href="https://ko-fi.com/seg6_">Ko-fi</a>
+  <a href="media/credits.txt">Credits</a>
+  <span>GPL-3.0</span>
+</footer>
+
+<dialog aria-label="Underlay screenshot">
+  <button type="button" aria-label="Close">×</button>
+  <img alt="">
+</dialog>
 </body>
 </html>
