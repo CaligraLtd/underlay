@@ -87,11 +87,9 @@ final class KeyTap {
         // In the background the app takes one chord, Ctrl-Opt-Cmd-H, which
         // brings it back; every other key stays with macOS.
         if !NSApp.isActive {
-            guard type == .keyDown, let e = NSEvent(cgEvent: event), e.keyCode == 0x04,
-                  e.modifierFlags.isSuperset(of: [.control, .option, .command]) else {
+            guard type == .keyDown, let e = NSEvent(cgEvent: event), backgroundShortcut(e) else {
                 return Unmanaged.passUnretained(event)
             }
-            DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true) }
             return nil
         }
         guard let view = target(), let e = NSEvent(cgEvent: event) else {
@@ -107,6 +105,17 @@ final class KeyTap {
             view.input.flagsChanged(e)
         }
         return nil
+    }
+
+    // The tap consumes H before the registered hot key sees it. Run the
+    // same switch command outside the tap so it can restore hidden windows.
+    func backgroundShortcut(_ event: NSEvent) -> Bool {
+        guard event.keyCode == 0x04,
+              event.modifierFlags.isSuperset(of: [.control, .option, .command]) else { return false }
+        if !event.isARepeat {
+            DispatchQueue.main.async { [chord] in _ = chord(event) }
+        }
+        return true
     }
 
     /// NX_SYSDEFINED, which CGEventType has no case for.

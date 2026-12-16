@@ -4,6 +4,8 @@ import Testing
 
 @MainActor private final class SimulatedWindow: GuestSpaceWindow {
     var isOnActiveSpace: Bool
+    var isVisible = true
+    var occlusionState: NSWindow.OcclusionState = [.visible]
     var actions = [String]()
     let selected: () -> Void
 
@@ -43,4 +45,34 @@ import Testing
     let guest = SimulatedWindow(here: false) {}
     GuestSpace.restore([guest], focus: guest)
     #expect(guest.actions == ["out", "key"])
+}
+
+@Test @MainActor func inputWaitsForVisibleWindowOnCurrentSpace() {
+    let guest = SimulatedWindow(here: false) {}
+    #expect(!guest.presentedOnCurrentDesktop)
+    guest.occlusionState = []
+    GuestSpace.restore([guest], focus: guest)
+    #expect(guest.isOnActiveSpace)
+    #expect(!guest.presentedOnCurrentDesktop)
+    guest.occlusionState = [.visible]
+    #expect(guest.presentedOnCurrentDesktop)
+    guest.isVisible = false
+    #expect(!guest.presentedOnCurrentDesktop)
+}
+
+@Test @MainActor func backgroundSwitchRunsDesktopCommandOnce() async throws {
+    var keys = [UInt16]()
+    let tap = KeyTap(target: { nil }, chord: { keys.append($0.keyCode); return true })
+    func press(_ code: UInt16, repeating: Bool = false) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+            modifierFlags: [.control, .option, .command], timestamp: 0, windowNumber: 0,
+            context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: repeating, keyCode: code))
+    }
+    #expect(!tap.backgroundShortcut(try press(0x0C)))
+    #expect(tap.backgroundShortcut(try press(0x04)))
+    #expect(tap.backgroundShortcut(try press(0x04, repeating: true)))
+    await withCheckedContinuation { continuation in
+        DispatchQueue.main.async { continuation.resume() }
+    }
+    #expect(keys == [0x04])
 }

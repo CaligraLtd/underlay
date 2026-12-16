@@ -174,6 +174,8 @@ final class App: NSObject, NSApplicationDelegate {
     // Closing a guest window or suspending hides the desktop independently
     // of whether the library is open. App activation alone must not undo it.
     var parked = false
+    private var sessionActive = true
+    private var hostSleeping = false
     var guestVisible: Bool { !away && !parked && !sleep.paused }
     /// The guest is shutting down to be started again.
     var restarting = false
@@ -320,10 +322,20 @@ final class App: NSObject, NSApplicationDelegate {
             if note.object is ScreenWindow { self?.takePointer() }
             Gamepads.shared.focusChanged()
         }
+        NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
+                                               object: nil, queue: .main) { [weak self] note in
+            guard note.object is ScreenWindow else { return }
+            self?.reconcileInput()
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,
+                                                          object: nil, queue: .main) { [weak self] _ in
+            self?.reconcileInput()
+        }
         // The guest's counter stopped while the Mac slept; its agent sets
         // the clock again.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
+            self?.hostSleeping = false
             self?.sleep.macWoke()
             Gamepads.shared.sleeping = false
             CameraSharing.shared.sleeping = false
@@ -339,6 +351,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
+            self?.sessionActive = false
             Gamepads.shared.sessionActive = false
             CameraSharing.shared.sessionActive = false
             self?.windows.values.forEach { $0.view.input.releaseAll() }
@@ -346,11 +359,13 @@ final class App: NSObject, NSApplicationDelegate {
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
+            self?.sessionActive = true
             Gamepads.shared.sessionActive = true
             CameraSharing.shared.sessionActive = true
             self?.takePointer()
         }
         sleep.onWillSleep = { [weak self] in
+            self?.hostSleeping = true
             Gamepads.shared.sleeping = true
             CameraSharing.shared.sleeping = true
             self?.windows.values.forEach { $0.view.input.releaseAll() }
@@ -369,10 +384,8 @@ final class App: NSObject, NSApplicationDelegate {
         prefs.start()
         Focus.shared.has = { [weak self] in NSApp.isActive && self?.guestVisible == true }
         Gamepads.shared.hasFocus = { [weak self] in
-            guard let self, !self.options.background, self.guestVisible, !self.stopping, !self.restarting,
-                  NSApp.isActive, !NSApp.isHidden, NSApp.modalWindow == nil,
-                  let screen = NSApp.keyWindow as? ScreenWindow else { return false }
-            return screen.isKeyWindow && screen.isVisible && screen.attachedSheet == nil
+            guard let self, !self.options.background, !self.stopping, !self.restarting else { return false }
+            return self.inputWindow != nil
         }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Focus.shared.check() }
         awake.start()
@@ -871,12 +884,29 @@ final class App: NSObject, NSApplicationDelegate {
         clipboardQueue.async { frames.forEach(control.send) }
     }
 
+    private var inputWindow: ScreenWindow? {
+        guard guestVisible, sessionActive, !hostSleeping, !changingPresentation,
+              NSApp.isActive, !NSApp.isHidden, NSApp.modalWindow == nil,
+              let window = NSApp.keyWindow as? ScreenWindow, window.attachedSheet == nil,
+              window.presentedOnCurrentDesktop else { return nil }
+        return window
+    }
+
+    private func reconcileInput() {
+        if inputWindow == nil {
+            if capture.on { windows.values.forEach { $0.view.input.releaseAll() } }
+            releasePointer()
+        } else {
+            takePointer()
+        }
+        Gamepads.shared.focusChanged()
+    }
+
     func takePointer() {
         // Not while the settings show: the pointer is macOS's then, whatever
         // else (a change of screens, the menu bar coming back) asks.
-        guard !changingPresentation, !options.windowed, !options.background, guestVisible, !capture.on, edgeBar == nil,
-              NSApp.isActive, !NSApp.isHidden, NSApp.modalWindow == nil,
-              let w = NSApp.keyWindow as? ScreenWindow, let screen = w.screen else { return }
+        guard !options.windowed, !options.background, !capture.on, edgeBar == nil,
+              let screen = inputWindow?.screen else { return }
         capture.begin(park: globalPoint(parkingPlace(on: screen)))
         guard capture.on else { return }
         windows.values.forEach { $0.view.overlay.show(true); $0.view.refreshCursor() }
@@ -1020,8 +1050,8 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func switchDesktop() {
-        let beside = mixed && !NSApp.isHidden && !windows.isEmpty
-        if guestVisible, NSApp.isActive || beside {
+        let showing = windows.values.contains { $0.presentedOnCurrentDesktop }
+        if guestVisible, showing, !NSApp.isHidden, NSApp.isActive || mixed {
             hideEscape()
             NSApp.hide(nil)
         } else {
@@ -1173,7 +1203,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func startKeyTap() {
-        let tap = KeyTap(target: { NSApp.keyWindow.flatMap { ($0 as? ScreenWindow)?.view } },
+        let tap = KeyTap(target: { [weak self] in self?.inputWindow?.view },
                          chord: { [weak self] in self?.chord($0) == true })
         keyTap = tap
         tap.refresh()
