@@ -289,6 +289,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
                                                object: nil, queue: .main) { [weak self] _ in
+            Gamepads.shared.focusChanged()
             self?.windows.values.forEach { $0.view.input.releaseAll() }
             self?.hideEscape()
             self?.hideEdgeBar()
@@ -299,12 +300,14 @@ final class App: NSObject, NSApplicationDelegate {
                                                object: nil, queue: .main) { [weak self] _ in
             Touch.shared.refreshEnrollment()
             self?.cameBack()
+            Gamepads.shared.focusChanged()
         }
         // A sheet or alert keeps the app active but needs the Mac
         // pointer. Let a switch between two scanouts settle first.
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification,
                                                object: nil, queue: .main) { [weak self] note in
             guard note.object is ScreenWindow else { return }
+            Gamepads.shared.focusChanged()
             DispatchQueue.main.async {
                 if !(NSApp.keyWindow is ScreenWindow) { self?.releasePointer() }
             }
@@ -312,6 +315,7 @@ final class App: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification,
                                                object: nil, queue: .main) { [weak self] note in
             if note.object is ScreenWindow { self?.takePointer() }
+            Gamepads.shared.focusChanged()
         }
         // The guest's counter stopped while the Mac slept; its agent sets
         // the clock again.
@@ -319,6 +323,7 @@ final class App: NSObject, NSApplicationDelegate {
                                                           object: nil, queue: .main) { [weak self] _ in
             self?.sleep.manual = false
             self?.control.send(Proto.wake())
+            Gamepads.shared.sleeping = false
             self?.releasePointer()
             self?.capture.trackpad?.connect()
             self?.keyTap?.refresh()
@@ -331,26 +336,38 @@ final class App: NSObject, NSApplicationDelegate {
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
+            Gamepads.shared.sessionActive = false
             CameraSharing.shared.disable()
             self?.windows.values.forEach { $0.view.input.releaseAll() }
             self?.releasePointer()
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
+            Gamepads.shared.sessionActive = true
             self?.takePointer()
         }
         sleep.onWillSleep = { [weak self] in
+            Gamepads.shared.sleeping = true
             CameraSharing.shared.disable()
             self?.windows.values.forEach { $0.view.input.releaseAll() }
             self?.releasePointer()
             self?.control.send(Proto.sleep())
         }
-        sleep.onNoSleep = { [weak self] in self?.control.send(Proto.wake()) }
+        sleep.onNoSleep = { [weak self] in
+            self?.control.send(Proto.wake())
+            Gamepads.shared.sleeping = false
+        }
         sleep.guestInFront = { [weak self] in NSApp.isActive && self?.away == false }
         sleep.start()
         power.start()
         prefs.start()
         Focus.shared.has = { [weak self] in NSApp.isActive && self?.away == false }
+        Gamepads.shared.hasFocus = { [weak self] in
+            guard let self, !self.options.background, !self.away, !self.stopping, !self.restarting, !self.sleep.manual,
+                  NSApp.isActive, !NSApp.isHidden, NSApp.modalWindow == nil,
+                  let screen = NSApp.keyWindow as? ScreenWindow else { return false }
+            return screen.isKeyWindow && screen.isVisible && screen.attachedSheet == nil
+        }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Focus.shared.check() }
         awake.start()
         if !options.background { startKeyTap() }
@@ -521,6 +538,7 @@ final class App: NSObject, NSApplicationDelegate {
         LiveShares.current = nil
         library?.model.settings?.liveShares = nil
         Bridge.current = nil
+        Gamepads.shared.end()
         control?.invalidate()
         execSocket = nil
         agentUp = false
@@ -1027,6 +1045,7 @@ final class App: NSObject, NSApplicationDelegate {
         keepPicture()
         CameraSharing.shared.detach()
         stopping = true
+        Gamepads.shared.focusChanged()
         restarting = false
         requestPowerOff()
     }

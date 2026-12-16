@@ -260,6 +260,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             settingsFromLinux = NSApp.isActive && !NSApp.isHidden
             keepPicture()
             away = true
+            Gamepads.shared.focusChanged()
             windows.values.forEach { $0.view.input.releaseAll() }
             releasePointer()
             if settingsFromLinux { clipboard.leaving() }
@@ -392,6 +393,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         }
         windows.values.forEach { $0.makeFirstResponder($0.view) }
         takePointer()
+        Gamepads.shared.focusChanged()
         sendClipboard()
     }
 
@@ -402,6 +404,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         NSLog("Underlay: suspending the guest")
         CameraSharing.shared.disable()
         sleep.manual = true
+        Gamepads.shared.focusChanged()
         control?.send(Proto.sleep())
         hideEscape()
         if !away { NSApp.hide(nil) }
@@ -414,6 +417,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         NSLog("Underlay: restarting the guest")
         CameraSharing.shared.disable()
         restarting = true
+        Gamepads.shared.focusChanged()
         sleep.manual = false
         hideEscape()
         requestPowerOff()
