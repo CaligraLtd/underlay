@@ -23,3 +23,17 @@ patch series applied. In `src/kosmickrisp/vulkan/kk_shader.c`, insert
 diagnostic and eight command buffers rejected at `vkEndCommandBuffer`.
 The test never submits the failed recordings. Discard the injected change,
 rebuild and rerun the normal pixel test before using that build again.
+
+## Push descriptors across internal transfers
+
+Patch 0013 adapts [Steamac's fix](https://github.com/fxgl/steamac/blob/82976cf1ccc9bc8444e8c585bbbd5fc8dadd029c/host/kosmickrisp/patches/0122-kk-isolate-meta-push-descriptors.patch).
+Use the matching [Steamac source archive](https://github.com/fxgl/steamac/archive/82976cf1ccc9bc8444e8c585bbbd5fc8dadd029c.tar.gz)
+for its Vulkan pixel test. Extract the archive and run
+`tests/mesa/meta.sh /path/to/extracted-steamac [mesa-build]`. The script
+checks the three inputs by SHA-256 before compiling and runs offline. It
+removes the harness's unrelated requirement for geometry shaders.
+
+A red blit or 4× resolve must preserve the application's green texture
+whether the push is pending or already uploaded. The shader adds blue,
+so expect cyan on a red background in all four cases. A magenta triangle
+means the internal transfer replaced the application's texture.

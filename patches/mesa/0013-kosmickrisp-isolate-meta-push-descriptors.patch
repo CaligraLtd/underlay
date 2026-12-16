@@ -1,0 +1,152 @@
+From: steamac <steamac@local>
+Subject: [PATCH] kk: isolate set zero during internal blits and resolves
+Base: mesa-26.3.1 (fec8830)
+
+Adapted from fxgl/steamac 82976cf1ccc9bc8444e8c585bbbd5fc8dadd029c,
+host/kosmickrisp/patches/0122-kk-isolate-meta-push-descriptors.patch.
+Rebased for Underlay without the unrelated command recording, indirect
+sets and meta depth changes.
+
+Give internal transfers private push storage. Saving the old pointer alone
+let a blit overwrite the application's descriptors, even when the draw
+had not yet uploaded them. Preserve the address, size and upload status.
+
+MIT License
+
+Copyright 2026 FX GAMES FZ LLC
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_meta.c b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+--- a/src/kosmickrisp/vulkan/kk_cmd_meta.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_meta.c
+@@ -85,13 +85,14 @@
+    struct kk_push_descriptor_set *push_desc0;
+    struct kk_addr_range vb0;
+    struct kk_buffer_address desc0_set_addr;
+-   bool has_push_desc0;
++   bool push0_dirty;
+    uint8_t push[KK_MAX_PUSH_SIZE];
+ };
+ 
+ static void
+ kk_meta_begin(struct kk_cmd_buffer *cmd, struct kk_meta_save *save,
+-              VkPipelineBindPoint bind_point, const char *debug_label)
++              VkPipelineBindPoint bind_point, const char *debug_label,
++              struct kk_push_descriptor_set *scratch)
+ {
+    struct kk_descriptor_state *desc = kk_get_descriptors_state(cmd, bind_point);
+ 
+@@ -125,10 +126,20 @@
+    save->vb0 = cmd->state.gfx.vb.addr_range[0];
+ 
+    save->desc0 = desc->sets[0];
+-   save->has_push_desc0 = desc->push[0];
+-   if (save->has_push_desc0)
+-      save->push_desc0 = desc->push[0];
++   save->push_desc0 = desc->push[0];
++   save->desc0_set_addr = (struct kk_buffer_address){
++      .base_addr = desc->root.sets[0],
++      .size = desc->set_sizes[0],
++   };
++   save->push0_dirty = desc->push_dirty & BITFIELD_BIT(0);
++   desc->push_dirty &= ~BITFIELD_BIT(0);
+ 
++   /* Blit and resolve push their own sampler/images into set zero. Saving
++    * the pointer alone aliases the application's mutable descriptor bytes.
++    * The scratch lives through this operation; draws upload it as usual. */
++   if (scratch)
++      desc->push[0] = scratch;
++
+    static_assert(sizeof(save->push) == sizeof(desc->root.push),
+                  "Size mismatch for push in meta_save");
+    memcpy(save->push, desc->root.push, sizeof(save->push));
+@@ -152,15 +163,13 @@
+       kk_CmdEndDebugUtilsLabelEXT(kk_cmd_buffer_to_handle(cmd));
+    }
+ 
+-   if (save->desc0) {
+-      desc->sets[0] = save->desc0;
+-      desc->root.sets[0] = save->desc0->addr;
+-      desc->set_sizes[0] = save->desc0->size;
+-      desc->push_dirty &= ~BITFIELD_BIT(0);
+-   } else if (save->has_push_desc0) {
+-      desc->push[0] = save->push_desc0;
++   desc->sets[0] = save->desc0;
++   desc->push[0] = save->push_desc0;
++   desc->root.sets[0] = save->desc0_set_addr.base_addr;
++   desc->set_sizes[0] = save->desc0_set_addr.size;
++   desc->push_dirty &= ~BITFIELD_BIT(0);
++   if (save->push0_dirty)
+       desc->push_dirty |= BITFIELD_BIT(0);
+-   }
+ 
+    if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS) {
+       /* Restore the dynamic state */
+@@ -210,7 +219,7 @@
+ 
+    struct kk_meta_save save;
+    kk_meta_begin(cmd, &save, VK_PIPELINE_BIND_POINT_COMPUTE,
+-                 "meta:vkCmdFillMemoryKHR");
++                 "meta:vkCmdFillMemoryKHR", NULL);
+    vk_meta_fill_memory(&cmd->vk, &dev->meta, dstRange, dstFlags, data);
+    kk_meta_end(cmd, &save, VK_PIPELINE_BIND_POINT_COMPUTE);
+ }
+@@ -226,7 +235,7 @@
+ 
+    struct kk_meta_save save;
+    kk_meta_begin(cmd, &save, VK_PIPELINE_BIND_POINT_COMPUTE,
+-                 "meta:vkCmdUpdateMemoryKHR");
++                 "meta:vkCmdUpdateMemoryKHR", NULL);
+    vk_meta_update_memory(&cmd->vk, &dev->meta, pDstRange, dstFlags, dataSize,
+                          pData);
+    kk_meta_end(cmd, &save, VK_PIPELINE_BIND_POINT_COMPUTE);
+@@ -241,7 +250,7 @@
+ 
+    struct kk_meta_save save;
+    kk_meta_begin(cmd, &save, VK_PIPELINE_BIND_POINT_GRAPHICS,
+-                 "meta:vkCmdBlitImage2");
++                 "meta:vkCmdBlitImage2", &(struct kk_push_descriptor_set){0});
+    vk_meta_blit_image2(&cmd->vk, &dev->meta, pBlitImageInfo);
+    kk_meta_end(cmd, &save, VK_PIPELINE_BIND_POINT_GRAPHICS);
+ }
+@@ -255,7 +264,7 @@
+ 
+    struct kk_meta_save save;
+    kk_meta_begin(cmd, &save, VK_PIPELINE_BIND_POINT_GRAPHICS,
+-                 "meta:vkCmdResolveImage2");
++                 "meta:vkCmdResolveImage2", &(struct kk_push_descriptor_set){0});
+    vk_meta_resolve_image2(&cmd->vk, &dev->meta, pResolveImageInfo);
+    kk_meta_end(cmd, &save, VK_PIPELINE_BIND_POINT_GRAPHICS);
+ }
+@@ -301,7 +310,7 @@
+ 
+    struct kk_meta_save save;
+    kk_meta_begin(cmd, &save, VK_PIPELINE_BIND_POINT_GRAPHICS,
+-                 "meta:vkCmdClearAttachments");
++                 "meta:vkCmdClearAttachments", NULL);
+    cmd->state.cond_render = cond_render;
+    vk_meta_clear_attachments(&cmd->vk, &dev->meta, &render_info,
+                              attachmentCount, pAttachments, rectCount, pRects);
+@@ -324,7 +333,7 @@
+ 
+    struct kk_meta_save save;
+    kk_meta_begin(cmd, &save, VK_PIPELINE_BIND_POINT_GRAPHICS,
+-                 "meta:resolve_rendering");
++                 "meta:resolve_rendering", &(struct kk_push_descriptor_set){0});
+    vk_meta_resolve_rendering(&cmd->vk, &dev->meta, pRenderingInfo);
+    kk_meta_end(cmd, &save, VK_PIPELINE_BIND_POINT_GRAPHICS);
+ }
