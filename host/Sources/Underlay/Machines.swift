@@ -58,6 +58,9 @@ struct Machine: Codable, Equatable, Identifiable {
     /// The Mesa the system draws with, as its agent last said ("none"
     /// without a Venus driver); nil until it has.
     var mesa: String?
+    /// Primary guest user's UID:GID for virtiofs `--share-owner` (for example,
+    /// systemd-homed accounts in 60001..60513); nil uses underlayd's 1000:1000 default.
+    var shareOwner: String?
 
     /// The oldest Mesa known to draw right here, Debian 13's from its
     /// backports: its own 25.0 leaves Plasma's compositor drawing nothing

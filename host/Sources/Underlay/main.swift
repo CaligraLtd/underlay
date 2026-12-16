@@ -547,6 +547,7 @@ final class App: NSObject, NSApplicationDelegate {
         bootControl.serve(peer: pid, onOpen: { [weak self] in
             guard Bridge.current === bootControl, self?.stopping == false, self?.restarting == false else { return }
             self?.agentUp = true
+            if let sock = self?.execSocket { ShareOwner.probe(execSocket: sock) }
             self?.sendNotches()
             self?.power.resend()
             self?.prefs.resend()
@@ -565,6 +566,9 @@ final class App: NSObject, NSApplicationDelegate {
             if kind == Proto.Kind.bridge.rawValue { Bridge.receive(payload, from: bootControl) }
         }) {}
         Bridge.send = { [weak bootControl] data in bootControl?.send(data) }
+        Bridge.onReady = { [weak self] in
+            if let sock = self?.execSocket { ShareOwner.probe(execSocket: sock) }
+        }
         connectShares()
     }
 

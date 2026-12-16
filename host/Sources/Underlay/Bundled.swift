@@ -237,6 +237,9 @@ enum Bundled {
             }
         }
         // The Mac's folders the settings share, for /mnt/mac in the guest.
+        if let owner = machine.shareOwner, !owner.isEmpty {
+            args += ["--share-owner", owner]
+        }
         args += ["--live-shares"] + Config.shareArguments
         // Beside the network's socket, in the app's own folder: where the
         // `underlay` command finds the machine, and gvproxy's API.

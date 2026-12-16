@@ -16,6 +16,7 @@ enum Bridge {
     // A replacement agent can answer on the same VM control socket.
     private(set) static var agentConnection: UInt64 = 0
     static var setupReply: (([String]) -> Void)?
+    static var onReady: (() -> Void)?
 
     static func post(_ topic: String, _ fields: [String]) {
         var p = Data([UInt8(topic.utf8.count)])
@@ -51,6 +52,7 @@ enum Bridge {
                 Focus.shared.resend()
                 Media.shared.resend()
                 Touch.shared.resend()
+                onReady?()
             case "disk": DiskLock.shared.asked(fields, from: control)
             case "touch": Touch.shared.ask(fields)
             case "touch-cancel": Touch.shared.cancel(fields.first ?? "")
