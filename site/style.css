@@ -57,9 +57,6 @@ img, video { max-width: 100%; display: block; }
 .app li { counter-increment: s; color: var(--quiet); font-size: 15.5px; max-width: 30ch; }
 .app li::before { content: counter(s); display: block; font: 12.5px var(--mono); color: var(--faint); margin-bottom: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
 .app li b { display: block; color: var(--ink); font-weight: 500; }
-.shot { display: grid; place-items: center; padding: clamp(20px, 4vw, 56px); background: #151513; }
-.shot img { width: min(100%, 620px); filter: drop-shadow(0 30px 50px rgba(0, 0, 0, .6)); }
-
 /* The numbers that are true of it. */
 .facts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 34px 28px; margin-top: clamp(30px, 5vw, 64px); }
 .facts div { font-size: 15.5px; color: var(--quiet); max-width: 30ch; }
@@ -135,8 +132,8 @@ footer a:hover { color: var(--ink); }
     --ink: #15150f; --quiet: #66655e; --faint: #726f68; --blue: #0b7fc0;
     --hover: #dcdad0; --top: #000; --strike: #c4c2b8;
   }
-  /* The layer drawing and the screenshot are made for a dark ground. */
-  .inside, .shot {
+  /* The layer drawing uses a dark background. */
+  .inside {
     --panel: #1a1a17; --raise: #24241f; --line: #2c2c27;
     --ink: #f3f2ec; --quiet: #aaa99e; --faint: #97958d; --blue: #35b4f0;
     background: #1a1a17; color: var(--ink);
@@ -144,18 +141,19 @@ footer a:hover { color: var(--ink); }
 }
 
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.shot { align-content: center; gap: 25px; padding: clamp(20px, 3.2vw, 52px); }
-.shot > a { display: block; position: relative; cursor: zoom-in; min-width: 0; }
-.shot img { height: auto; border-radius: 12px; }
+.shot { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; align-content: center; gap: 25px; padding: clamp(20px, 3.2vw, 52px); }
+.shot > a { position: relative; cursor: zoom-in; width: min(100%, 840px); }
+.shot picture { display: block; }
+.shot img { width: 100%; height: auto; border-radius: 12px; box-shadow: 0 12px 32px #0002, 0 0 0 1px #8882; }
 .shot > a::after {
   content: "↗"; display: grid; place-items: center; color: white; font-size: 15px;
   position: absolute; bottom: 8px; right: 8px; width: 28px; height: 28px;
   border-radius: 50%; background: #111b;
 }
 .tabs { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
-.tabs a { padding: 8px 11px; border-radius: 18px; color: #b7b7ae; }
-.tabs a:hover { color: #fff; }
-.tabs a[aria-current] { color: white; background: #ffffff19; }
+.tabs a { padding: 8px 11px; border-radius: 18px; color: var(--quiet); }
+.tabs a:hover { color: var(--ink); }
+.tabs a[aria-current] { color: var(--ink); background: var(--hover); }
 .hint { margin: 32px 0 0; }
 .get .first a { color: var(--blue); }
 .get .first strong { color: var(--ink); font-weight: 500; }

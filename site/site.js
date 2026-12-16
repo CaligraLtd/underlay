@@ -42,24 +42,43 @@ function plainClick(event) {
   return !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
 }
 
+const appearance = matchMedia('(prefers-color-scheme: light)');
+const screenshots = document.querySelectorAll('.shot > a');
+let enlarged;
+
+function updateImages() {
+  for (const link of [...screenshots, ...tabs]) {
+    const file = link.querySelector('img')?.src ?? link.dataset.original ?? link.href;
+    link.dataset.original = file;
+    link.href = appearance.matches ? file.replace('.webp', '-light.webp') : file;
+  }
+  if (enlarged) large.src = enlarged.href;
+}
+appearance.addEventListener('change', updateImages);
+updateImages();
+
 tabs.forEach(link => link.addEventListener('click', event => {
   if (!plainClick(event)) return;
   event.preventDefault();
   tabs.forEach(tab => tab.removeAttribute('aria-current'));
   link.setAttribute('aria-current', 'true');
-  gallery.href = link.href;
   const shot = gallery.querySelector('img');
-  shot.src = link.href;
+  const file = link.dataset.original;
+  gallery.querySelector('source').srcset = file.replace('.webp', '-light.webp');
+  shot.src = file;
   shot.alt = link.dataset.alt;
+  gallery.href = link.href;
 }));
 
-document.querySelectorAll('.shot > a').forEach(link => link.addEventListener('click', event => {
+screenshots.forEach(link => link.addEventListener('click', event => {
   if (!plainClick(event) || !viewer.showModal) return;
   event.preventDefault();
+  enlarged = link;
   large.src = link.href;
   large.alt = link.querySelector('img').alt;
   viewer.showModal();
 }));
+viewer.addEventListener('close', () => { enlarged = null; });
 viewer.addEventListener('click', event => {
   if (event.target !== large) viewer.close();
 });
