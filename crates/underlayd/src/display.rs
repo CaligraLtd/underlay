@@ -30,7 +30,7 @@ use std::ptr::NonNull;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use underlay_proto::DisplayState;
-use underlay_proto::display::RING;
+use underlay_proto::display::{CURSOR_MAX, RING};
 
 const REPLUG_GAP: Duration = Duration::from_millis(300);
 
@@ -247,7 +247,42 @@ fn stale(held: u64, last: u64, history: &VecDeque<(u64, Region)>, full: Region, 
 /// to date.
 const DAMAGE_HISTORY: usize = 2 * RING;
 
+// Some compositors submit the entire cursor plane on every move.
+// Cache only a successfully delivered shape, scoped to this surface ring.
+// Position travels separately and is always sent, including after a retry.
+#[derive(Default)]
+struct CursorShape {
+    geometry: Option<[u32; 4]>,
+    pixels: Vec<u8>,
+}
+
+impl CursorShape {
+    fn send(
+        &mut self,
+        image: Option<(u32, u32, u32, u32, &[u8])>,
+        deliver: impl FnOnce() -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let Some((w, h, x, y, pixels)) = image else {
+            self.geometry = None;
+            return deliver();
+        };
+        let geometry = [w, h, x, y];
+        if self.geometry == Some(geometry) && self.pixels == pixels {
+            return Ok(());
+        }
+        self.geometry = None;
+        deliver()?;
+        if w as usize <= CURSOR_MAX && h as usize <= CURSOR_MAX {
+            self.pixels.clear();
+            self.pixels.extend_from_slice(pixels);
+            self.geometry = Some(geometry);
+        }
+        Ok(())
+    }
+}
+
 struct Scanout {
+    cursor: CursorShape,
     width: u32,
     height: u32,
     generation: u32,
@@ -452,6 +487,7 @@ impl Display {
             self.scanouts.resize_with(id as usize + 1, || None);
         }
         self.scanouts[id as usize] = Some(Scanout {
+            cursor: CursorShape::default(),
             width,
             height,
             generation,
@@ -635,7 +671,7 @@ impl Display {
             Some(c) => {
                 let len = c.width as usize * c.height as usize * 4;
                 // SAFETY: libkrun passes `height` rows of `width` 4-byte pixels.
-                let pixels = unsafe { std::slice::from_raw_parts(c.pixels, len) }.to_vec();
+                let pixels = unsafe { std::slice::from_raw_parts(c.pixels, len) };
                 match c.format {
                     // The guest's cursor plane takes only ARGB, but a dumb
                     // buffer under it is a resource created as XRGB: its
@@ -657,8 +693,12 @@ impl Display {
                 Some((c.width, c.height, c.hot_x, c.hot_y, pixels))
             }
         };
-        let image = image.as_ref().map(|(w, h, x, y, p)| (*w, *h, *x, *y, p.as_slice()));
-        if let Err(e) = sink.cursor(id, image) {
+        let deliver = || sink.cursor(id, image);
+        let sent = match self.scanouts.get_mut(id as usize) {
+            Some(Some(s)) => s.cursor.send(image, deliver),
+            _ => deliver(),
+        };
+        if let Err(e) = sent {
             log::warn!("{e:#}");
         }
         if let Some(c) = cursor {
@@ -946,6 +986,25 @@ unsafe extern "C" fn move_cursor(instance: *mut c_void, id: u32, x: u32, y: u32)
     // SAFETY: as in `display`.
     unsafe { display(instance) }.move_cursor(id, x, y);
     0
+}
+
+#[test]
+fn cursor_shape_tracks_pixels_hotspot_visibility_and_delivery() {
+    let mut shape = CursorShape::default();
+    let mut sent = 0;
+    let mut deliver = || {
+        sent += 1;
+        Ok(())
+    };
+    let a = Some((2, 1, 0, 0, &[1u8; 8][..]));
+    let b = Some((2, 1, 1, 0, &[1u8; 8][..]));
+    let c = Some((2, 1, 1, 0, &[2u8; 8][..]));
+    for image in [a, a, b, c, None, c, c] {
+        shape.send(image, &mut deliver).unwrap();
+    }
+    assert!(shape.send(a, || anyhow::bail!("busy")).is_err());
+    shape.send(a, &mut deliver).unwrap();
+    assert_eq!(sent, 6);
 }
 
 #[cfg(test)]

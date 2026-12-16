@@ -108,6 +108,7 @@ def report(path):
         idle_frames=sum(r[0] == "frame" for r in idle) if "idle" in marks else None,
         pointer_unchanged=sum(r[0] == "frame" and r[10] * r[11] == 0 for r in moves),
         pointer_full=sum(r[0] == "frame" and r[10] * r[11] == pixels for r in moves),
+        pointer_shapes=sum(r[0] == "shape" for r in moves),
         pointer_moves=sum(r[0] == "move" for r in moves),
         pointer_frames=sum(r[0] == "frame" for r in moves),
     )
