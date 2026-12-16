@@ -6,9 +6,9 @@ applied to the base listed below.
 
 | Project | Base | Patches | Applied by |
 |---|---|---|---|
-| [libkrun](#libkrun) | `stable-1.19.x` at `9624b41` (v1.19.8) | 25 | `vendor/build.sh`, with `git am` |
-| [virglrenderer](#virglrenderer) | `main` at `b3a13ac` | 2 | `vendor/build.sh`, with `git am` |
-| [Mesa](#mesa-kosmickrisp) | `mesa-26.3.1` | 10 | `vendor/build.sh`, with `git apply` |
+| [libkrun](#libkrun) | `stable-1.19.x` at `9624b41` (v1.19.8) | 26 | `vendor/build.sh`, with `git am` |
+| [virglrenderer](#virglrenderer) | `main` at `b3a13ac` | 3 | `vendor/build.sh`, with `git am` |
+| [Mesa](#mesa-kosmickrisp) | `mesa-26.3.1` | 13 | `vendor/build.sh`, with `git apply` |
 | [Linux](#linux-kernel) | Arch Linux ARM's `linux-aarch64` 7.3.8 | 7 | `guest/kernel/PKGBUILD` |
 
 ## libkrun
@@ -80,6 +80,7 @@ guest, then repeats after block replacement.
 |---|---|
 | `0010` Power button | The shutdown button sends `KEY_POWER` and not `KEY_RESTART`, so a guest that is asked to shut down powers off. |
 | `0017` Cacheable shares | Adds `krun_set_virtiofs_simplified_owner`. A simplified share's files have one fixed owner, which allows the guest to cache attributes for a second and to keep cached pages of unchanged files. |
+| `0029` GPU test build | Removes the obsolete `DisplayBackendConfig` import so the VMM tests compile with the same GPU features as Underlay. Runtime behaviour is unchanged. |
 
 ### Renderer flags
 
@@ -102,6 +103,7 @@ Meson needs a Python installation that has `mako`.
 |---|---|
 | `0001` LINEAR dma-bufs on macOS | Emulates fd and dma-buf external memory and LINEAR-only DRM format modifiers on top of shared memory imported through `VK_EXT_external_memory_host`. See [design.md](design.md#vulkan-through-venus-and-kosmickrisp). |
 | `0002` Mappable memory stays device local | Upstream moves the first memory type to index 1 behind a device-local-only type 0, and takes `DEVICE_LOCAL` off it. On a Mac that leaves no memory that is both device local and host visible, so Zink falls back to type 0 for memory it maps, and the map fails. Firefox crashed on start. |
+| `0003` Preserve explicit row pitch | For KosmicKrisp, Venus forwards the producer’s single-plane linear dma-buf layout through image creation and memory queries. Other drivers retain the existing linear tiling translation. Pair with Mesa `0011`. |
 
 ## Mesa (KosmicKrisp)
 
@@ -117,6 +119,8 @@ Only KosmicKrisp is built:
 | Patch | Purpose |
 |---|---|
 | `0001` Linear colour attachments | Allows colour attachments on linear images and rejects input attachments on them instead. |
+| `0011` Padded linear images | Validates the row pitch from virglrenderer `0003` and uses it for the Metal texture, memory requirements and subresource layout. This prevents a 740-pixel Chromium window with 3,072-byte rows from being read as 2,960-byte rows. See the [row pitch tests](../tests/mesa/README.md). |
+| `0013` Preserve push descriptors | Gives internal blits and resolves private descriptor storage so the next draw still samples the application’s texture. The [pixel tests](../tests/mesa/README.md#push-descriptors-across-internal-transfers) cover pending and uploaded descriptors. Adapted from [Steamac 0122](https://github.com/fxgl/steamac/blob/82976cf1ccc9bc8444e8c585bbbd5fc8dadd029c/host/kosmickrisp/patches/0122-kk-isolate-meta-push-descriptors.patch). |
 
 ### Draw performance
 
@@ -136,6 +140,7 @@ Only KosmicKrisp is built:
 | `0009` Log render pipelines | Also logs each render pipeline with its state, so that a pipeline seen before costs a cache hit | 0.6 ms median, down from about 8 ms |
 | `0010` Pipeline completion | Publish one compilation result to all waiting command buffers and stop recording on failure | [Concurrent draw regression test](../tests/mesa/README.md) |
 | `0008` Compile counters | Exposes counts of pipelines compiled and draws that waited to the host process, for the app's frame statistics | — |
+| `0012` Translated shader cache | Reuses precompiled NIR and translated MSL in memory and on disk. Invalid entries are rebuilt. Adapted from [Steamac 0054, 0055 and 0076](https://github.com/fxgl/steamac/tree/82976cf1ccc9bc8444e8c585bbbd5fc8dadd029c/host/kosmickrisp/patches). | [Reuse, corruption and concurrency tests](../tests/mesa/cache.md) |
 
 The thread pool can be tuned with `MESA_KK_COMPILE_THREADS` and observed
 with `MESA_KK_COMPILE_LOG=1`. `MESA_KK_MSL_FIRST` selects a different

@@ -1,5 +1,33 @@
 # Peripherals
 
+## Gamepads
+
+Connect or pair the controller with macOS, then bring a Linux desktop
+window to the front. Underlay automatically forwards up to four controllers
+that macOS exposes through the GameController extended gamepad profile.
+Each appears in Linux as **Underlay Gamepad**. No USB handoff or Terminal
+command is needed.
+
+Switching to a Mac app or Underlay settings releases held buttons and
+centres the sticks in Linux. The virtual controllers stay connected. When
+you return to the Linux desktop, Underlay sends their current state.
+Unplugging a controller removes its virtual device and leaves the other
+players in their slots.
+
+Underlay forwards the D-pad, both sticks and their clicks, analogue
+triggers, shoulder and face buttons, and the menu, options and home
+buttons available through macOS. Rumble, motion sensors, touch surfaces
+and device-specific controls are unsupported.
+
+If no controller appears, check that the guest has an updated
+`underlay-agent` and that `/dev/uinput` exists. Check
+`journalctl -u underlay-agent` for device creation errors.
+With a cached Debian guest that includes Python 3, run
+`python3 tests/platform.py --gamepads --agent PATH_TO_LINUX_AGENT`
+to check virtual devices, buttons, axes, neutral reports and reconnects.
+The Swift tests use a controller snapshot. Physical controllers and games
+still need separate verification.
+
 ## USB device handoff (experimental)
 
 Start the machine with the updated host and guest agent. Open **Sharing** and
