@@ -1,0 +1,23 @@
+From 6fb37c02de18f3c160b3ccc8e7452001692644f7 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Wed, 16 Dec 2026 03:10:59 +0100
+Subject: [PATCH] vmm: remove stale DisplayBackendConfig test import
+
+VmResources takes an optional DisplayBackend. The test fixture initializes it to None and needs no backend import. Remove the obsolete GPU-only import so the signed VMM tests also build with blk,net,gpu,input,snd.
+---
+ src/vmm/src/resources.rs | 2 --
+ 1 file changed, 2 deletions(-)
+
+diff --git a/src/vmm/src/resources.rs b/src/vmm/src/resources.rs
+index 1417848..d6e63cc 100644
+--- a/src/vmm/src/resources.rs
++++ b/src/vmm/src/resources.rs
+@@ -401,8 +401,6 @@ impl VmResources {
+ 
+ #[cfg(test)]
+ mod tests {
+-    #[cfg(feature = "gpu")]
+-    use crate::resources::DisplayBackendConfig;
+     use crate::resources::VmResources;
+     use crate::vmm_config::kernel_cmdline::KernelCmdlineConfig;
+     use crate::vmm_config::machine_config::{CpuFeaturesTemplate, VmConfig, VmConfigError};
