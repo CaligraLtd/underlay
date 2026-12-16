@@ -33,6 +33,40 @@ const COLD: Duration = Duration::from_millis(4);
 /// of `underlay_proto::Stats`.
 static COMPILES: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
+/// Use the per-user Darwin cache outside the home directory, which the
+/// guest may have mounted. Isolated test copies keep their own cache.
+fn cache_dir(support: Option<PathBuf>) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    if let Some(dir) = support {
+        return dir.is_absolute().then(|| dir.join("Caches"));
+    }
+    let mut buffer = [0u8; libc::PATH_MAX as usize];
+    // SAFETY: confstr writes at most buffer.len() bytes, including NUL.
+    let len = unsafe { libc::confstr(libc::_CS_DARWIN_USER_CACHE_DIR, buffer.as_mut_ptr().cast(), buffer.len()) };
+    if len < 2 || len > buffer.len() {
+        return None;
+    }
+    let root = Path::new(std::ffi::OsStr::from_bytes(&buffer[..len - 1]));
+    root.is_absolute().then(|| root.join("io.github.seg6.underlay"))
+}
+
+/// Set before the first Vulkan device is created. The device cache still
+/// works when macOS cannot supply a disk directory.
+pub fn configure_cache() {
+    // SAFETY: underlayd is still single-threaded here.
+    unsafe {
+        if std::env::var_os("MESA_SHADER_CACHE_DIR").is_none() {
+            match cache_dir(std::env::var_os("UNDERLAY_SUPPORT").map(PathBuf::from)) {
+                Some(dir) => std::env::set_var("MESA_SHADER_CACHE_DIR", dir),
+                None => std::env::set_var("MESA_SHADER_CACHE_DISABLE", "true"),
+            }
+        }
+        if std::env::var_os("MESA_SHADER_CACHE_MAX_SIZE").is_none() {
+            std::env::set_var("MESA_SHADER_CACHE_MAX_SIZE", "256M");
+        }
+    }
+}
+
 /// Has KosmicKrisp count into `COMPILES`. Call while single-threaded,
 /// before the guest's GPU starts.
 pub fn count() {
@@ -298,6 +332,14 @@ fn pipeline(
 #[cfg(test)]
 mod tests {
     use super::options;
+
+    #[test]
+    fn private_cache_paths() {
+        let path = super::cache_dir(None).unwrap();
+        assert!(path.is_absolute() && path.ends_with("io.github.seg6.underlay"));
+        assert_eq!(super::cache_dir(Some("/tmp/test".into())).unwrap(), std::path::Path::new("/tmp/test/Caches"));
+        assert!(super::cache_dir(Some("relative".into())).is_none());
+    }
 
     #[test]
     fn names() {

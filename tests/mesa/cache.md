@@ -37,6 +37,12 @@ shader log and Metal warmup remain independent. Mesa honors
 live pipelines can still share shaders. Disk eviction targets the
 configured size and may temporarily exceed it.
 
+`underlayd` defaults to 256 MiB in the per-user Darwin cache under
+`io.github.seg6.underlay`. A test copy with an absolute
+`UNDERLAY_SUPPORT` path uses its own `Caches` subdirectory. An explicit
+Mesa directory or size takes precedence. If the private directory
+cannot be resolved, only the in-memory cache is used.
+
 The cache identity covers the driver build ID, envelope version, GPU
 family, MSL target, workarounds and forced robustness. Each entry binds
 its serialized metadata and payload to its disk key with BLAKE3. This
