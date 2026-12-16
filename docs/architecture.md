@@ -263,7 +263,9 @@ with its final step replaced: `systemd-suspend.service` runs
 `underlay-agent suspend`, which notifies the host and returns when the
 host reports the wake.
 
-- A suspend started in the guest puts the Mac to sleep.
+- Suspend in Linux or Underlay hides the desktop until Resume. macOS
+  stays awake. If the Mac sleeps in the meantime, waking it leaves Linux
+  suspended. The helper also exits if its agent connection closes.
 - A sleep started on the Mac is delayed for up to eight seconds while the
   agent asks logind to suspend, so that screen lockers run first.
 
@@ -523,9 +525,10 @@ reopens with just the selected distribution or image path. Account and
 disk credentials are collected after this handoff. The library shows disk
 preparation progress and then the live console until the requested
 session or login screen appears.
-See the [first-run review](first-run.md) for recovery and verification. Powering a
-machine off from the library returns to the library; powering it off from
-within Linux quits the app.
+See the [first-run review](first-run.md) for recovery and verification. Closing a
+window leaves Underlay in the menu bar and preserves the machine's state.
+Powering off from Linux, the menu bar or the library reopens the library.
+Quit and ⌃⌥⌘Q shut Linux down and exit Underlay.
 
 | Setting | Default |
 |---|---|

@@ -469,7 +469,7 @@ daemons listen to. Only the final step, which would write
 `underlay-agent suspend`, which tells the host that the guest is
 suspended and returns when the host reports the wake.
 
-- A suspend that starts in the guest makes the app put the Mac to sleep.
+- Suspend in Linux or Underlay waits for an explicit resume.
 - A sleep that starts on the Mac is held for up to eight seconds while
   the agent asks logind to suspend.
 
@@ -478,8 +478,8 @@ with `loginctl lock-sessions` when the Mac sleeps. The latter only
 reaches lockers that listen for that signal and does nothing for a
 suspend started in the guest.
 
-**Consequences.** The guest can put the Mac to sleep, at most twice a
-minute. A setting disables this.
+**Consequences.** Waking the Mac resumes only a session it suspended.
+Linux system services can still run while the desktop is suspended.
 
 **Reconsider if** the VMM learns to restore virtio devices after a real
 suspend.
@@ -488,29 +488,24 @@ suspend.
 
 **Context.** A desktop measures idleness by the input it receives, and
 the guest receives none while the user works in macOS. Plasma's defaults
-would lock the session after five minutes and suspend after fifteen, and
-a suspend in the guest puts the Mac to sleep.
+would lock the session after five minutes and suspend after fifteen.
 
 **Decision.**
 
-1. A suspend that the guest starts on its own puts the Mac to sleep only
-   while the guest has the screen and the keyboard. Otherwise the suspend
-   is ended immediately.
-2. While Linux does not have the input (the app is not in front, or its
+1. While Linux does not have the input (the app is not in front, or its
    screens are put away), the agent holds an idle inhibitor in each
    session, through `org.freedesktop.ScreenSaver` or GNOME's session
    manager, as a video player would. The desktop does not dim, lock or
    sleep for time spent in macOS, whichever desktop it is. The starting
    configurations of Plasma and GNOME also disable their idle timers.
-3. While the guest is in front and has drawn at least twenty frames per
+2. While the guest is in front and has drawn at least twenty frames per
    second for half a minute, the app keeps the Mac's display awake. This
    covers video playback in the guest, which is not input to the Mac.
 
 **Consequences.** An animation that never ends keeps the display on, as a
 video would. That is the cost of not inspecting each desktop's idle
 inhibitors. Users who want the guest's own timers can enable them in the
-desktop's settings; they then count only time spent in Linux. The first
-rule prevents them from affecting a Mac that is in use.
+desktop's settings; they then count only time spent in Linux.
 
 ---
 

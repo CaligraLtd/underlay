@@ -21,7 +21,6 @@ final class AppPreferences: ObservableObject {
     @Published var commandFailure: String?
     @Published var followTimeZone: Bool { didSet { d.set(followTimeZone, forKey: "followTimeZone"); onPrefs() } }
     @Published var followScrolling: Bool { didSet { d.set(followScrolling, forKey: "followScrolling"); onPrefs() } }
-    @Published var guestSleepsMac: Bool { didSet { d.set(guestSleepsMac, forKey: "guestSleepsMac") } }
     @Published var edgeBar: Bool { didSet { d.set(edgeBar, forKey: "edgeBar") } }
     @Published var hud: Bool { didSet { d.set(hud, forKey: "hud"); onHUD() } }
     @Published var startAtLogin: Bool { didSet { if startAtLogin != Config.startAtLogin { Config.startAtLogin = startAtLogin } } }
@@ -39,7 +38,6 @@ final class AppPreferences: ObservableObject {
         openOnMac = Config.openOnMac
         followTimeZone = flag("followTimeZone", true)
         followScrolling = flag("followScrolling", true)
-        guestSleepsMac = SleepWatch.guestSleepsMac
         hud = d.bool(forKey: "hud")
         edgeBar = flag("edgeBar", true)
         startAtLogin = Config.startAtLogin
@@ -201,7 +199,6 @@ struct GeneralTab: View {
             SettingsGroup("All machines") {
                 Toggle("Use the Mac’s time zone", isOn: $model.followTimeZone)
                 Toggle("Match the Mac’s scroll direction", isOn: $model.followScrolling)
-                Toggle("Put the Mac to sleep when Linux suspends", isOn: $model.guestSleepsMac)
             }
             if Bundled.isBundle {
                 SettingsGroup("Terminal") {
@@ -239,7 +236,7 @@ enum GuestShortcut: String {
         case .statistics: "Toggle Frame Statistics"
         case .suspend: "Suspend"
         case .restart: "Restart"
-        case .power: "Power Off"
+        case .power: "Power Off and Quit"
         }
     }
 

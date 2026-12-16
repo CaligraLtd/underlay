@@ -128,8 +128,11 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
     /// A click on one comes back to Linux.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
-        DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true) }
-        done()
+        DispatchQueue.main.async {
+            if let app = NSApp.delegate as? App, app.launched { app.goToLinux() }
+            else { NSApp.activate(ignoringOtherApps: true) }
+            done()
+        }
     }
 }
 

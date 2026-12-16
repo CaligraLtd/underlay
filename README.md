@@ -139,6 +139,12 @@ macOS, changing window mode, opening Settings, suspending, restarting
 and powering off.
 Open **Settings → Shortcuts** for the full list.
 
+Closing a window leaves Underlay in the menu bar. Choose **Open Linux**
+to return to a running machine. **Suspend** in Linux or Underlay pauses
+the Linux desktop and leaves macOS awake. Choose **Resume Linux** or
+press ⌃⌥⌘H to return. Linux system services can still run while suspended.
+**Power Off** returns to the library. **Power Off Linux and Quit** exits Underlay.
+
 During your first installation, you can add the `underlay` command to
 Terminal on the Mac. You can also install it later in **Settings → General
 → Terminal**. Underlay creates a link at `/usr/local/bin/underlay` and

@@ -293,6 +293,16 @@ final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
         view.input.releaseAll()
     }
 
+    // User close keeps the scanout alive. Programmatic close() during
+    // display removal bypasses this delegate method.
+    var onUserClose: (() -> Void)?
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard let onUserClose else { return true }
+        onUserClose()
+        return false
+    }
+
     func windowWillClose(_ notification: Notification) {
         view.input.releaseAll()
     }

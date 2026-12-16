@@ -34,7 +34,6 @@ instead.
 | Request | Who in the guest can send it | Limits on the host | Setting |
 |---|---|---|---|
 | Protocol version | The agent | Can only lower the version the host speaks. One per connection. | None |
-| Guest suspended | Root, or anyone logind allows to suspend | Puts the Mac to sleep at most once in 30 seconds, and only while the guest has the screen | `guestSleepsMac` |
 | Setup and mount replies | Root | Match the current request and interpret only known setup states or share tags. | None |
 | Camera frames | A process with access to the guest camera | One frame per request from a machine with [camera sharing](camera.md) enabled. | Off by default, saved per machine |
 | USB transfers | Guest kernel | The helper takes exclusive control of the selected device. See [USB handoff](peripherals.md). | Manual per device |

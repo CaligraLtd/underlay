@@ -297,7 +297,6 @@ as described above.
 | `UNDERLAY_SYNTH=FIFO` | Reads synthetic two-finger scroll strokes from a FIFO, as `scroll SECONDS RATE_HZ SPEED_MM_S [JITTER_MS]`. Real touches suspend it for three seconds. |
 | `UNDERLAY_INPUT_LOG=1` | Logs where pointer events are delivered and the trackpad's report rate |
 | `UNDERLAY_TRACE_BRIDGE=1` | Logs every bridge message between the app and the guest's sessions |
-| `UNDERLAY_SLEEP_DRYRUN=1` | Logs what would put the Mac to sleep and wakes the guest two seconds later |
 | `UNDERLAY_PACE_EARLY_US`, `UNDERLAY_PACE_LEAD_US` | Tune when the guest is released relative to the display's vsync |
 
 ### User defaults
@@ -308,6 +307,5 @@ Settings that have no control in the app can be changed with
 | Key | Effect when disabled |
 |---|---|
 | `clipboard` | Disables clipboard sharing in both directions |
-| `guestSleepsMac` | A suspend in the guest no longer puts the Mac to sleep |
 | `followTimeZone` | The guest keeps its own time zone |
 | `followScrolling` | The guest keeps its own scrolling direction |

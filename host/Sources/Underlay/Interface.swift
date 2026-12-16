@@ -30,7 +30,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         let id = options.bundled ? Machines.current.id : "development"
         guard vm?.isRunning == true else { return (id, stopping ? .off : .starting) }
         if stopping { return (id, .stopping) }
-        if sleep.manual { return (id, .suspended) }
+        if sleep.paused { return (id, .suspended) }
         return (id, agentUp ? .running : .starting)
     }
 
@@ -52,14 +52,21 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             let word = run == .running ? "running for " + Self.since(bootedAt) : run == .suspended ? "suspended"
                 : run == .stopping ? "powering off" : "starting"
             menu.addItem(withTitle: "\(m.name) (\(word))", action: nil, keyEquivalent: "")
-            _ = add("Open Linux", #selector(menuGoToLinux), "h", "arrow.up.right", menu)
+            if run != .stopping {
+                _ = add(run == .suspended ? "Resume Linux" : "Open Linux", #selector(menuGoToLinux),
+                        "h", run == .suspended ? "play" : "arrow.up.right", menu)
+            }
             if options.bundled, run == .running {
                 _ = add(GuestAction.sharing.label, #selector(menuSharing), "", GuestAction.sharing.symbol, menu)
                 _ = add(GuestAction.resources.label, #selector(menuResources), "", GuestAction.resources.symbol, menu)
             }
-            _ = add(sleep.manual ? "Resume" : "Suspend", #selector(menuSuspend), "s", "pause", menu)
-            _ = add("Restart", #selector(menuRestart), "r", "arrow.clockwise", menu)
-            _ = add("Power Off", #selector(menuStop), "q", "power", menu)
+            if run == .running, library?.model.setup == nil {
+                _ = add("Suspend Linux", #selector(menuSuspend), "s", "pause", menu)
+            }
+            if run != .stopping {
+                _ = add("Restart", #selector(menuRestart), "r", "arrow.clockwise", menu)
+                _ = add("Power Off", #selector(menuStop), "", "power", menu)
+            }
             menu.addItem(.separator())
         }
         for m in all where m.id != guest || run == .off {
@@ -83,7 +90,11 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
                     #selector(menuHUD), "f", "waveform.path.ecg", menu)
         }
         menu.addItem(.separator())
-        let quit = menu.addItem(withTitle: "Quit Underlay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        let quit = menu.addItem(withTitle: vm?.isRunning == true ? "Power Off Linux and Quit" : "Quit Underlay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        if vm?.isRunning == true {
+            quit.keyEquivalent = "q"
+            quit.keyEquivalentModifierMask = chord
+        }
         quit.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: nil)
     }
 
@@ -93,9 +104,13 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     }
 
     @objc func menuGoToLinux() { goToLinux() }
-    @objc func menuSuspend() { sleep.manual ? goToLinux() : suspendGuest() }
+    @objc func menuSuspend() { suspendGuest() }
     @objc func menuRestart() { restartGuest() }
-    @objc func menuStop() { stop() }
+    @objc func menuStop() {
+        guard !stopping else { return }
+        openAgain = options.bundled
+        stop()
+    }
     @objc func menuLibrary() { performGuestAction(.library) }
     @objc func menuSharing() { performGuestAction(.sharing) }
     @objc func menuResources() { performGuestAction(.resources) }
@@ -234,7 +249,8 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
                 self?.startLinux(behind: true)
             }
             l.model.onGo = { [weak self] in self?.goToLinux() }
-            l.model.onStop = { [weak self] in self?.stop() }
+            l.model.onSuspend = { [weak self] in self?.suspendGuest() }
+            l.model.onStop = { [weak self] in self?.menuStop() }
             l.model.onRestart = { [weak self] in self?.restartGuest() }
             l.model.onPicture = { [weak self] in self?.keepPicture(save: false) }
             l.model.onReopen = { [weak self] m, arguments in self?.open(machine: m, with: arguments) }
@@ -261,7 +277,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         hideEscape()
         hideEdgeBar()
         if launched, !away, !options.windowed {
-            settingsFromLinux = NSApp.isActive && !NSApp.isHidden
+            settingsFromLinux = guestVisible && NSApp.isActive && !NSApp.isHidden
             keepPicture()
             away = true
             Gamepads.shared.focusChanged()
@@ -308,69 +324,80 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         }
     }
 
-    /// The library closed. With a guest: back to where it was opened from,
-    /// Linux or macOS with the app hidden. Without one there is nothing
-    /// left to show, and the app ends.
+    /// Closing a window never means Quit. Keep the menu bar available even
+    /// before the first launch, and return only to a desktop we covered.
     func libraryClosed() {
-        guard launched, vm?.isRunning == true || restarting else {
-            if !openAgain { DispatchQueue.main.async { NSApp.terminate(nil) } }
-            return
-        }
+        guard launched else { return }
         guard away else {
             if options.windowed { installMainMenu(false) }
             return
         }
-        DispatchQueue.main.async { [self] in
-            guard away else { return }
-            away = false
-            installMainMenu(false)
-            guard !stopping || vm?.isRunning == true else { return }
-            NSApp.presentationOptions = options.windowed ? [] : App.guestPresentation
-            if settingsFromLinux, !windows.isEmpty {
-                activateGuest()
-            } else {
-                windows.values.forEach { $0.orderFront(nil) }
-                NSApp.hide(nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.away, self.library?.isVisible != true else { return }
+            self.away = false
+            self.installMainMenu(false)
+            guard self.settingsFromLinux, self.guestVisible, !self.stopping else {
+                self.parkGuest()
+                return
             }
+            self.goToLinux()
         }
     }
 
-    /// The guest in front, from wherever the app is.
-    func goToLinux() {
-        guard launched, !options.background else { return }
-        // Activating an already active app leaves the library above the
-        // guest. Restore the actual input view, including after suspension.
-        if options.windowed, let guest = windows.values.first(where: { $0.screen == NSScreen.main }) ?? windows.values.first {
-            guard NSApp.modalWindow == nil, library?.window.attachedSheet == nil else { return }
-            if library?.isVisible == true { library?.window.close() }
-            if guest.isMiniaturized { guest.deminiaturize(nil) }
-            NSApp.activate(ignoringOtherApps: true)
-            guest.makeKeyAndOrderFront(nil)
-            guest.makeFirstResponder(guest.view)
-            if sleep.manual { cameBack() }
-            return
+    /// Keep the guest's windows and display links, but release all input
+    /// before returning to macOS. Opening the library must not undo this.
+    func parkGuest() {
+        parked = true
+        settingsFromLinux = false
+        if sleep.paused {
+            CameraSharing.shared.suspended = true
+            library?.model.run = guestState.run
         }
-        // The last Linux display may have gone away while the library
-        // was up. Resolve ownership before closing it and restoring windows.
-        if !options.windowed {
+        hideEscape()
+        hideEdgeBar()
+        windows.values.forEach { $0.view.input.releaseAll() }
+        releasePointer()
+        Gamepads.shared.focusChanged()
+        clipboard.leaving()
+        NSApp.presentationOptions = []
+        windows.values.forEach { $0.orderOut(nil) }
+        if library?.isVisible != true, NSApp.isActive { NSApp.hide(nil) }
+    }
+
+    /// Only an explicit return to Linux releases a guest pause.
+    func goToLinux() {
+        guard launched, !options.background, !stopping,
+              NSApp.modalWindow == nil, library?.window.attachedSheet == nil else { return }
+        if !options.windowed || windows.isEmpty {
             giveLinuxADisplay()
             syncScreens()
         }
-        if away {
-            settingsFromLinux = true
-            library?.window.close()
-        } else {
-            activateGuest()
+        guard !windows.isEmpty else { return }
+        away = false
+        parked = false
+        if library?.isVisible == true { library?.window.close() }
+        installMainMenu(false)
+        NSApp.presentationOptions = options.windowed ? [] : App.guestPresentation
+        if sleep.paused {
+            sleep.resume()
+            CameraSharing.shared.suspended = false
+            library?.model.run = guestState.run
         }
+        activateGuest()
     }
 
     private func activateGuest() {
         // Unhide before activation so the old Space's saved window order
         // cannot overwrite our selection. Leave sheets and alerts in front.
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
-        if !options.windowed, NSApp.modalWindow == nil, library?.window.attachedSheet == nil,
-           let focus = windows.values.first(where: { $0.screen == NSScreen.main }) ?? windows.values.first {
-            GuestSpace.restore(Array(windows.values), focus: focus)
+        if let focus = windows.values.first(where: { $0.screen == NSScreen.main }) ?? windows.values.first {
+            if options.windowed {
+                if focus.isMiniaturized { focus.deminiaturize(nil) }
+                focus.makeKeyAndOrderFront(nil)
+                focus.makeFirstResponder(focus.view)
+            } else {
+                GuestSpace.restore(Array(windows.values), focus: focus)
+            }
         }
         // Already active when returning from the library. Otherwise
         // didBecomeActive restores display links, input and clipboard.
@@ -380,18 +407,13 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
 
     /// The guest's screens are in front again.
     func cameBack() {
-        guard !away else { return }
+        guard guestVisible else { return }
         // Every one of them: unhiding is left to bring back only what it
         // remembers, and with several displays that has not been all.
         windows.values.forEach { $0.orderFront(nil) }
         // Hiding the app can stop a view's display link just as ordering
         // its window out for the library does. Rebind once it is on screen.
         windows.keys.forEach(reattachLinks)
-        if sleep.manual {
-            sleep.manual = false
-            CameraSharing.shared.suspended = false
-            control?.send(Proto.wake())
-        }
         // Not from under a window of the app's own that has them (an alert).
         if NSApp.keyWindow == nil, NSApp.modalWindow == nil {
             (windows.values.first { $0.screen == NSScreen.main } ?? windows.values.first)?.makeKeyAndOrderFront(nil)
@@ -405,14 +427,10 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     /// Suspends the guest as closing a lid would, the Mac staying awake,
     /// and leaves for macOS. Coming back to Linux wakes it.
     func suspendGuest() {
-        guard vm?.isRunning == true, !sleep.manual else { return }
-        NSLog("Underlay: suspending the guest")
-        CameraSharing.shared.suspended = true
-        sleep.manual = true
-        Gamepads.shared.focusChanged()
+        guard vm?.isRunning == true, agentUp, !stopping, !restarting,
+              library?.model.setup == nil, sleep.pause() else { return }
+        NSLog("Underlay: suspending Linux")
         control?.send(Proto.sleep())
-        hideEscape()
-        if !away { NSApp.hide(nil) }
     }
 
     /// Shuts the guest down and starts it again, with the settings as they
@@ -423,10 +441,10 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         CameraSharing.shared.detach()
         restarting = true
         Gamepads.shared.focusChanged()
-        sleep.manual = false
+        sleep.resume()
         hideEscape()
         requestPowerOff()
-        if away, library?.model.setup == nil { goToLinux() }
+        if (away || parked), library?.model.setup == nil { goToLinux() }
     }
 
     // MARK: The keys, over the guest
@@ -435,7 +453,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     /// shows once all three have been held a moment with no key.
     func modifiers(_ flags: NSEvent.ModifierFlags) {
         let held = flags.isSuperset(of: [.control, .option, .command])
-        if held, escapeTimer == nil, escape == nil, !away, NSApp.isActive {
+        if held, escapeTimer == nil, escape == nil, guestVisible, NSApp.isActive {
             escapeTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { [weak self] _ in
                 self?.escapeTimer = nil
                 self?.showEscape()
@@ -516,7 +534,7 @@ private struct EscapeView: View {
                 item(.settings, "gearshape", "Settings")
                 item(.suspend, "pause")
                 item(.restart, "arrow.clockwise")
-                item(.power, "power", stopping ? force : nil)
+                item(.power, "power", stopping ? force : (compact ? "Off & Quit" : nil))
             }
             .frame(width: compact ? 240 : 600)
             if stopping {

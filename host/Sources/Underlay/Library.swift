@@ -253,6 +253,7 @@ final class LibraryModel: ObservableObject {
     var onStartBehind: (FirstAccount?) -> Void = { _ in }
     var onGo: () -> Void = {}
     var onStop: () -> Void = {}
+    var onSuspend: () -> Void = {}
     var onRestart: () -> Void = {}
     /// Power the guest off, if one runs, and open the app again on this
     /// machine with these arguments.
@@ -1113,6 +1114,10 @@ private struct MachinePage: View {
             PageHead(distro: machine.distro, name: machine.name, line: machine.summary,
                      badge: badge) {
                 Menu {
+                    if mine, model.run == .running, model.setup == nil {
+                        Button("Suspend Linux") { model.onSuspend() }
+                        Divider()
+                    }
                     Button("Rename…") { model.rename() }
                     Button("Duplicate") { model.duplicate() }.disabled(mine || model.setup != nil)
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([machine.disk]) }
@@ -1128,7 +1133,7 @@ private struct MachinePage: View {
                 if mine {
                     Button { model.powerOff() } label: { Label("Power Off", systemImage: "power") }
                         .ubutton(.secondary).disabled(model.run == .stopping)
-                    Button { model.onGo() } label: { Label(model.run == .suspended ? "Resume" : "Open Linux", systemImage: "arrow.up.right") }
+                    Button { model.onGo() } label: { Label(model.run == .suspended ? "Resume" : "Open Linux", systemImage: model.run == .suspended ? "play" : "arrow.up.right") }
                         .ubutton(.primary).keyboardShortcut(model.settingsMenuOpen ? nil : .defaultAction).disabled(model.run == .stopping)
                 } else {
                     Button { model.start() } label: { Label(machine.pendingAutologin == nil ? "Start" : "Resume Setup", systemImage: "play.fill") }
