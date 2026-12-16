@@ -1,41 +1,59 @@
-const movie = document.querySelector('video');
-const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const runs = document.querySelector('#runs');
-const systems = ['Arch Linux', 'Fedora', 'Ubuntu', 'Debian', 'your own disk image'];
-let index = 0;
+const pair = document.querySelector('.pair');
+const host = document.querySelector('[data-host]');
+const guest = document.querySelector('[data-guest]');
 
-// The demo is silent. Respect an explicit pause and stop decoding offscreen.
-let autoPlay = !reducedMotion.matches && !navigator.connection?.saveData;
-let onScreen = false;
-function updatePlayback() {
-  if (!onScreen || document.hidden) movie.pause();
-  else if (autoPlay) movie.play().catch(() => { autoPlay = false; });
+function showLinux(active) {
+  pair.classList.toggle('switched', active);
+  guest.setAttribute('aria-pressed', String(active));
+  host.setAttribute('aria-pressed', String(!active));
+  pair.querySelector('picture').setAttribute('aria-hidden', String(active));
+  pair.querySelector('.linux').setAttribute('aria-hidden', String(!active));
 }
-movie.addEventListener('pause', () => {
-  if (onScreen && !document.hidden) autoPlay = false;
+host.addEventListener('click', () => showLinux(false));
+guest.addEventListener('click', () => showLinux(true));
+showLinux(false);
+
+function plainClick(event) {
+  return !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
+const film = document.querySelector('#film');
+const movie = film.querySelector('video');
+const chapters = film.querySelectorAll('button[data-time]');
+document.querySelector('.watch').addEventListener('click', event => {
+  if (!plainClick(event) || !film.showModal) return;
+  event.preventDefault();
+  film.showModal();
+  movie.play().catch(() => {}); // The player also has native controls.
 });
-movie.addEventListener('play', () => { autoPlay = true; });
-new IntersectionObserver(([entry]) => {
-  onScreen = entry.isIntersecting;
-  updatePlayback();
-}).observe(movie);
-document.addEventListener('visibilitychange', updatePlayback);
-reducedMotion.addEventListener('change', () => {
-  if (reducedMotion.matches) movie.pause();
+film.addEventListener('close', () => movie.pause());
+chapters.forEach(button => button.addEventListener('click', () => {
+  movie.currentTime = Number(button.dataset.time);
+  movie.play().catch(() => {});
+}));
+function markChapter() {
+  let current = chapters[0];
+  chapters.forEach(button => {
+    if (movie.currentTime >= Number(button.dataset.time)) current = button;
+  });
+  const marked = film.querySelector('[aria-current]');
+  if (marked === current) return;
+  marked?.removeAttribute('aria-current');
+  current.setAttribute('aria-current', 'true');
+}
+movie.addEventListener('timeupdate', markChapter);
+markChapter();
+
+document.querySelectorAll('dialog').forEach(dialog => {
+  dialog.querySelector('.close').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('click', event => {
+    if (event.target === dialog) dialog.close();
+  });
 });
-setInterval(() => {
-  if (!onScreen || document.hidden || reducedMotion.matches) return;
-  runs.classList.add('out');
-  setTimeout(() => {
-    index = (index + 1) % systems.length;
-    runs.textContent = systems[index];
-    runs.classList.remove('out');
-  }, 350);
-}, 3000);
 
 const gallery = document.querySelector('.gallery > a');
 const tabs = document.querySelectorAll('.tabs a');
-const viewer = document.querySelector('dialog');
+const viewer = document.querySelector('#viewer');
 const large = viewer.querySelector('img');
 
 function plainClick(event) {
@@ -79,6 +97,3 @@ screenshots.forEach(link => link.addEventListener('click', event => {
   viewer.showModal();
 }));
 viewer.addEventListener('close', () => { enlarged = null; });
-viewer.addEventListener('click', event => {
-  if (event.target !== large) viewer.close();
-});
