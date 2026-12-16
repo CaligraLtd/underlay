@@ -1,7 +1,5 @@
-// A scanout on screen as a grid of tiles. Each frame swaps the contents of
-// only the tiles it changed: WindowServer recomposites a layer whenever its
-// contents change, so one full-screen layer would cost a whole panel's
-// composite for a blinking cursor.
+// A full frame needs one layer. Keep it as the background for small changes,
+// drawing only the affected 256-pixel tiles from the newest IOSurface.
 import CoreGraphics
 import CoreImage
 import Foundation
@@ -18,18 +16,19 @@ final class Tiles {
     private let lock = NSLock()
     private var size = CGSize.zero
     private var columns = 0
-    private var tiles: [CALayer] = []
-    /// The surface of the ring each tile shows, nil for none.
-    private var shows: [Int?] = []
-    /// The surfaces of the last frame shown.
-    private var surfaces: [IOSurface] = []
-    /// The older surface tiles that have not changed since stay on.
+    private let base = CALayer()
+    private var rows = 0
+    private var overlays: [Int: CALayer] = [:]
     private var anchor: Int?
+    private var latest: IOSurface?
 
     init() {
         layer.isGeometryFlipped = true
         layer.isOpaque = true
         layer.actions = Tiles.still
+        base.actions = Tiles.still
+        base.isOpaque = true
+        layer.addSublayer(base)
     }
 
     /// No implicit animation of any change.
@@ -38,118 +37,107 @@ final class Tiles {
         "transform": NSNull(), "sublayers": NSNull(), "frame": NSNull(), "hidden": NSNull(),
     ]
 
-    /// A new generation of surfaces of `width` x `height`: its first frame
-    /// shows on every tile.
+    /// Replacing the ring invalidates even a frame with the same dimensions.
     func configure(width: Int, height: Int) {
         locked {
-            let new = CGSize(width: width, height: height)
-            if new != size {
-                size = new
-                tiles.forEach { $0.removeFromSuperlayer() }
-                tiles = []
-                columns = (width + Tiles.side - 1) / Tiles.side
-                let rows = (height + Tiles.side - 1) / Tiles.side
-                for r in 0..<rows {
-                    for c in 0..<columns {
-                        let x = c * Tiles.side, y = r * Tiles.side
-                        let w = min(Tiles.side, width - x), h = min(Tiles.side, height - y)
-                        let t = CALayer()
-                        t.actions = Tiles.still
-                        t.isOpaque = true
-                        t.edgeAntialiasingMask = []
-                        t.frame = CGRect(x: x, y: y, width: w, height: h)
-                        t.contentsRect = CGRect(x: Double(x) / Double(width), y: Double(y) / Double(height),
-                                                width: Double(w) / Double(width), height: Double(h) / Double(height))
-                        layer.addSublayer(t)
-                        tiles.append(t)
-                    }
-                }
-                layer.bounds = CGRect(origin: .zero, size: new)
-                fit()
-            }
             resetFrames()
+            let new = CGSize(width: width, height: height)
+            guard new != size else { return }
+            size = new
+            columns = (width + Tiles.side - 1) / Tiles.side
+            rows = (height + Tiles.side - 1) / Tiles.side
+            layer.bounds = CGRect(origin: .zero, size: new)
+            base.frame = layer.bounds
+            fit()
         }
     }
 
-    /// Shows the frame in `surfaces[index]`, which changed `damage` (scanout
-    /// pixels) since the last one. Each surface holds a whole frame, so a
-    /// tile can stay on an older one until its part changes. Only one older
-    /// surface stays shown, the anchor: the producer needs one free to draw
-    /// the next frame into, and WindowServer lets go of the surface a commit
-    /// stopped showing only at the next. Tiles that changed since the anchor
-    /// follow the newest frame, and once they are a quarter of the screen
-    /// the newest frame becomes the anchor.
+    /// Keep at most two ring surfaces on screen. Every overlay follows the
+    /// newest complete frame, even when the change was elsewhere. Promote
+    /// that frame to the base once more than a quarter of the grid is dirty.
     func show(_ surfaces: [IOSurface], index: Int, damage: CGRect) {
         locked {
-            guard !tiles.isEmpty, index < surfaces.count else { return }
-            self.surfaces = surfaces
+            guard columns > 0, rows > 0, surfaces.indices.contains(index) else { return }
             let new = surfaces[index]
-            func set(_ i: Int) {
-                if shows[i] != index {
-                    tiles[i].contents = new
-                    shows[i] = index
-                }
-            }
-            if let a = anchor, a == index { anchor = nil }
-            let rows = tiles.count / columns
-            let c0 = max(0, Int(damage.minX) / Tiles.side), c1 = min(columns - 1, (Int(damage.maxX) - 1) / Tiles.side)
-            let r0 = max(0, Int(damage.minY) / Tiles.side), r1 = min(rows - 1, (Int(damage.maxY) - 1) / Tiles.side)
-            if !damage.isEmpty, c0 <= c1, r0 <= r1 {
-                for r in r0...r1 {
-                    for c in c0...c1 { set(r * columns + c) }
-                }
-            }
-            var anchored = 0
-            for i in tiles.indices {
-                if let a = anchor, shows[i] == a { anchored += 1 } else { set(i) }
-            }
-            if anchored * 4 < tiles.count * 3 {
-                tiles.indices.forEach(set)
+            func promote() {
+                removeOverlays()
+                base.contents = new
                 anchor = index
             }
+            latest = new
+            guard anchor != nil, anchor != index else { return promote() }
+            let rect = damage.intersection(CGRect(origin: .zero, size: size))
+            if !rect.isEmpty {
+                let left = Int(rect.minX) / Tiles.side, right = (Int(ceil(rect.maxX)) - 1) / Tiles.side
+                let top = Int(rect.minY) / Tiles.side, bottom = (Int(ceil(rect.maxY)) - 1) / Tiles.side
+                let limit = columns * rows / 4
+                guard (right - left + 1) * (bottom - top + 1) <= limit else { return promote() }
+                for row in top...bottom {
+                    for col in left...right {
+                        let key = row * columns + col
+                        guard overlays[key] == nil else { continue }
+                        guard overlays.count < limit else { return promote() }
+                        let tile = CALayer()
+                        tile.actions = Tiles.still
+                        tile.isOpaque = true
+                        tile.edgeAntialiasingMask = []
+                        let x = col * Tiles.side, y = row * Tiles.side
+                        let w = min(Tiles.side, Int(size.width) - x), h = min(Tiles.side, Int(size.height) - y)
+                        tile.frame = CGRect(x: x, y: y, width: w, height: h)
+                        tile.contentsRect = CGRect(x: CGFloat(x) / size.width, y: CGFloat(y) / size.height,
+                                                   width: CGFloat(w) / size.width, height: CGFloat(h) / size.height)
+                        layer.addSublayer(tile)
+                        overlays[key] = tile
+                    }
+                }
+            }
+            for tile in overlays.values { tile.contents = new }
         }
     }
 
-    /// The scanout is off.
     func clear() { locked { resetFrames() } }
 
-    /// A disconnected output or replacement ring must release both the
-    /// layer contents and the IOSurfaces retained for snapshots.
+    private func removeOverlays() {
+        guard !overlays.isEmpty else { return }
+        for tile in overlays.values {
+            tile.contents = nil
+            tile.removeFromSuperlayer()
+        }
+        overlays.removeAll(keepingCapacity: true)
+    }
+
     private func resetFrames() {
-        tiles.forEach { $0.contents = nil }
-        surfaces.removeAll()
-        shows = Array(repeating: nil, count: tiles.count)
+        removeOverlays()
+        base.contents = nil
+        latest = nil
         anchor = nil
     }
 
-    /// What the tiles show together: each tile's part of the surface it
-    /// shows, tiles left on older surfaces included.
+    /// Composite the same base and changed tiles as the display for diagnostics.
     func composite() -> CGImage? {
-        var parts: [(CGRect, IOSurface?)] = []
+        var parts: [(CGRect, IOSurface)] = []
         var size = CGSize.zero
         locked {
-            guard !surfaces.isEmpty else { return }
+            guard let background = base.contents as? IOSurface, let latest else { return }
             size = self.size
-            parts = tiles.indices.map { i in (tiles[i].frame, shows[i].flatMap { $0 < surfaces.count ? surfaces[$0] : nil }) }
+            parts = [(base.frame, background)] + overlays.values.map { ($0.frame, latest) }
         }
         let width = Int(size.width), height = Int(size.height)
         guard width > 0, height > 0,
-              let out = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                                  space: CGColorSpaceCreateDeviceRGB(),
+              let out = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                  bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
                                       | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
-        out.setFillColor(CGColor(red: 1, green: 0, blue: 1, alpha: 1))
-        out.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        out.setBlendMode(.copy)
         let ci = CIContext()
         var whole: [ObjectIdentifier: CGImage] = [:]
         for (frame, surface) in parts {
-            guard let surface else { continue }
             let key = ObjectIdentifier(surface)
             if whole[key] == nil {
                 let image = CIImage(ioSurface: surface)
                 whole[key] = ci.createCGImage(image, from: image.extent)
             }
-            guard let part = whole[key]?.cropping(to: frame) else { continue }
+            guard let part = whole[key]?.cropping(to: frame) else { return nil }
             out.draw(part, in: CGRect(x: frame.minX, y: CGFloat(height) - frame.maxY, width: frame.width, height: frame.height))
         }
         return out.makeImage()

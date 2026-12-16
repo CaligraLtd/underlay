@@ -128,9 +128,11 @@ IOSurface with a GPU blit and sends the app a small Mach message that
 names the surface. The app assigns the surface to a Core Animation layer.
 The app does no rendering of its own.
 
-The app displays each scanout as a grid of 256-pixel tiles and updates
-only the tiles that a frame changed, so WindowServer recomposites only
-that part of the screen.
+A whole frame replaces a single background layer. For small changes the
+app adds 256-pixel tiles above that layer, all backed by the newest complete
+surface. When the tiles cover more than a quarter of the grid the newest
+surface becomes the background. This bounds display references to two
+surfaces per scanout.
 
 ### Pacing
 

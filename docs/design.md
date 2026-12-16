@@ -276,11 +276,11 @@ small message that names one of them.
 - *Damage.* Each frame carries the region that changed. `underlayd`
   copies only that region, so a blinking cursor costs a few pixels. A
   kernel patch keeps the damage intact across page flips.
-- *Tiles.* WindowServer recomposites a layer whenever its contents
-  change. With one full-screen layer, a 40-pixel animation cost 0.8 ms of
-  GPU time per frame. The app therefore displays each scanout as
-  256-pixel tiles and updates only the tiles a frame changed, which
-  reduces the same animation to 0.14 ms per frame.
+- *Tiles.* In an earlier test, a 40-pixel animation used 0.8 ms of GPU
+  time per frame on a single full-screen layer and 0.14 ms with tiles.
+  For small updates the app overlays 256-pixel tiles on a static background.
+  When the compositor reports full-screen damage, the app replaces the
+  background directly, avoiding a layer update for every tile.
 - *Direct scanout.* The kernel offers ARGB and ABGR formats on the
   primary plane, so a compositor can place a full-screen client's buffer
   on it directly. `underlayd` converts channel order with a compute

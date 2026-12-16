@@ -90,3 +90,13 @@ Use `python3 border.py --time` to also measure batches of 32 blended
 512×512 RGBA8 draws on Zink. It discards five warmup batches and reports
 the median and p95 of 30 batches per color, measured in guest wall time
 through `glFinish`. This includes submission and synchronization.
+
+## Host layer cost
+
+```sh
+swiftc -O host/Sources/Underlay/Tiles.swift tests/graphics/layers.swift -o /tmp/layers
+/tmp/layers
+```
+
+This times 2,000 calls after 100 warmup iterations per case on detached
+Core Animation layers. It excludes WindowServer, GPU work and display time.
