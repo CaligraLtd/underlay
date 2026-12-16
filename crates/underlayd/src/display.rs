@@ -249,7 +249,7 @@ const DAMAGE_HISTORY: usize = 2 * RING;
 
 // Some compositors submit the entire cursor plane on every move.
 // Cache only a successfully delivered shape, scoped to this surface ring.
-// Position travels separately and is always sent, including after a retry.
+// Position travels separately, including when a shape is reused.
 #[derive(Default)]
 struct CursorShape {
     geometry: Option<[u32; 4]>,
@@ -325,7 +325,25 @@ impl Scanout {
     }
 }
 
+// Only consecutive identical positions are redundant. Moving to a
+// different output must still tell the app which screen owns the pointer,
+// even if that screen last saw the same coordinates.
+#[derive(Default)]
+struct LastMove(Option<(u32, i32, i32)>);
+
+impl LastMove {
+    fn send(&mut self, pos: (u32, i32, i32), deliver: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
+        if self.0 != Some(pos) {
+            self.0 = None;
+            deliver()?;
+            self.0 = Some(pos);
+        }
+        Ok(())
+    }
+}
+
 pub struct Display {
+    last_move: LastMove,
     displays: &'static Displays,
     /// Set when the guest's flushes wait for the app to show their frames.
     presents: Option<&'static Presents>,
@@ -400,6 +418,7 @@ impl Display {
             .newCommandQueue()
             .ok_or_else(|| anyhow::anyhow!("no Metal command queue"))?;
         Ok(Display {
+            last_move: LastMove::default(),
             displays,
             presents,
             device,
@@ -486,6 +505,7 @@ impl Display {
         if self.scanouts.len() <= id as usize {
             self.scanouts.resize_with(id as usize + 1, || None);
         }
+        self.last_move = LastMove::default();
         self.scanouts[id as usize] = Some(Scanout {
             cursor: CursorShape::default(),
             width,
@@ -511,6 +531,7 @@ impl Display {
             return Ok(());
         };
         if slot.take().is_some() {
+            self.last_move = LastMove::default();
             if let Some(sink) = &self.sink
                 && let Err(e) = sink.disabled(id)
             {
@@ -693,7 +714,11 @@ impl Display {
                 Some((c.width, c.height, c.hot_x, c.hot_y, pixels))
             }
         };
-        let deliver = || sink.cursor(id, image);
+        let mut deliver = || {
+            // An image, a different hotspot or a hide starts a new sequence.
+            self.last_move = LastMove::default();
+            sink.cursor(id, image)
+        };
         let sent = match self.scanouts.get_mut(id as usize) {
             Some(Some(s)) => s.cursor.send(image, deliver),
             _ => deliver(),
@@ -713,7 +738,8 @@ impl Display {
     fn move_cursor(&mut self, id: u32, x: u32, y: u32) {
         log::trace!("scanout {id}: cursor at {}, {}", x as i32, y as i32);
         let Some(sink) = &self.sink else { return };
-        if let Err(e) = sink.cursor_move(id, x as i32, y as i32) {
+        let pos = (id, x as i32, y as i32);
+        if let Err(e) = self.last_move.send(pos, || sink.cursor_move(pos.0, pos.1, pos.2)) {
             log::trace!("{e:#}");
         }
     }
@@ -986,6 +1012,25 @@ unsafe extern "C" fn move_cursor(instance: *mut c_void, id: u32, x: u32, y: u32)
     // SAFETY: as in `display`.
     unsafe { display(instance) }.move_cursor(id, x, y);
     0
+}
+
+#[test]
+fn consecutive_cursor_positions_preserve_screen_switches_and_retries() {
+    let mut last = LastMove::default();
+    let mut sent = Vec::new();
+    let a = (0, -4, 12);
+    let b = (1, -4, 12);
+    for pos in [a, a, b, b, a] {
+        last.send(pos, || {
+            sent.push(pos);
+            Ok(())
+        }).unwrap();
+    }
+    assert_eq!(sent, [a, b, a]);
+    assert!(last.send(b, || anyhow::bail!("busy")).is_err());
+    assert!(last.0.is_none());
+    last.send(b, || Ok(())).unwrap();
+    assert_eq!(last.0, Some(b));
 }
 
 #[test]
