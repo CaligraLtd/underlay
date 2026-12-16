@@ -133,3 +133,38 @@ swiftc -O host/Sources/Underlay/Tiles.swift tests/graphics/layers.swift -o /tmp/
 
 This times 2,000 calls after 100 warmup iterations per case on detached
 Core Animation layers. It excludes WindowServer, GPU work and display time.
+
+## 0.3.0 desktop comparison on 16 December 2026
+
+On one M4 Pro, the 120 Hz marker probe gave the following pooled results
+using the candidate helpers from defc557. Each boot contributed 80 presses,
+80 clicks and 80 wheel steps after warmup. Two runs concurrent with another
+guest installation are excluded. Compare desktop and distro pairs cautiously.
+A controlled compositor comparison would use the same underlying image.
+
+| Fixture | Boots | Input to simulated refresh p50 / p95 (ms) | Partial / steady animation frames |
+| --- | ---: | ---: | ---: |
+| Arch Hyprland | 2 | 8.59 / 12.52 | 94 / 94 |
+| Debian 13 Plasma | 2 | 17.54 / 23.20 | 0 / 113 |
+| Fedora 45 Plasma | 3 | 17.47 / 22.69 | 0 / 111 |
+| Ubuntu 26.04 GNOME | 2 | 17.74 / 21.21 | 0 / 110 |
+
+The animation column comes from a separate run per desktop. All four had
+zero empty slots in the short steady windows. Ten Arch frames were replaced
+before acknowledgement. These results cannot establish sustained smoothness.
+
+Both Plasma fixtures produced 120 full frames and zero cursor moves in
+the pointer sweep. GNOME sent 19 full frames against 15 at idle. Hyprland
+sent 120 cursor moves **and** 120 full frames. Requiring hotspot negotiation
+on Arch reduced the full frames to two and eliminated separate cursor moves.
+Repeat the sweep with input latency and primary plane tracing before
+changing defaults.
+
+On Fedora with the current settings KWin reported disabling atomic mode
+setting. In two separate 3024×1964 traces the kernel reported zero clips
+on all 478 calls per run and 239 full flushes per run. See KWin 6.8.4's
+[capability check](https://github.com/KDE/kwin/blob/v6.8.4/src/backends/drm/drm_gpu.cpp#L194-L201)
+and [damage property](https://github.com/KDE/kwin/blob/v6.8.4/src/backends/drm/drm_pipeline.cpp#L294-L296).
+Two A–B–B–A comparisons at 120 Hz (one per Plasma fixture) found no
+partial frames with either setting. The four hotspot runs had 23 empty
+refresh slots in total against zero in the controls.
