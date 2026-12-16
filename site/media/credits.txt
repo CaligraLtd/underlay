@@ -1,9 +1,10 @@
 Underlay 0.3.0
 
-The library, setup and settings screens are captured from Underlay's
-native views with sample machines. The 19-second demo is one continuous
-recording of Fedora Linux 45 in Underlay at 60 fps. It shows KDE Plasma,
-Dolphin, Konsole and the Vulkan Tools vkcube sample.
+The setup and library views were captured from Underlay on macOS with
+sample machines. The demo combines a ScreenCaptureKit window recording,
+Fedora Linux 45 with KDE Plasma in Underlay, and the Arch Linux Hyprland
+and macOS sequence from the original Underlay demo. The spinning cube
+is the Vulkan Tools vkcube sample.
 
 Altai by Alesya Khoteeva, from KDE Plasma Workspace Wallpapers
 https://invent.kde.org/plasma/plasma-workspace-wallpapers/-/tree/master/Altai
