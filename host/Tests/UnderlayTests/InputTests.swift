@@ -38,7 +38,7 @@ private func contact(_ id: Int, _ x: Double) -> Contact {
     var time = 0.0
     var events = [Proto.Event]()
     let pad = TrackpadInput(size: (14000, 8000), now: { time }) { _ in }
-    let capture = PointerCapture(trackpad: pad, mouse: MouseInput { events += $0 })
+    let capture = PointerCapture(trackpad: pad, mouse: MouseInput { events += $0 }, mouseMac: MouseInput { _ in })
     pad.enable(true)
     pad.updateRaw([contact(1, 0.4), contact(2, 0.6)])
     capture.moved(dx: 4, dy: 0)
@@ -57,7 +57,7 @@ private func contact(_ id: Int, _ x: Double) -> Contact {
 
 @Test @MainActor func inputScalesRelativeMotionForGuestScale() {
     var events = [Proto.Event]()
-    let capture = PointerCapture(trackpad: nil, mouse: MouseInput { events += $0 })
+    let capture = PointerCapture(trackpad: nil, mouse: MouseInput { events += $0 }, mouseMac: MouseInput { _ in })
     // BenQ at 225%: 2276x1280 guest logical pixels in a 2560x1440 view.
     capture.motionScale = { CGSize(width: 2276.0 / 2560.0, height: 1280.0 / 1440.0) }
     capture.moved(dx: 90, dy: 45)
@@ -67,6 +67,17 @@ private func contact(_ id: Int, _ x: Double) -> Contact {
     capture.moved(dx: 1, dy: 0)
     capture.moved(dx: 1, dy: 0)
     #expect(events.filter { $0.type == Evdev.rel }.map(\.value) == [1])
+}
+
+@Test @MainActor func inputMacStyleMotionUsesItsOwnMouse() {
+    var raw = [Proto.Event](), mac = [Proto.Event]()
+    let capture = PointerCapture(trackpad: nil, mouse: MouseInput { raw += $0 },
+                                 mouseMac: MouseInput { mac += $0 })
+    capture.moved(dx: 4, dy: 0)
+    capture.macStyle = true
+    capture.moved(dx: 0, dy: -3)
+    #expect(raw.filter { $0.type == Evdev.rel }.map(\.value) == [4])
+    #expect(mac.filter { $0.type == Evdev.rel }.map(\.value) == [-3])
 }
 
 @Test @MainActor func inputFocusLossDropsContactsAndLatePressure() {

@@ -350,7 +350,7 @@ final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
                    styleMask: covering ? [.borderless] : Self.titledStyle,
                    backing: .buffered, defer: false)
         isReleasedWhenClosed = false
-        acceptsMouseMovedEvents = true
+        acceptsMouseMovedEvents = false
         backgroundColor = .black
         contentView = view
         // Keys go to the first responder, which is the window itself until
