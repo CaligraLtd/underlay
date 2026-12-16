@@ -26,6 +26,7 @@ jobs:
       - run: bash guest/tests/arch-desktop.sh
       - run: bash guest/tests/apt-desktop.sh
       - run: bash guest/tests/plasma-stop.sh
+      - run: bash guest/tests/plasma-session.sh
       - run: python3 guest/tests/plasma-scale.py
       - id: kept
         uses: actions/cache@v6

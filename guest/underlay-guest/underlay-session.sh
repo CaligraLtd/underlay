@@ -10,6 +10,15 @@ if [ -z "${UNDERLAY_SESSION:-}${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && [ "${XDG_VT
    [ "$(id -u)" != 0 ] && [ -s /etc/underlay/session ] && [ ! -e "$HOME/.config/underlay/console" ]; then
     read -r _underlay_session < /etc/underlay/session
     export UNDERLAY_SESSION=1
-    $_underlay_session
+    # Debian 13's KWin 6.3 can replace small updates with the wallpaper
+    # on Zink, including the line being edited in Konsole. Repaint from
+    # the current scene instead of relying on the previous buffer contents.
+    if [ "${_underlay_session##*/}" = startplasma-wayland ] &&
+       [ -z "${KWIN_USE_BUFFER_AGE+x}" ] &&
+       [ "$(. /etc/os-release && echo "$ID:${VERSION_ID:-}")" = debian:13 ]; then
+        KWIN_USE_BUFFER_AGE=0 $_underlay_session
+    else
+        $_underlay_session
+    fi
     unset _underlay_session UNDERLAY_SESSION
 fi
