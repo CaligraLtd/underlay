@@ -284,6 +284,19 @@ permission changes and restarts. See [first-run verification](first-run.md#verif
 for physical checks. Verify a published build with the release certificate
 as described above.
 
+To check an upgrade, boot a disposable clone twice. The test verifies
+the kit version and running agent on each boot, checks that a file
+survived the upgrade and runs the normal platform checks. Both boots
+use the same VMM. Omit `--upgrade-kernel` when the kernels match.
+
+```sh
+python3 tests/platform.py --distro debian --kit NEW_KIT --kernel NEW_IMAGE \
+  --upgrade-from OLD_KIT --upgrade-kernel OLD_IMAGE --suspend
+```
+
+`--suspend` holds the upgraded guest suspended past two minutes, resumes
+it, then exercises suspend from Linux itself.
+
 ## Development options
 
 ### Environment variables

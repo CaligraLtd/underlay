@@ -5,12 +5,14 @@ kernel and guest kit. No physical display, input capture or network required.
 """
 import argparse
 from contextlib import ExitStack
+import hashlib
 import os
 from pathlib import Path
 import socket
 import shutil
 import struct
 import subprocess
+import tarfile
 import tempfile
 import time
 
@@ -42,7 +44,7 @@ def reply(conn, topic, nonce):
     raise TimeoutError(topic)
 
 
-def exercise(vm, conn, work, args, proxy, lan):
+def exercise(vm, conn, work, args, proxy, lan, baseline):
     conn.sendall(frame(1, struct.pack("<II", 8, os.getpid())))
     env = dict(os.environ, UNDERLAY_EXEC=str(work / "exec.sock"))
 
@@ -68,6 +70,26 @@ def exercise(vm, conn, work, args, proxy, lan):
     actual = guest('. /etc/os-release; echo "$ID"').stdout.strip()
     if actual != args.distro and not (args.distro == "arch" and actual == "archarm"):
         raise RuntimeError(f"Expected {args.distro}, booted {actual}")
+    kit = args.upgrade_from if baseline else args.kit
+    if args.check_kit:
+        guest("systemctl is-active --quiet underlay-kit.service; "
+              "cat /etc/underlay/kit-version > /mnt/mac/write/version")
+        if (work / "write/version").read_bytes() != (kit / "version").read_bytes():
+            raise RuntimeError(f"Expected installed kit from {kit}")
+    if args.upgrade_from:
+        with tarfile.open(kit / "root.tar.gz") as root:
+            expected = hashlib.sha256(root.extractfile("usr/lib/underlay/underlay-agent").read()).hexdigest()
+        actual = guest("sha256sum /proc/$(systemctl show -p MainPID --value underlay-agent)/exe").stdout.split()[0]
+        if expected != actual:
+            raise RuntimeError(f"Running agent differs from {kit}")
+        if baseline:
+            guest("cp /etc/underlay/kit-version /root/upgrade-marker; sync")
+            print("Baseline kit and running agent verified", flush=True)
+            return
+        guest("cat /root/upgrade-marker > /mnt/mac/write/marker")
+        if (work / "write/marker").read_bytes() != (args.upgrade_from / "version").read_bytes():
+            raise RuntimeError("Missing or modified data from previous boot")
+        print("Upgrade, running agent and retained guest data verified", flush=True)
     guest('test "$(cat /mnt/mac/read/input)" = fixture; ! touch /mnt/mac/read/forbidden; '
           'echo written > /mnt/mac/write/output')
     if (work / "read/forbidden").exists() or (work / "write/output").read_text() != "written\n":
@@ -115,12 +137,8 @@ def exercise(vm, conn, work, args, proxy, lan):
                         "test $(systemctl show -p MainPID --value systemd-suspend.service) = 0")
             print("Resumed", flush=True)
     if args.check_kit:
-        guest("systemctl is-active --quiet underlay-kit.service; "
-              "modprobe v4l2loopback; test -e /sys/module/v4l2loopback; "
-              "test -x /usr/lib/underlay/webcam; ldd /usr/lib/underlay/webcam; "
-              "cat /etc/underlay/kit-version > /mnt/mac/write/version")
-        if (work / "write/version").read_bytes() != (args.kit / "version").read_bytes():
-            raise RuntimeError("The booted kit differs from the bundled one")
+        guest("modprobe v4l2loopback; test -e /sys/module/v4l2loopback; "
+              "test -x /usr/lib/underlay/webcam; ldd /usr/lib/underlay/webcam")
         if args.distro == "fedora":
             guest('test "$(getenforce)" = Enforcing; '
                   'cmp /etc/underlay/underlay.cil /usr/share/underlay/underlay.cil')
@@ -194,6 +212,17 @@ def run(args, reclaim):
     base = args.support / f"base-{args.distro}.img"
     cmdline = next(line.split("=", 1)[1] for line in base.with_suffix(".img.conf").read_text().splitlines()
                    if line.startswith("arguments="))
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="underlay-disk-") as tmp:
+        disk = Path(tmp) / "test.img"
+        subprocess.run(["cp", "-c", base, disk], check=True)
+        if args.upgrade_from:
+            boot(args, reclaim, disk, cmdline, baseline=True)
+        boot(args, reclaim, disk, cmdline, baseline=False)
+
+
+def boot(args, reclaim, disk, cmdline, baseline):
+    kit = args.upgrade_from if baseline else args.kit
+    kernel = args.upgrade_kernel if baseline and args.upgrade_kernel else args.kernel
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="underlay-") as tmp, socket.socket(socket.AF_UNIX) as server, ExitStack() as cleanup:
         work = Path(tmp)
         for folder in ["read", "write"]:
@@ -202,15 +231,14 @@ def run(args, reclaim):
             shutil.copyfile(ROOT / "guest/underlay-guest/mount-shares", work / "read/mount-shares")
             shutil.copyfile(args.agent, work / "read/agent")
         (work / "read/input").write_text("fixture")
-        subprocess.run(["cp", "-c", base, work / "test.img"], check=True)
         server.bind(str(work / "control"))
         server.settimeout(15)
         server.listen(1)
-        cmd = [args.vmm, "--disk", work / "test.img", "--kernel", args.kernel or args.support / "kernel/Image",
+        cmd = [args.vmm, "--disk", disk, "--kernel", kernel or args.support / "kernel/Image",
                "--cmdline", f"console=hvc0 {cmdline} rw quiet systemd.firstboot=off",
                "--cpus", "4", "--memory", "4096", "--display", "1280x720@120", "--display", "1600x900@60",
                "--control", work / "control", "--exec", work / "exec.sock", "--console", work / "console",
-               "--share-ro", f"underlay-kit={args.kit}", "--share-ro", f"mac-read={work}/read",
+               "--share-ro", f"underlay-kit={kit}", "--share-ro", f"mac-read={work}/read",
                "--share", f"mac-write={work}/write"]
         if args.agent or args.check_kit:
             cmd += ["--usb", work / "usb.sock"]
@@ -240,7 +268,7 @@ def run(args, reclaim):
             try:
                 with server.accept()[0] as conn:
                     try:
-                        exercise(vm, conn, work, args, proxy, lan)
+                        exercise(vm, conn, work, args, proxy, lan, baseline)
                     finally:
                         conn.sendall(frame(4))
             finally:
@@ -260,6 +288,8 @@ if __name__ == "__main__":
     parser.add_argument("--kit", type=Path, default=Path("/Applications/Underlay.app/Contents/Resources/kit"))
     parser.add_argument("--vmm", type=Path, default=BIN / "underlayd")
     parser.add_argument("--kernel", type=Path, help="override cached kernel with the kit’s matching Image")
+    parser.add_argument("--upgrade-from", type=Path, help="first boot the disposable disk with this previous kit")
+    parser.add_argument("--upgrade-kernel", type=Path, help="kernel for the previous kit if different")
     parser.add_argument("--check-kit", action="store_true", help="check the installed guest kit and virtual devices")
     parser.add_argument("--suspend", action="store_true", help="hold Linux suspend past two minutes, resume and repeat")
     parser.add_argument("--gamepads", action="store_true", help="exercise virtual pads on a guest with Python 3")
@@ -271,6 +301,14 @@ if __name__ == "__main__":
     parser.add_argument("--kvm-probe", type=Path, help="run a Linux arm64 KVM test executable inside the nested guest")
     parser.add_argument("--memory", action="store_true", help="compare physical footprint with and without reclamation")
     options = parser.parse_args()
+    if options.upgrade_kernel and not options.upgrade_from:
+        parser.error("--upgrade-kernel requires --upgrade-from")
+    if options.upgrade_from:
+        if options.agent:
+            parser.error("--upgrade-from must use the packaged agent")
+        if (options.upgrade_from / "version").read_bytes() == (options.kit / "version").read_bytes():
+            parser.error("upgrade kits must have distinct versions")
+        options.check_kit = True
     if options.kvm_probe:
         options.nested = True
     run(options, True)
