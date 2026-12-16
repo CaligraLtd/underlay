@@ -93,12 +93,28 @@ final class TrackpadInput {
 
     private var reader: Multitouch?
 
-    /// macOS can replace the built-in trackpad during sleep. Stop the
-    /// previous reader outside the input lock so its last frame can drain.
-    func connect(open: (@escaping ([Contact]) -> Void) -> Multitouch? = Multitouch.init) {
+    private var connection = 0
+
+    /// A wake notification can precede the built-in trackpad's return.
+    /// Drain the old reader outside the lock and keep AppKit gestures live
+    /// between attempts. A later wake supersedes all scheduled retries.
+    func connect(open: @escaping (@escaping ([Contact]) -> Void) -> Multitouch? = Multitouch.init,
+                 schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
+                     DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+                 }) {
+        connection &+= 1
+        let generation = connection
         reader = nil
         resetAfterWake()
-        reader = open { [weak self] in self?.updateRaw($0) }
+        func attempt(_ index: Int) {
+            guard generation == connection else { return }
+            reader = open { [weak self] in self?.updateRaw($0) }
+            let delays = [0.25, 1.0, 3.0]
+            if reader == nil, index < delays.count {
+                schedule(delays[index]) { attempt(index + 1) }
+            }
+        }
+        attempt(0)
     }
 
     private func expireStaleContacts() {
@@ -441,11 +457,13 @@ final class PointerCapture {
     func end(at point: CGPoint?) {
         guard on else { return }
         on = false
-        trackpad?.enable(false)
-        mouse.releaseAll()
+        // Return the system cursor before waiting for a raw input lock
+        // or writing any release events to an unresponsive guest.
         if let point { CGWarpMouseCursorPosition(point) }
         CGAssociateMouseAndMouseCursorPosition(1)
         if hidden { NSCursor.unhide(); hidden = false }
+        trackpad?.enable(false)
+        mouse.releaseAll()
         if log { NSLog("Underlay: macOS has the pointer") }
     }
 
