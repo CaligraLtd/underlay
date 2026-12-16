@@ -87,6 +87,7 @@ final class LibraryModel: ObservableObject {
         var source: String
         var desktop: Desktop
         var imported: Bool
+        var skipFirstBoot = false
         var phase = Phase.disk
         var progress = 0.0
         var status = "Getting ready"
@@ -194,6 +195,7 @@ final class LibraryModel: ObservableObject {
     @Published private(set) var practice: ShortcutPractice?
 
     func beginOnboarding(defaults: UserDefaults = .standard) {
+        guard !BrandConfig.current.launchesDirectly else { return }
         guard machines.isEmpty, guest == nil, practice == nil,
               !defaults.bool(forKey: ShortcutPractice.preference) else { return }
         practice = ShortcutPractice(replay: false)
@@ -437,6 +439,18 @@ final class LibraryModel: ObservableObject {
         guard provisioning != .configuration else { return }
         settingsMenuOpen = false
         guard setup == nil, canCreate() else { return }
+        if distro == nil, image == nil, BrandConfig.current.remoteImage != nil {
+            if let guest, let active = machines.first(where: { $0.id == guest }) {
+                if running != nil {
+                    guard Ask.text("Power off \(active.name)?", "Save your work before setting up another machine. Only one machine can run at a time.",
+                                   button: "Power Off and Continue") != nil else { return }
+                }
+                onReopen(active, ["--new"])
+                return
+            }
+            BrandFlow.createRemoteMachine(model: self, askName: !machines.isEmpty)
+            return
+        }
         // Browsing distributions must leave a running machine alone. Only
         // hand off the chosen source, before collecting any credentials.
         guard distro != nil || image != nil else {
@@ -506,6 +520,23 @@ final class LibraryModel: ObservableObject {
         prepare()
     }
 
+    func startRemoteSetup(machine: String, source: String, skipFirstBoot: Bool) {
+        guard setup == nil, guest == nil else { return }
+        current = machine
+        makeSettings()
+        account = nil
+        diskCreation = nil
+        draft = Draft()
+        provisioning = nil
+        preferences.refreshCommand()
+        setup = Setup(machine: machine, source: source, desktop: .none, imported: false, skipFirstBoot: skipFirstBoot)
+        reload()
+        selected = machine
+        pane = .machine
+        tab = .overview
+        prepare()
+    }
+
     func prepare() {
         guard var s = setup, current == s.machine, guest == nil, let write = s.beginWrite() else { return }
         setup = s
@@ -536,14 +567,18 @@ final class LibraryModel: ObservableObject {
                     diskCreation = nil
                     let first = account
                     account = nil
-                    if setup?.imported == true {
+                    if setup?.skipFirstBoot == true {
+                        setup = nil
+                        onStart()
+                    } else if setup?.imported == true {
                         // It asks for its account on its own console.
                         setup = nil
+                        onStartBehind(first)
                     } else {
                         setup?.phase = .firstBoot
                         setup?.automatic = first?.autologin ?? true
+                        onStartBehind(first)
                     }
-                    onStartBehind(first)
                 }
             } catch {
                 DispatchQueue.main.async { [self] in
@@ -758,6 +793,8 @@ private struct LibraryView: View {
                 if model.machines.isEmpty && model.pane == .machine {
                     if let missing = model.missingAccess {
                         AccessSetup(model: model, access: missing)
+                    } else if BrandConfig.current.remoteImage != nil {
+                        BrandWelcome(model: model, window: window)
                     } else {
                         Welcome(model: model, window: window)
                     }

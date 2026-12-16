@@ -24,9 +24,10 @@ struct Options {
     /// Show the library in a development run, which has no machines of
     /// its own: the window as a new install shows it.
     var onboarding = false
-    /// From the bundle: start the current machine at once, or ask for a
-    /// new one.
+    /// From the bundle: start the current machine at once, open the library,
+    /// or ask for a new one.
     var start = false
+    var library = false
     var newLinux = false
     var newDistro: Distro?
     var newImage: URL?
@@ -53,6 +54,7 @@ struct Options {
             case "--onboarding": o.onboarding = true
             case "--background": o.background = true
             case "--start": o.start = true
+            case "--library": o.library = true
             case "--new": o.newLinux = true
             case "--new-distro":
                 o.newLinux = true
@@ -206,6 +208,7 @@ final class App: NSObject, NSApplicationDelegate {
         // straight to it; the bundle opens on the library.
         guard options.bundled || options.onboarding else { return startLinux() }
         NSApp.setActivationPolicy(.regular)
+        if BrandFlow.onLaunch(app: self) { return }
         if options.start, UserDefaults.standard.string(forKey: "machine") != nil, Machines.current.installed {
             if Machines.current.pendingAutologin != nil {
                 showLibrary()
