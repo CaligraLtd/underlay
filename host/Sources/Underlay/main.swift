@@ -195,6 +195,10 @@ final class App: NSObject, NSApplicationDelegate {
 
     init(options: Options) { self.options = options }
 
+    func applicationWillFinishLaunching(_ note: Notification) {
+        if options.bundled, !options.background { Notices.shared.start() }
+    }
+
     func applicationDidFinishLaunching(_ note: Notification) {
         remote = Remote(app: self)
         if let dir = options.snapshots { return Snapshots.run(to: URL(fileURLWithPath: dir)) }

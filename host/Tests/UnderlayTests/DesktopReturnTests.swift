@@ -37,3 +37,13 @@ import Testing
     #expect(history.lines.first == "+2000ms  space  0/2 visible  full paused active free")
     #expect(history.lines.last?.hasPrefix("+49000ms") == true)
 }
+
+import UserNotifications
+
+@Test func onlyOpeningCurrentBootNotificationReturnsToLinux() {
+    let open = UNNotificationDefaultActionIdentifier
+    #expect(Notices.opensLinux(action: open, session: "a", current: "a"))
+    #expect(!Notices.opensLinux(action: open, session: "a", current: "b"))
+    #expect(!Notices.opensLinux(action: open, session: nil, current: nil))
+    #expect(!Notices.opensLinux(action: UNNotificationDismissActionIdentifier, session: "a", current: "a"))
+}

@@ -2,6 +2,7 @@
 import Foundation
 
 final class Control {
+    let noticeSession = UUID().uuidString
     let path: String
     private var listenFD: Int32 = -1
     private var fd: Int32 = -1

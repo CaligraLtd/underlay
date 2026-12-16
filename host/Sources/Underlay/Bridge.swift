@@ -98,20 +98,30 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
         set { UserDefaults.standard.set(newValue, forKey: "noticesOnMac") }
     }
 
+    func start() {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    static func opensLinux(action: String, session: String?, current: String?) -> Bool {
+        action == UNNotificationDefaultActionIdentifier && session != nil && session == current
+    }
+
     private var asked = false
     /// Linux is not trusted to fill the Mac's screen: a few at a time.
     private var recent: [Date] = []
 
     func show(_ fields: [String]) {
         // Without a bundle there is no notification centre to post to.
-        guard Notices.enabled, Bundled.isBundle, !NSApp.isActive, fields.count >= 3 else { return }
+        guard Notices.enabled, Bundled.isBundle, !NSApp.isActive, fields.count >= 3, let session = Bridge.current?.noticeSession else { return }
         let now = Date()
         recent.removeAll { now.timeIntervalSince($0) > 10 }
         guard recent.count < 5 else { return }
         recent.append(now)
         let centre = UNUserNotificationCenter.current()
         let post = {
+            guard Bridge.current?.noticeSession == session, Notices.enabled else { return }
             let content = UNMutableNotificationContent()
+            content.userInfo = ["session": session]
             content.title = fields[1].isEmpty ? fields[0] : fields[1]
             if !fields[1].isEmpty, !fields[0].isEmpty { content.subtitle = fields[0] }
             content.body = fields[2]
@@ -119,7 +129,6 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
         }
         if asked { post(); return }
         asked = true
-        centre.delegate = self
         centre.requestAuthorization(options: [.alert]) { granted, _ in
             if granted { DispatchQueue.main.async(execute: post) }
         }
@@ -128,10 +137,18 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
     /// A click on one comes back to Linux.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
+        let action = response.actionIdentifier
+        let session = response.notification.request.content.userInfo["session"] as? String
         DispatchQueue.main.async {
-            if let app = NSApp.delegate as? App, app.launched { app.goToLinux() }
-            else { NSApp.activate(ignoringOtherApps: true) }
-            done()
+            defer { done() }
+            guard action == UNNotificationDefaultActionIdentifier, let app = NSApp.delegate as? App else { return }
+            // An old banner must never wake a different machine.
+            if Self.opensLinux(action: action, session: session, current: Bridge.current?.noticeSession) {
+                app.recordDesktop(.notification)
+                app.goToLinux()
+            } else if !app.launched || !app.guestVisible || !NSApp.isActive {
+                app.showLibrary()
+            }
         }
     }
 }

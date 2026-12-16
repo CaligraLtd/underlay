@@ -11,6 +11,7 @@
 //   copy WORD | pasted WORD  test the private pasteboard in background mode
 //   share ro|rw|off|retry   exercise a single UNDERLAY_TEST_SHARE fixture
 //   installer               render the background test library during desktop installation
+//   notice                  local test banner while macOS is in front
 //   state                   how the guest and its set-up are, in the log
 //   blink [fix]             the guest's windows away for three seconds
 //   shot FILE               a picture of the main screen (screencapture)
@@ -120,6 +121,7 @@ final class Remote {
                 let file = URL(fileURLWithPath: folder).appendingPathComponent("installer.png")
                 try? image.representation(using: .png, properties: [:])?.write(to: file, options: .atomic)
             }
+        case "notice": Notices.shared.show(["Linux", "Underlay notification test", "Click to return to Linux."])
         case "state":
             let m = app.library?.model
             if let live = m?.settings?.liveShares, ProcessInfo.processInfo.environment["UNDERLAY_TEST_SHARE"] != nil {
