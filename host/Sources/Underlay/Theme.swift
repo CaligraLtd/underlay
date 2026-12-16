@@ -7,33 +7,50 @@ extension Color {
     }
 }
 
-// Use the Mac’s appearance in the library and in guest controls.
+// Use the Mac’s appearance in the library and in guest controls,
+// with optional per-token hex overrides from brand.json.
 enum Theme {
-    private static func adaptive(_ dark: UInt32, _ light: UInt32) -> NSColor {
-        NSColor(name: nil) { appearance in
+    private static func parseHex(_ hex: String?) -> UInt32? {
+        guard let hex else { return nil }
+        let clean = hex.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "#", with: "")
+            .replacingOccurrences(of: "0x", with: "")
+        guard clean.count == 6 else { return nil }
+        return UInt32(clean, radix: 16)
+    }
+
+    private static func adaptive(_ override: String?, _ dark: UInt32, _ light: UInt32) -> NSColor {
+        if let v = parseHex(override) {
+            return NSColor(srgbRed: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255,
+                           blue: CGFloat(v & 255) / 255, alpha: 1)
+        }
+        return NSColor(name: nil) { appearance in
             let rgb = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-            return NSColor(srgbRed: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+            return NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
                            blue: CGFloat(rgb & 255) / 255, alpha: 1)
         }
     }
 
-    static let inkNS = adaptive(0x151619, 0xF7F8FA)
+    private static var overrides: BrandConfig.ThemeOverrides? { BrandConfig.current.theme }
+
+    static let inkNS = adaptive(overrides?.ink, 0x151619, 0xF7F8FA)
     static let ink = Color(nsColor: inkNS)
-    static let side = Color(nsColor: adaptive(0x1D1F24, 0xEDEFF3))
-    static let surface = Color(nsColor: adaptive(0x202227, 0xFFFFFF))
-    static let raised = Color(nsColor: adaptive(0x2B2E35, 0xFFFFFF))
-    static let line = Color(nsColor: adaptive(0x31343B, 0xDEE1E7))
-    static let edge = Color(nsColor: adaptive(0x40444E, 0xCED2DA))
-    static let text = Color(nsColor: adaptive(0xF5F6F8, 0x191B20))
-    static let text2 = Color(nsColor: adaptive(0xB4BAC5, 0x545C6B))
-    static let text3 = Color(nsColor: adaptive(0x949CAA, 0x656E7B))
-    static let accent = Color(nsColor: adaptive(0x78BAFF, 0x0966CF))
-    static let primary = Color(nsColor: adaptive(0x116ED8, 0x086AD9))
-    static let accentSoft = Color(nsColor: adaptive(0x213B5B, 0xD6E6FA))
-    static let accentLine = Color(nsColor: adaptive(0x335477, 0xBCD7F6))
-    static let green = Color(nsColor: adaptive(0x51D7A5, 0x087956))
-    static let red = Color(nsColor: adaptive(0xFF8F80, 0xBC2E22))
-    static let redSoft = Color(nsColor: adaptive(0x3A1D1B, 0xFFEBE8))
+    static let side = Color(nsColor: adaptive(overrides?.side, 0x1D1F24, 0xEDEFF3))
+    static let surface = Color(nsColor: adaptive(overrides?.surface, 0x202227, 0xFFFFFF))
+    static let raised = Color(nsColor: adaptive(overrides?.raised, 0x2B2E35, 0xFFFFFF))
+    static let line = Color(nsColor: adaptive(overrides?.line, 0x31343B, 0xDEE1E7))
+    static let edge = Color(nsColor: adaptive(overrides?.edge, 0x40444E, 0xCED2DA))
+    static let text = Color(nsColor: adaptive(overrides?.text, 0xF5F6F8, 0x191B20))
+    static let text2 = Color(nsColor: adaptive(overrides?.text2, 0xB4BAC5, 0x545C6B))
+    static let text3 = Color(nsColor: adaptive(overrides?.text3, 0x949CAA, 0x656E7B))
+    static let accent = Color(nsColor: adaptive(overrides?.accent, 0x78BAFF, 0x0966CF))
+    static let primary = Color(nsColor: adaptive(overrides?.primary ?? overrides?.accent, 0x116ED8, 0x086AD9))
+    static let onAccent = Color(nsColor: adaptive(overrides?.onAccent, 0xFFFFFF, 0xFFFFFF))
+    static let accentSoft = Color(nsColor: adaptive(overrides?.accentSoft, 0x213B5B, 0xD6E6FA))
+    static let accentLine = Color(nsColor: adaptive(overrides?.accentLine, 0x335477, 0xBCD7F6))
+    static let green = Color(nsColor: adaptive(overrides?.green, 0x51D7A5, 0x087956))
+    static let red = Color(nsColor: adaptive(overrides?.red, 0xFF8F80, 0xBC2E22))
+    static let redSoft = Color(nsColor: adaptive(overrides?.redSoft, 0x3A1D1B, 0xFFEBE8))
 }
 
 struct UButton: ButtonStyle {
@@ -51,7 +68,7 @@ struct UButton: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         let fill: Color, ink: Color, stroke: Color
         switch kind {
-        case .primary: (fill, ink, stroke) = (Theme.primary, .white, .clear)
+        case .primary: (fill, ink, stroke) = (Theme.primary, Theme.onAccent, .clear)
         case .secondary: (fill, ink, stroke) = (Theme.raised, Theme.text, Theme.edge)
         case .quiet: (fill, ink, stroke) = (.clear, Theme.text2, .clear)
         case .careful: (fill, ink, stroke) = (Theme.redSoft, Theme.red, Theme.red.opacity(0.35))

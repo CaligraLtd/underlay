@@ -14,7 +14,7 @@ enum Brand {
 
     /// The lit colour where it has to carry text or a control: the light
     /// blue on dark, a deeper one on light, where that would not read.
-    static let accent = Color(nsColor: NSColor(name: nil) { a in
+    static let accent: Color = BrandConfig.current.theme?.accent != nil ? Theme.accent : Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(red: 0.208, green: 0.706, blue: 0.941, alpha: 1)
             : NSColor(red: 0.059, green: 0.478, blue: 0.722, alpha: 1)
