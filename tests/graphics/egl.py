@@ -33,6 +33,16 @@ def ready(_):
     return 0
 
 
+# opengl.py has loaded libGL, but neither a display nor a Vulkan device
+# has been opened. Scope the change to this test process.
+stress = sys.argv[1].startswith('swap-')
+if stress:
+    import os
+    if sys.argv[1] == 'swap-sync':
+        os.environ['VN_PERF'] = 'no_async_present'
+    else:
+        os.environ.pop('VN_PERF', None)
+
 gtk.gtk_init(None, None)
 window = P(gtk.gtk_window_new(0))
 gtk.gtk_window_set_decorated(window, 0)
@@ -68,8 +78,23 @@ for i in range(int(sys.argv[2])):
         if not gtk.g_main_context_iteration(None, 0):
             break
     ticks.append(time.monotonic_ns())
-    renderer.render(width, height, scale, i)
+    w = width
+    if stress:
+        # Exercise interval changes alone and in combination with a resize.
+        # The marker stays near the center at both sizes.
+        if i % 7 == 0:
+            checked(egl.eglSwapInterval(d, (i // 7) % 2), 'change swap interval')
+        w -= (i // 11 % 2) * 12
+        if i % 11 == 0:
+            wl.wl_egl_window_resize(native, w * scale, height * scale, 0, 0)
+            gl.glViewport(0, 0, w * scale, height * scale)
+    renderer.render(w, height, scale, i)
     checked(egl.eglSwapBuffers(d, out), 'swap')
+    if stress and i % 11 == 0:
+        actual = I()
+        checked(egl.eglQuerySurface(d, out, 0x3057, c.byref(actual)), 'query width')
+        if actual.value != w * scale:
+            raise RuntimeError(f'Expected width {w * scale}, got {actual.value}')
 egl.eglMakeCurrent(d, None, None, None)
 egl.eglDestroySurface(d, out)
 egl.eglDestroyContext(d, ctx)

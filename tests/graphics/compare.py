@@ -141,6 +141,9 @@ END""")
     if args.gl or args.egl:
         workload = 'egl' if args.egl else 'gl'
         script = Path(__file__).with_name('opengl.py').read_text() + '\n' + script
+    if args.swap_stress:
+        workload = 'swap-' + args.swap_stress
+        (args.out / 'swap.txt').write_text(args.swap_stress)
     if args.patch:
         workload = 'patch'
         (args.out / 'patch.txt').write_text('128x128')
@@ -203,8 +206,13 @@ def run(args):
         rows = []
 
         def guest(script, check=True):
-            result = sp.run([args.cli, '-u', 'root', '--', 'sh', '-ec', script], env=env,
-                            capture_output=True, timeout=30 + 3 * args.motion / args.hz, text=True)
+            limit = 30 + 3 * args.motion / args.hz
+            try:
+                result = sp.run([args.cli, '-u', 'root', '--', 'sh', '-ec', script], env=env,
+                                capture_output=True, timeout=limit, text=True)
+            except sp.TimeoutExpired:
+                # The command line can contain the entire embedded client.
+                raise TimeoutError(f'{args.out}: guest command exceeded {limit:g}s') from None
             if check and result.returncode:
                 raise RuntimeError(result.stdout + result.stderr)
             return result
@@ -263,10 +271,14 @@ if __name__ == '__main__':
     paint = parser.add_mutually_exclusive_group()
     paint.add_argument('--app', choices=['browser', 'editor'])
     paint.add_argument('--egl', action='store_true', help='pace OpenGL with Wayland EGL swaps')
+    parser.add_argument('--swap-stress', choices=['sync', 'auto'],
+                        help='resize and switch EGL swap intervals, with synchronous or default Venus presentation')
     paint.add_argument('--gl', action='store_true', help='draw --motion with OpenGL')
     paint.add_argument('--patch', action='store_true', help='animate only the marker during --motion')
     modes.add_argument('--motion', type=int, default=0, metavar='TICKS')
     args = parser.parse_args()
+    if args.swap_stress and not args.egl:
+        parser.error('swap stress requires --egl and --motion')
     if args.app == 'editor' and (args.motion or args.latency):
         parser.error('the editor test has its own fixed input sequence')
     if args.sweeps != 1 and (args.app or args.latency):

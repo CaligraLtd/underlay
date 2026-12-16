@@ -281,3 +281,19 @@ run. For the built-in panel add `--panel retina --hz 120 --display-clock
 The application runs end after the workload and omit the pointer phase.
 Use the same browser, terminal, screen scale and session when comparing
 changes. The receiver's pixel sampling runs only in the harness.
+
+## Wayland resize and presentation stress
+
+Use `--egl --motion 720 --swap-stress sync` with the same base and kit
+as a control. Repeat on a separate clone with `--swap-stress auto`.
+The first sets `VN_PERF=no_async_present` in the test client. The
+second removes that variable and leaves presentation to Mesa. Neither
+changes the compositor or the installed session. The test alternates
+the requested swap interval every seven frames and changes the native
+window width every eleven, checking the EGL surface size after swaps.
+The driver may clamp interval zero.
+
+Compare completed swaps, timeouts and marker progress. A blocked client
+is a failure. Keep the trace and check the last change of the marker.
+A timeout alone cannot distinguish a lock inversion from a compositor
+or queue stall. These changing sizes are unsuitable for comparing fps.

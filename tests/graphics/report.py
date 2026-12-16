@@ -127,6 +127,9 @@ def report(path):
             pointer_moves=sum(r[0] == "move" for r in moves),
             pointer_frames=sum(r[0] == "frame" for r in moves),
         )
+    stress = path / "swap.txt"
+    if stress.exists():
+        extra["swap_stress"] = stress.read_text()
     renderer = path / "renderer.txt"
     if renderer.exists():
         extra["renderer"] = renderer.read_text().strip()
