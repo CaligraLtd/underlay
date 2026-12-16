@@ -95,7 +95,7 @@ struct Scanout {
     vsync: Option<(u64, u64)>,
     /// A fast guest can finish a second frame before the same refresh.
     /// Keep a shorter head start until rendering needs more time again.
-    fast: bool,
+    fast_frames: u8,
     /// When the last flush was let go and why (a `RELEASED_*`); the guest's
     /// next frame starts there.
     released: (u64, u32),
@@ -109,11 +109,15 @@ impl Scanout {
         // an alternating pair of long and short frame intervals.
         let elapsed = now.saturating_sub(self.released.0);
         if !matches!(self.released.1, RELEASED_TIMED | RELEASED_REPORTED) || elapsed >= period / 2 {
-            self.fast = false;
+            self.fast_frames = 0;
         } else if elapsed < early.saturating_add(DEFAULT_LEAD_NS) {
-            self.fast = true;
+            self.fast_frames = self.fast_frames.saturating_add(1);
+        } else if self.fast_frames < 2 {
+            self.fast_frames = 0;
         }
-        if self.fast { early.min(DEFAULT_LEAD_NS) } else { early }
+        // A single short frame is common after a late one. Wait for
+        // consecutive fast frames before changing the next deadline.
+        if self.fast_frames >= 2 { early.min(DEFAULT_LEAD_NS) } else { early }
     }
 }
 
@@ -245,7 +249,7 @@ impl Presents {
         if let Some(s) = guard.0.get_mut(scanout as usize) {
             s.disconnected = !enabled;
             s.changed_ns = now_ns();
-            s.fast = false;
+            s.fast_frames = 0;
             s.released = (0, 0);
             s.vsync = None;
             if let Some(pending) = s.pending.take() {
@@ -367,15 +371,19 @@ mod tests {
         let early = 2_000_000;
         assert_eq!(s.head_start(1, hz120, early), early);
         s.released = (10_000_000, RELEASED_TIMED);
-        assert_eq!(s.head_start(11_500_000, hz120, early), 500_000);
+        assert_eq!(s.head_start(11_500_000, hz120, early), early);
+        s.released = (15_000_000, RELEASED_TIMED);
+        assert_eq!(s.head_start(16_500_000, hz120, early), 500_000);
         s.released = (20_000_000, RELEASED_REPORTED);
         assert_eq!(s.head_start(23_000_000, hz120, early), 500_000);
         assert_eq!(s.head_start(25_000_000, hz120, early), early);
         s.released = (26_000_000, RELEASED_TIMED);
-        assert_eq!(s.head_start(27_100_000, hz120, early), 500_000);
-        assert_eq!(s.head_start(27_100_000, hz120, 0), 0);
+        assert_eq!(s.head_start(27_100_000, hz120, early), early);
+        s.released = (28_000_000, RELEASED_TIMED);
+        assert_eq!(s.head_start(29_100_000, hz120, early), 500_000);
         s.released = (30_000_000, RELEASED_DEADLINE);
         assert_eq!(s.head_start(30_100_000, hz120, early), early);
+        assert_eq!(s.head_start(31_100_000, hz120, 0), 0);
     }
 
     #[test]

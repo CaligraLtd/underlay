@@ -308,19 +308,29 @@ replaced before any vsync showed them.
 
 1. The guest kernel fences every flush of its primary plane and completes
    the page flip when the host signals the fence.
-2. libkrun holds the fence until the display backend reports that the
-   frame is on screen.
-3. `underlayd` releases the fence on the display's vsync timeline, which
-   the app reports from a display link.
+2. libkrun holds that fence while the display backend has a pending
+   frame for the output.
+3. The app supplies vsync times from the display link. `underlayd`
+   uses them to schedule the release, or releases on the app's report
+   when the timeline has gone idle.
 
-The guest is never more than one frame ahead of the display, so two
-frames cannot fall into one refresh.
+A fast guest can finish a second frame before the refresh that was
+meant to show the first. Count changes to a visible marker at each
+refresh to detect both replacements and repeated content. See the
+[Wayland tests](../tests/graphics/README.md#sustained-scrolling).
 
 **Tuning.** Releasing the guest exactly at the vsync left it too little
 time. Its round trip takes about 5 ms, and it missed up to 71 vsyncs in
 30 seconds. Releasing 2 ms before the vsync that shows the current frame
 produced 119.9 frames per second with no missed vsyncs. Leads of 3 and
 4 ms were no better.
+
+When two consecutive frames return in under 2.5 ms, the VMM shortens
+that output's head start to 0.5 ms. It goes back to 2 ms when a frame
+takes at least half a refresh period, or when the output or timeline
+resets. A single quick frame after a slow one leaves the timing alone.
+The decision uses existing release and arrival timestamps. It adds
+no polling, interpolation or texture reads.
 
 **Consequences.** A frame that the app never reports is released after
 50 ms, so a hidden window slows the guest to 20 frames per second and

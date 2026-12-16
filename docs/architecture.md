@@ -132,22 +132,25 @@ A whole frame replaces a single background layer. For small changes the
 app adds 256-pixel tiles above that layer, all backed by the newest complete
 surface. When the tiles cover more than a quarter of the grid the newest
 surface becomes the background. This bounds display references to two
-surfaces per scanout.
+surfaces per scanout. Once the first frame is in place, an empty damage
+report leaves those layers untouched. The app still acknowledges the frame.
 
 ### Pacing
 
 The guest kernel fences each flush of its primary plane and completes the
 page flip when the host signals the fence. `underlayd` releases the fence
 on the vsync timeline of the display, which the app reports from a
-display link. The guest therefore draws at most one frame ahead of the
-Mac's display. Pacing is described in detail in
+display link. Each output adjusts how early it releases the next frame
+to reduce replacements within a single refresh. The app pauses the
+display link after five idle ticks. Pacing is described in detail in
 [design.md](design.md#frame-pacing-is-driven-by-the-macs-display).
 
 ### Cursor
 
-The guest's cursor is a virtio-gpu cursor plane. `underlayd` forwards the
-cursor image and its position to the app, which draws it in its own
-layer. Moving the pointer does not make the guest render a frame.
+When the compositor uses the virtio-gpu cursor plane, `underlayd` forwards
+the cursor image and its position to a separate layer in the app. A
+compositor may also redraw the desktop during pointer motion. A software
+cursor travels as part of the frame.
 
 ### The notch
 
