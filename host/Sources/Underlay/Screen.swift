@@ -216,6 +216,44 @@ final class ScreenView: NSView {
 final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
     let view: ScreenView
     private var bar: WindowBar?
+    private var windowedPlacement: (frame: NSRect, display: String)?
+    private static let titledStyle: NSWindow.StyleMask = [.titled, .resizable, .closable, .miniaturizable]
+
+    /// Keep the view and its live scanout, cursor, input translator and HUD.
+    /// The covering frame must never become the saved window position.
+    func setCovering(_ covering: Bool, on screen: NSScreen, machine: Machine?,
+                     action: @escaping (GuestAction) -> Void) {
+        guard styleMask.contains(.titled) == covering else { return }
+        view.input.releaseAll()
+        if isMiniaturized { deminiaturize(nil) }
+        if covering {
+            windowedPlacement = (frame, Screens.key(self.screen ?? screen))
+            if !frameAutosaveName.isEmpty {
+                saveFrame(usingName: frameAutosaveName)
+                setFrameAutosaveName("")
+            }
+            toolbar = nil
+            bar = nil
+            styleMask = .borderless
+            configureCovering()
+            cover(screen)
+        } else {
+            level = .normal
+            collectionBehavior = [.fullScreenNone]
+            styleMask = Self.titledStyle
+            hasShadow = true
+            installBar(on: screen, machine: machine, action: action)
+        }
+        makeFirstResponder(view)
+        view.refreshCursor()
+    }
+
+    private func configureCovering() {
+        level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+        // GuestSpace.restore orders each off-Space scanout back in.
+        collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary, .moveToActiveSpace]
+        hasShadow = false
+    }
 
     func installBar(on screen: NSScreen, machine: Machine?, action: @escaping (WindowBar.Action) -> Void) {
         guard styleMask.contains(.titled) else { return }
@@ -226,16 +264,23 @@ final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
                         logo: logo, managed: machine != nil, action: action)
         // Each scanout remembers its window independently of fullscreen.
         cover(screen)
-        guard let machine else { return }
-        let key = "Guest-\(machine.id)-\(Screens.key(screen))"
+        let key = machine.map { "Guest-\($0.id)-\(Screens.key(screen))" }
+        defer { if let key { setFrameAutosaveName(key) } }
         let initial = frame
         let chrome = frame.height - contentRect(forFrameRect: frame).height
-        if setFrameUsingName(key, force: true) {
-            let visible = self.screen?.visibleFrame ?? screen.visibleFrame
-            let restored = WindowPlacement.guest(frame, in: visible, aspect: screen.frame.size, chrome: chrome)
-            setFrame(restored ?? initial, display: true)
+        let saved: NSRect
+        let destination: NSScreen
+        if let placement = windowedPlacement {
+            saved = placement.frame
+            destination = NSScreen.screens.first { Screens.key($0) == placement.display } ?? screen
+        } else if let key, setFrameUsingName(key, force: true) {
+            saved = frame
+            destination = self.screen ?? screen
+        } else {
+            return
         }
-        setFrameAutosaveName(key)
+        let restored = WindowPlacement.guest(saved, in: destination.visibleFrame, aspect: screen.frame.size, chrome: chrome)
+        setFrame(restored ?? initial, display: true)
     }
 
     func windowDidResize(_ notification: Notification) {
@@ -267,7 +312,7 @@ final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
     init(screen: NSScreen, input: InputTranslator, capture: PointerCapture, covering: Bool) {
         view = ScreenView(frame: NSRect(origin: .zero, size: screen.frame.size), input: input, capture: capture)
         super.init(contentRect: screen.frame,
-                   styleMask: covering ? [.borderless] : [.titled, .resizable, .closable, .miniaturizable],
+                   styleMask: covering ? [.borderless] : Self.titledStyle,
                    backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         acceptsMouseMovedEvents = true
@@ -278,12 +323,8 @@ final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
         initialFirstResponder = view
         makeFirstResponder(view)
         delegate = self
-        if covering {
-            level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
-            // GuestSpace.restore orders each off-Space scanout back in.
-            collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary, .moveToActiveSpace]
-            hasShadow = false
-        }
+        if covering { configureCovering() }
+        else { collectionBehavior = [.fullScreenNone] }
         cover(screen)
     }
 

@@ -6,7 +6,7 @@
 //                           make a new Linux, as the library's sheet does
 //   cancel | retry | quit   cancel or retry a disk build, or quit the app
 //   start                   the library's Start, for the machine chosen
-//   library | settings | linux | mac | suspend | restart | stop | keys | edge
+//   library | settings | linux | mac | windowed | fullscreen | suspend | restart | stop | keys | edge
 //   type CODE...            tap Linux key codes in the guest (e.g. 28 for Enter)
 //   copy WORD | pasted WORD  test the private pasteboard in background mode
 //   share ro|rw|off|retry   exercise a single UNDERLAY_TEST_SHARE fixture
@@ -129,7 +129,10 @@ final class Remote {
             let ready = app.guestState.run == .running && m?.guest != nil && m?.setup == nil
             NSLog("Underlay: state: run %@, setup %@, boot %@, ready %d", String(describing: app.guestState.run),
                   String(describing: m?.setup?.phase), m?.setup?.boot.rawValue ?? "-", ready ? 1 : 0)
+            NSLog("Underlay: presentation: %@", app.options.windowed ? "windowed" : "fullscreen")
         case "linux": app.goToLinux()
+        case "windowed": app.performGuestAction(.exitFullScreen)
+        case "fullscreen": app.performGuestAction(.enterFullScreen)
         case "displays":
             for d in Screens.connected() {
                 NSLog("Underlay: display %@ (%@) is %@'s, scanout %@", d.name, d.id, d.owner.rawValue,

@@ -107,7 +107,9 @@ struct Options {
 }
 
 final class App: NSObject, NSApplicationDelegate {
-    let options: Options
+    private(set) var options: Options
+    private var changingPresentation = false
+    private var pendingScreenChange = false
     var windows: [Int: ScreenWindow] = [:]
     var pacers: [Int: Pacer] = [:]
     var modes: [Int: ScreenMode] = [:]
@@ -597,8 +599,65 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
+    var canChangePresentation: Bool {
+        launched && !options.background && !away && !sleep.manual && !stopping && !restarting &&
+            !changingPresentation && !windows.isEmpty && NSApp.modalWindow == nil &&
+            library?.window.attachedSheet == nil && !windows.values.contains { $0.attachedSheet != nil }
+    }
+
+    /// Change the Mac windows only. No display disconnects, no replacement
+    /// scanouts, and no VM restart. Leave the key tap before altering windows.
+    @objc func toggleGuestPresentation() {
+        guard canChangePresentation else { return }
+        let wasWindowed = options.windowed
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.canChangePresentation, self.options.windowed == wasWindowed else { return }
+            self.changePresentation()
+        }
+    }
+
+    private func changePresentation() {
+        let screens = Screens.current()
+        guard screens.count == windows.count,
+              windows.allSatisfy({ screens[$0.key]?.id == slotDisplay[$0.key] }),
+              let focus = (NSApp.keyWindow as? ScreenWindow) ?? cursorWindow() ?? windows.values.first
+        else { syncScreens(); return }
+
+        changingPresentation = true
+        hideEscape()
+        hideEdgeBar()
+        releasePointer()
+        if library?.isVisible == true { library?.window.close() }
+        options.windowed.toggle()
+        NSApp.presentationOptions = options.windowed ? [] : App.guestPresentation
+        let machine = options.bundled ? Machines.current : nil
+        for (slot, window) in windows {
+            guard let screen = screens[slot]?.screen else { continue }
+            window.setCovering(!options.windowed, on: screen, machine: machine) { [weak self] in
+                self?.performGuestAction($0)
+            }
+            reattachLinks(slot)
+        }
+        sendNotches()
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        if options.windowed {
+            windows.values.forEach { $0.orderFront(nil) }
+            focus.makeKeyAndOrderFront(nil)
+        } else {
+            GuestSpace.restore(Array(windows.values), focus: focus)
+        }
+        changingPresentation = false
+        if pendingScreenChange {
+            pendingScreenChange = false
+            syncScreens()
+        }
+        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+        takeInput()
+        Gamepads.shared.focusChanged()
+    }
+
     /// Tells the guest, through its agent, which part of each scanout the
-    /// notch hides. A window (development) shows no notch.
+    /// notch hides. A titled window shows no notch.
     func sendNotches() {
         let screens = Screens.current()
         for slot in 0..<Screens.count {
@@ -612,6 +671,9 @@ final class App: NSObject, NSApplicationDelegate {
     /// Gives every present screen a window and tells the guest which
     /// scanouts have a display, at what mode.
     func syncScreens(initial: Bool = false) {
+        // AppKit can report a workspace change synchronously when the
+        // Dock returns. Reconcile only after every window has its new style.
+        if changingPresentation { pendingScreenChange = true; return }
         let displays = Screens.connected()
         var screens: [Int: ConnectedDisplay] = [:]
         for d in displays { if let slot = d.slot { screens[slot] = d } }
@@ -808,7 +870,7 @@ final class App: NSObject, NSApplicationDelegate {
     func takePointer() {
         // Not while the settings show: the pointer is macOS's then, whatever
         // else (a change of screens, the menu bar coming back) asks.
-        guard !options.windowed, !options.background, !away, !capture.on, edgeBar == nil,
+        guard !changingPresentation, !options.windowed, !options.background, !away, !capture.on, edgeBar == nil,
               NSApp.isActive, !NSApp.isHidden, NSApp.modalWindow == nil,
               let w = NSApp.keyWindow as? ScreenWindow, let screen = w.screen else { return }
         capture.begin(park: globalPoint(parkingPlace(on: screen)))
@@ -956,7 +1018,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// and quits (again: stops it at once), H hides Underlay to get back to
     /// macOS, comma opens the settings, S suspends the guest, R restarts
     /// it, F shows or hides the stutter figures, T starts and ends a frame
-    /// trace.
+    /// trace. W switches between titled and covering windows.
     func chord(_ e: NSEvent) -> Bool {
         guard e.modifierFlags.isSuperset(of: [.control, .option, .command]) else { return false }
         if let practice = library?.model.practice, practice.active {
@@ -966,7 +1028,7 @@ final class App: NSObject, NSApplicationDelegate {
         // The list of these has done its work, or was not wanted.
         escapeTimer?.invalidate()
         escapeTimer = nil
-        let ours: Set<UInt16> = [0x0C, 0x04, 0x2B, 0x01, 0x0F, 0x03, 0x11, 0x02]
+        let ours: Set<UInt16> = [0x0C, 0x04, 0x2B, 0x01, 0x0F, 0x03, 0x11, 0x02, UInt16(kVK_ANSI_W)]
         guard ours.contains(e.keyCode) else { return false }
         // A held chord repeats; one press is one act.
         guard !e.isARepeat else { return true }
@@ -988,6 +1050,8 @@ final class App: NSObject, NSApplicationDelegate {
             suspendGuest()
         case 0x0F:
             restartGuest()
+        case UInt16(kVK_ANSI_W):
+            toggleGuestPresentation()
         case 0x03:
             toggleHUD()
         case 0x11:

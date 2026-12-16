@@ -65,7 +65,7 @@ service.
 
 | App option | Effect |
 |---|---|
-| `--windowed` | Runs in a window with a compact native toolbar. In a bundled run it opens the machine library, shared folders and resources. A standalone developer run has a performance monitor button. The pointer stays with macOS and is sent to the guest as an absolute pointer. |
+| `--windowed` | Starts in a window with a compact native toolbar. Press ⌃⌥⌘W to enter or exit full screen without restarting the VM. In a bundled run it opens the machine library, shared folders and resources. A standalone developer run has a performance monitor button. The pointer stays with macOS and is sent to the guest as an absolute pointer. |
 | `--background` | Starts behind other applications |
 | `--onboarding` | Shows the library as a new installation does |
 | `--start` | From the bundle: starts the machine last chosen without showing the library |

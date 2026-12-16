@@ -113,12 +113,20 @@ on **Resources → Nested virtualization** and restart the machine.
 
 ## Usage
 
-Every key goes to Linux. Underlay reserves a small set of chords that use
-Control-Option-Command:
+Press **⌃⌥⌘W** to switch between full screen and resizable windows while
+Linux is running. All Linux displays switch together. Your apps stay open
+and each window returns to its previous size and position.
+
+In full screen, push the pointer against the middle of the top edge and
+choose **Exit Full Screen**. In a window, choose **Enter Full Screen** in
+the toolbar. You can also use the Underlay menu bar icon on the Mac.
+
+Underlay sends keys to Linux and reserves these Control-Option-Command shortcuts.
 
 | Shortcut | Action |
 |---|---|
 | ⌃⌥⌘H | Switch between Linux and macOS |
+| ⌃⌥⌘W | Enter or exit full screen |
 | ⌃⌥⌘, | Open Underlay's settings |
 | ⌃⌥⌘S | Suspend Linux and switch to macOS |
 | ⌃⌥⌘R | Restart Linux |
@@ -127,7 +135,8 @@ Control-Option-Command:
 | ⌃⌥⌘F | Show or hide frame statistics |
 
 Hold Control–Option–Command in Linux to see the keys for switching to
-macOS, opening Settings, suspending, restarting and powering off.
+macOS, changing window mode, opening Settings, suspending, restarting
+and powering off.
 Open **Settings → Shortcuts** for the full list.
 
 During your first installation, you can add the `underlay` command to

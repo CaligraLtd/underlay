@@ -66,9 +66,10 @@ final class EdgeBar {
 
     init(over window: NSWindow, machine: Machine, action: @escaping (GuestAction) -> Void,
          mac: @escaping () -> Void, gone: @escaping () -> Void) {
-        let host = FirstClickHost(rootView: EdgeBarView(machine: machine, action: action, mac: mac))
-        let size = host.fittingSize
         let f = (window.screen ?? NSScreen.main)?.frame ?? window.frame
+        let host = FirstClickHost(rootView: EdgeBarView(machine: machine, action: action, mac: mac,
+                                                        compact: f.width < 950))
+        let size = host.fittingSize
         // Under the notch, where the screen has one.
         let top = f.maxY - (window.screen?.safeAreaInsets.top ?? 0) - 10
         panel = NSPanel(contentRect: NSRect(x: f.midX - size.width / 2, y: top - size.height, width: size.width, height: size.height),
@@ -100,6 +101,7 @@ struct EdgeBarView: View {
     let machine: Machine
     let action: (GuestAction) -> Void
     let mac: () -> Void
+    var compact = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -108,9 +110,16 @@ struct EdgeBarView: View {
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                 .padding(.leading, 5).padding(.trailing, 10)
             Divider().frame(height: 22).padding(.horizontal, 4)
-            ForEach([GuestAction.library, .sharing, .resources], id: \.self) { item in
-                Button { action(item) } label: { Label(item.label, systemImage: item.symbol) }
-                    .ubutton(.quiet, .small)
+            ForEach([GuestAction.library, .sharing, .resources, .exitFullScreen], id: \.self) { item in
+                Button { action(item) } label: {
+                    if compact, item != .exitFullScreen {
+                        Label(item.label, systemImage: item.symbol).labelStyle(.iconOnly)
+                    } else {
+                        Label(item.label, systemImage: item.symbol)
+                    }
+                }
+                .ubutton(.quiet, .small)
+                .help(item.help)
             }
             Button(action: mac) {
                 HStack(spacing: 8) {

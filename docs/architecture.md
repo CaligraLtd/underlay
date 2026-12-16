@@ -109,9 +109,14 @@ grows the last partition if necessary and extends the root filesystem.
 
 ## Display
 
-Each Mac display becomes a virtio-gpu scanout. The app opens one
-full-screen window per display and passes a `--display` argument for each
-to `underlayd`.
+Each display assigned to Linux gets a virtio-gpu scanout. The app opens
+one window per scanout and passes a `--display` argument for each to
+`underlayd`.
+
+⌃⌥⌘W changes all Linux windows between full screen and windowed mode.
+The same views keep their scanouts, surfaces and input translators.
+The app restores each window’s placement, updates the notch information
+and reattaches display links without changing guest display modes.
 
 ### Rendering
 
@@ -154,7 +159,7 @@ cursor travels as part of the frame.
 
 ### The notch
 
-The window covers the whole panel, including the area on either side of
+In full screen the window covers the panel, including the area either side of
 the MacBook's notch, so the guest has every pixel. The rectangle hidden
 by the notch is published by the agent on the system bus so that a
 desktop can keep it clear:
@@ -211,7 +216,10 @@ trace for the benchmarking harness.
 
 ### Trackpad and mouse
 
-While Underlay is in front, the guest owns the pointer. The trackpad's
+In windowed mode macOS keeps the pointer. The guest receives absolute
+coordinates inside each Linux window.
+
+In full screen with Linux in front, the guest owns the pointer. The trackpad's
 touches are forwarded as a multitouch touchpad of the same physical size
 (named "Underlay Touchpad"), and the guest's libinput interprets them.
 `underlay-guest` configures the touchpad with Apple's defaults:

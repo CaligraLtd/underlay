@@ -74,6 +74,10 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             _ = add("Settings…", #selector(menuSettings), launched ? "," : "", "gearshape", menu)
             _ = add("Show Logs", #selector(menuLogs), "", "doc.text", menu)
         }
+        if canChangePresentation {
+            let mode = GuestAction.presentation(windowed: options.windowed)
+            _ = add(mode.label, #selector(toggleGuestPresentation), GuestShortcut.window.rawValue.lowercased(), mode.symbol, menu)
+        }
         if launched {
             _ = add(UserDefaults.standard.bool(forKey: "hud") ? "Hide Frame Statistics" : "Show Frame Statistics",
                     #selector(menuHUD), "f", "waveform.path.ecg", menu)
@@ -321,7 +325,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             away = false
             installMainMenu(false)
             guard !stopping || vm?.isRunning == true else { return }
-            NSApp.presentationOptions = App.guestPresentation
+            NSApp.presentationOptions = options.windowed ? [] : App.guestPresentation
             if settingsFromLinux, !windows.isEmpty {
                 activateGuest()
             } else {
@@ -460,7 +464,8 @@ final class EscapeOverlay {
     private let panel: NSPanel
 
     init(over window: NSWindow, stopping: Bool) {
-        let host = NSHostingView(rootView: EscapeView(stopping: stopping, compact: window.frame.width < 560))
+        let host = NSHostingView(rootView: EscapeView(stopping: stopping, compact: window.frame.width < 660,
+                                                      mode: .presentation(windowed: window.styleMask.contains(.titled))))
         let size = host.fittingSize
         let f = window.frame
         panel = NSPanel(contentRect: NSRect(x: f.midX - size.width / 2, y: f.midY - size.height / 2,
@@ -486,6 +491,7 @@ final class EscapeOverlay {
 private struct EscapeView: View {
     let stopping: Bool
     let compact: Bool
+    let mode: GuestAction
 
     private func item(_ shortcut: GuestShortcut, _ symbol: String, _ label: String? = nil) -> some View {
         VStack(spacing: 8) {
@@ -503,13 +509,16 @@ private struct EscapeView: View {
         let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
         let force = compact ? "Force Off" : "Force Power Off"
         VStack(spacing: 14) {
-            HStack(spacing: 0) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(compact ? 80 : 100), spacing: 0),
+                                     count: compact ? 3 : 6), spacing: 14) {
                 item(.switchSystem, "macwindow", compact ? "Mac" : "Switch to Mac")
+                item(.window, mode.symbol, mode == .enterFullScreen ? "Full Screen" : "Window")
                 item(.settings, "gearshape", "Settings")
                 item(.suspend, "pause")
                 item(.restart, "arrow.clockwise")
                 item(.power, "power", stopping ? force : nil)
             }
+            .frame(width: compact ? 240 : 600)
             if stopping {
                 Text("Press Q again to force power off. Unsaved work will be lost.")
                     .font(.system(size: 12)).foregroundStyle(Theme.text)

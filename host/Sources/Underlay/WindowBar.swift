@@ -4,29 +4,53 @@ import AppKit
 
 /// The same destinations in the title bar, full screen and status menu.
 enum GuestAction: String {
-    case library, sharing, resources, performance
+    case library, sharing, resources, performance, enterFullScreen, exitFullScreen
+
+    static func presentation(windowed: Bool) -> Self {
+        windowed ? .enterFullScreen : .exitFullScreen
+    }
 
     var tab: LibraryModel.Tab? {
         switch self {
         case .library: .overview
         case .sharing: .sharing
         case .resources: .resources
-        case .performance: nil
+        case .performance, .enterFullScreen, .exitFullScreen: nil
         }
     }
 
     var label: String {
+        if self == .enterFullScreen { return "Enter Full Screen" }
+        if self == .exitFullScreen { return "Exit Full Screen" }
         if self == .library { return "Library" }
         return tab?.title ?? "Toggle Frame Statistics"
     }
 
-    var symbol: String { tab?.symbol ?? "gauge.with.dots.needle.67percent" }
+    var symbol: String {
+        switch self {
+        case .enterFullScreen: "arrow.up.left.and.arrow.down.right"
+        case .exitFullScreen: "arrow.down.right.and.arrow.up.left"
+        default: tab?.symbol ?? "gauge.with.dots.needle.67percent"
+        }
+    }
+
+    var help: String {
+        switch self {
+        case .enterFullScreen, .exitFullScreen: "\(label) (⌃⌥⌘\(GuestShortcut.window.rawValue))"
+        default: label
+        }
+    }
 }
 
 extension App {
     func performGuestAction(_ action: GuestAction) {
-        if let tab = action.tab { showLibrary(tab: tab) }
-        else { toggleHUD() }
+        switch action {
+        case .enterFullScreen, .exitFullScreen:
+            guard action == .presentation(windowed: options.windowed) else { return }
+            toggleGuestPresentation()
+        case .performance: toggleHUD()
+        default: showLibrary(tab: action.tab)
+        }
     }
 }
 
@@ -95,9 +119,9 @@ final class WindowBar: NSObject, NSToolbarDelegate {
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         if managed {
             return [ID(Action.library.rawValue), .flexibleSpace, identity, .flexibleSpace,
-                    ID(Action.sharing.rawValue), ID(Action.resources.rawValue)]
+                    ID(Action.sharing.rawValue), ID(Action.resources.rawValue), ID(Action.enterFullScreen.rawValue)]
         }
-        return [.flexibleSpace, identity, .flexibleSpace, ID(Action.performance.rawValue)]
+        return [.flexibleSpace, identity, .flexibleSpace, ID(Action.performance.rawValue), ID(Action.enterFullScreen.rawValue)]
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -117,7 +141,8 @@ final class WindowBar: NSObject, NSToolbarDelegate {
         }
         guard let action = Action(rawValue: id.rawValue) else { return nil }
         item.label = action.label
-        item.toolTip = action.label
+        item.toolTip = action.help
+        if action == .enterFullScreen { item.visibilityPriority = .high }
         item.image = NSImage(systemSymbolName: action.symbol, accessibilityDescription: action.label)
         item.target = self
         item.action = #selector(invoke(_:))

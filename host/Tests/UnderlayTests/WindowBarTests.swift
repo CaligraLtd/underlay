@@ -30,10 +30,62 @@ import Testing
         let selector = try #require(item.action)
         #expect(NSApp.sendAction(selector, to: item.target, from: item))
     }
-    #expect(actions == [.library, .sharing, .resources])
+    #expect(actions == [.library, .sharing, .resources, .enterFullScreen])
     let covering = ScreenWindow(screen: screen, input: input, capture: capture, covering: true)
     defer { covering.close() }
     covering.installBar(on: screen, machine: machine) { _ in }
     #expect(covering.toolbar == nil)
     #expect(covering.frame == screen.frame)
+}
+
+@Test @MainActor func guestPresentationRoundTripKeepsLiveViewAndPlacement() throws {
+    _ = NSApplication.shared
+    guard let screen = NSScreen.main else { return }
+    let input = InputTranslator(scanout: 0) { _, _ in }
+    let capture = PointerCapture(trackpad: nil, mouse: MouseInput { _ in })
+    let win = ScreenWindow(screen: screen, input: input, capture: capture, covering: true)
+    defer { win.close() }
+    let original = win.view
+    let machine = Machine(id: UUID().uuidString, name: "Linux")
+    win.setCovering(false, on: screen, machine: machine) { _ in }
+    let autosave = win.frameAutosaveName
+    #expect(!autosave.isEmpty)
+    defer {
+        win.setFrameAutosaveName("")
+        NSWindow.removeFrame(usingName: autosave)
+    }
+    win.setContentSize(NSSize(width: 520, height: floor(520 * screen.frame.height / screen.frame.width)))
+    win.center()
+    let frame = win.frame
+    for _ in 0..<3 {
+        win.setCovering(true, on: screen, machine: machine) { _ in }
+        #expect(win.frameAutosaveName.isEmpty)
+        #expect(win.toolbar == nil)
+        #expect(win.frame == screen.frame)
+        #expect(win.contentView === original)
+        #expect(win.collectionBehavior.contains(.moveToActiveSpace))
+        #expect(!win.styleMask.contains(.titled))
+        #expect(win.level.rawValue > NSWindow.Level.mainMenu.rawValue)
+        win.setCovering(false, on: screen, machine: machine) { _ in }
+        #expect(win.frameAutosaveName == autosave)
+        #expect(win.level == .normal)
+        #expect(win.styleMask.contains(.resizable))
+        #expect(!win.collectionBehavior.contains(.moveToActiveSpace))
+        #expect(win.contentView === original)
+        #expect(win.firstResponder === original)
+        #expect(abs(win.frame.width - frame.width) <= 1)
+        #expect(abs(win.frame.height - frame.height) <= 1)
+        #expect(win.toolbar?.items.last?.itemIdentifier.rawValue == GuestAction.enterFullScreen.rawValue)
+    }
+}
+
+
+@Test @MainActor func presentationActionAndShortcutMatchBothModes() {
+    #expect(GuestAction.presentation(windowed: true) == .enterFullScreen)
+    #expect(GuestAction.presentation(windowed: false) == .exitFullScreen)
+    #expect(GuestShortcut.navigation.contains(.window))
+    for action in [GuestAction.enterFullScreen, .exitFullScreen] {
+        #expect(action.help.contains("⌃⌥⌘W"))
+        #expect(NSImage(systemSymbolName: action.symbol, accessibilityDescription: nil) != nil)
+    }
 }
