@@ -1,0 +1,95 @@
+From: Underlay <underlay@localhost>
+Subject: [PATCH] snd: let empty Core Audio callbacks expire during route changes
+
+Count only usable buffers as activity. A live callback with no PCM
+must not suppress recovery indefinitely when the device ID survives
+a route change.
+
+--- a/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
++++ b/src/devices/src/virtio/snd/audio_backends/coreaudio.rs
+@@ -533,12 +533,18 @@
+     // SAFETY: Core Audio passes the context set with the queue, which
+     // outlives it, and one of the queue's buffers, holding
+     // audio_data_byte_size bytes.
+-    let (context, data) = unsafe {
+-        let b = &*buffer;
+-        (
+-            &*(user_data as *const RenderContext),
+-            std::slice::from_raw_parts(b.audio_data.cast::<u8>(), b.audio_data_byte_size as usize),
+-        )
++    let (context, b) = unsafe { (&*(user_data as *const RenderContext), &*buffer) };
++    // Empty callbacks during a route change are not progress. Return
++    // the buffer so the queue can recover, but let the watchdog expire
++    // if no actual PCM frames arrive.
++    if b.audio_data_byte_size == 0 || b.audio_data.is_null() {
++        // SAFETY: this buffer belongs to the calling queue.
++        unsafe { AudioQueueEnqueueBuffer(queue, buffer, 0, ptr::null()) };
++        return;
++    }
++    // SAFETY: the queue supplies audio_data_byte_size bytes as above.
++    let data = unsafe {
++        std::slice::from_raw_parts(b.audio_data.cast::<u8>(), b.audio_data_byte_size as usize)
+     };
+     context.health.active.store(true, Ordering::Relaxed);
+     if let Ok(mut streams) = context.streams.write() {
+@@ -640,10 +646,17 @@
+     _number_frames: u32,
+     data: *mut AudioBufferList,
+ ) -> OSStatus {
+-    // SAFETY: Core Audio passes the context set with the callback, which
+-    // outlives the unit, and a buffer list of at least one buffer.
+-    let (context, list) = unsafe { (&*(ref_con as *const RenderContext), &mut *data) };
+-    let out = &mut list.buffers[0];
++    // A callback without an output buffer must not keep a stale
++    // route alive or create a Rust slice from a null data pointer.
++    // SAFETY: a non-null list passed by Core Audio has a count field.
++    if data.is_null() || unsafe { (*data).number_buffers } == 0 {
++        return 0;
++    }
++    // SAFETY: the context outlives the unit and the list has a buffer.
++    let (context, out) = unsafe { (&*(ref_con as *const RenderContext), &mut (*data).buffers[0]) };
++    if out.data_byte_size == 0 || out.data.is_null() {
++        return 0;
++    }
+     // SAFETY: the buffer is data_byte_size bytes long.
+     let out = unsafe {
+         std::slice::from_raw_parts_mut(out.data.cast::<u8>(), out.data_byte_size as usize)
+@@ -888,6 +901,38 @@
+     }
+
+     #[test]
++    fn empty_output_callbacks_do_not_mask_a_stalled_route() {
++        let mut context = RenderContext {
++            health: Health {
++                device: Some(5),
++                active: AtomicBool::new(true),
++            },
++            streams: Arc::new(RwLock::new(Vec::new())),
++            stream_id: 0,
++        };
++        let mut list = AudioBufferList {
++            number_buffers: 1,
++            buffers: [AudioBuffer {
++                number_channels: 2,
++                data_byte_size: 0,
++                data: ptr::null_mut(),
++            }],
++        };
++        let ctx = ptr::addr_of_mut!(context).cast();
++        assert!(!context.health.stalled(Some(5)));
++        // SAFETY: the context and list remain valid throughout render.
++        unsafe { render(ctx, ptr::null_mut(), ptr::null(), 0, 0, &mut list) };
++        assert!(context.health.stalled(Some(5)));
++        let mut pcm = [1u8; 4];
++        list.buffers[0].data = pcm.as_mut_ptr().cast();
++        list.buffers[0].data_byte_size = pcm.len() as u32;
++        // SAFETY: the output now points at four writable bytes.
++        unsafe { render(ctx, ptr::null_mut(), ptr::null(), 0, 1, &mut list) };
++        assert!(!context.health.stalled(Some(5)));
++        assert_eq!(pcm, [0; 4]);
++    }
++
++    #[test]
+     fn detect_stalled_callback_and_device_switch() {
+         let h = Health {
+             device: Some(5),
