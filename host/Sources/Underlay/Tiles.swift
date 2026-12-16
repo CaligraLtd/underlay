@@ -23,6 +23,9 @@ final class Tiles {
     private var latest: IOSurface?
     private var visible = true
     private var deferredIndex: Int?
+    /// Fired once inside the first frame's transaction, after the base layer receives pixels.
+    var onFirstFrame: (() -> Void)?
+    private var hasFrame = false
 
     // Each IOSurface holds a complete frame. Replay the newest one even
     // when the guest has since stopped drawing, e.g. at the lock screen.
@@ -40,6 +43,12 @@ final class Tiles {
         removeOverlays()
         base.contents = surface
         anchor = index
+        if !hasFrame {
+            hasFrame = true
+            let cb = onFirstFrame
+            onFirstFrame = nil
+            cb?()
+        }
     }
 
     init() {

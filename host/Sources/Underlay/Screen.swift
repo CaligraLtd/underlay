@@ -21,6 +21,8 @@ final class ScreenView: NSView {
     let overlay = CursorOverlay()
     /// The guest's screen.
     let tiles = Tiles()
+    /// Optional brand boot splash shown until the first guest frame arrives.
+    let splash = BootSplash()
     /// Frame rate and stutter, on request.
     let hud = StutterHUD()
     /// A cursor of transparent pixels. An image with a size and no pixels
@@ -44,8 +46,10 @@ final class ScreenView: NSView {
         layer!.backgroundColor = NSColor.black.cgColor
         layer!.isOpaque = true
         layer!.addSublayer(tiles.layer)
+        layer!.addSublayer(splash.layer)
         layer!.addSublayer(overlay.layer)
         layer!.addSublayer(hud.layer)
+        tiles.onFirstFrame = { [weak splash] in splash?.dismiss() }
         layerContentsRedrawPolicy = .never
         // The trackpad's touches, for the guest's touchpad. Resting ones
         // (a palm, a thumb waiting to click) macOS keeps to itself.
@@ -126,9 +130,20 @@ final class ScreenView: NSView {
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect, .cursorUpdate], owner: self))
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        splash.place(in: bounds, scale: window?.backingScaleFactor ?? 2)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        splash.place(in: bounds, scale: window?.backingScaleFactor ?? 2)
+    }
+
     override func layout() {
         super.layout()
         tiles.relayout()
+        splash.place(in: bounds, scale: window?.backingScaleFactor ?? 2)
         overlay.relayout()
         fitCursor()
         hud.place(in: bounds, scale: window?.backingScaleFactor ?? 2)
