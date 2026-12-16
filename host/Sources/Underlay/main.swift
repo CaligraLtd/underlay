@@ -1087,12 +1087,6 @@ final class App: NSObject, NSApplicationDelegate {
     /// trace. W switches between titled and covering windows.
     func chord(_ e: NSEvent) -> Bool {
         guard e.modifierFlags.isSuperset(of: [.control, .option, .command]) else { return false }
-        // Escape is independent of shortcut practice, display health and
-        // guest acknowledgement. Never turn a second press into a return.
-        if e.keyCode == kVK_ANSI_E, library?.isVisible != true || capture.on {
-            if !e.isARepeat { recordDesktop(.escape); parkGuest() }
-            return true
-        }
         if let practice = library?.model.practice, practice.active {
             practice.state.update(e.modifierFlags, key: e.keyCode, repeating: e.isARepeat)
             return true

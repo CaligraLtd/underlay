@@ -543,10 +543,6 @@ private struct EscapeView: View {
                 item(.power, "power", stopping ? force : (compact ? "Off & Quit" : nil))
             }
             .frame(width: compact ? 240 : 600)
-            if !stopping {
-                Text("Press E to release input and return to macOS.")
-                    .font(.system(size: 12)).foregroundStyle(Theme.text)
-            }
             if stopping {
                 Text("Press Q again to force power off. Unsaved work will be lost.")
                     .font(.system(size: 12)).foregroundStyle(Theme.text)

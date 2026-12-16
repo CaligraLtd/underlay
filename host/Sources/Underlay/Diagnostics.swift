@@ -161,7 +161,7 @@ struct DiagnosticPreview: View {
 struct DesktopHistory {
     enum Event: String {
         case open, park, suspend, resume, sleep, wake, space, visibility
-        case capture, release, retry, fallback, unavailable, escape, notification
+        case capture, release, retry, fallback, unavailable, notification
     }
 
     private(set) var lines: [String] = []

@@ -76,9 +76,3 @@ import Testing
     }
     #expect(keys == [0x04])
 }
-
-@Test @MainActor func emergencyExitHasItsOwnShortcut() {
-    #expect(GuestShortcut.navigation.contains(.releaseInput))
-    #expect(GuestShortcut.releaseInput.rawValue == "E")
-    #expect(GuestShortcut.releaseInput != .switchSystem)
-}

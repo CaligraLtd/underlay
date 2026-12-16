@@ -126,7 +126,6 @@ Underlay sends keys to Linux and reserves these Control-Option-Command shortcuts
 | Shortcut | Action |
 |---|---|
 | ⌃⌥⌘H | Switch between Linux and macOS |
-| ⌃⌥⌘E | Release input and return to macOS without stopping Linux |
 | ⌃⌥⌘W | Enter or exit full screen |
 | ⌃⌥⌘, | Open Underlay's settings |
 | ⌃⌥⌘S | Suspend Linux and switch to macOS |

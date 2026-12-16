@@ -222,7 +222,7 @@ Brightness and keyboard backlight keys remain with macOS.
 
 The app reserves the Control-Option-Command chords listed in the
 [README](../README.md#usage), plus ⌃⌥⌘T, which starts and stops a frame
-trace for the benchmarking harness. ⌃⌥⌘E always returns to macOS.
+trace for the benchmarking harness.
 The event tap and registered shortcut both route ⌃⌥⌘H through the desktop
 switcher. Pointer capture requires a visible key window on the current Space.
 The diagnostic report keeps up to 48 recent desktop events in memory.
