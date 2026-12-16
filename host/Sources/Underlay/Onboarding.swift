@@ -156,13 +156,6 @@ struct NewLinux: View {
                         Text(why).font(.system(size: 13)).foregroundStyle(Theme.red)
                     }
                 }
-                if !Screens.notchedDisplays.isEmpty {
-                    Toggle(isOn: $model.draft.hideNotch) {
-                        Text("Hide the notch")
-                        Note("Keep Linux below the notch on \(Screens.notchedDisplays.joined(separator: ", ")). Applies the next time Linux starts.")
-                    }
-                    .toggleStyle(.switch).controlSize(.small)
-                }
             }
             .padding(.horizontal, 26).padding(.top, 22).padding(.bottom, 20)
             Rectangle().fill(Theme.line).frame(height: 1)

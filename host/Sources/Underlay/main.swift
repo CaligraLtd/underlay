@@ -191,7 +191,11 @@ final class App: NSObject, NSApplicationDelegate {
     var openArguments: [String] = []
     var bootedAt = Date()
     var bootedWith: MachineSettings?
-    private var hideNotch: Bool { !options.windowed && bootedWith?.hideNotch == true }
+    /// The mode Linux gets on a display: below its notch when that display
+    /// was chosen so as Linux started, and only in full screen.
+    private func guestMode(for d: ConnectedDisplay) -> ScreenMode {
+        Screens.mode(d.screen, hideNotch: !options.windowed && bootedWith?.hiddenNotches.contains(d.id) == true)
+    }
     var usr1: DispatchSourceSignal?
     var usr2: DispatchSourceSignal?
     var term: DispatchSourceSignal?
@@ -466,7 +470,7 @@ final class App: NSObject, NSApplicationDelegate {
         var args: [String] = []
         for slot in 0..<Screens.count {
             let fallback = slot == Screens.builtIn ? Screens.builtInFallback : Screens.externalFallback
-            let mode = screens[slot].map { Screens.mode($0.screen, hideNotch: hideNotch) } ?? fallback
+            let mode = screens[slot].map(guestMode) ?? fallback
             if let screen = screens[slot]?.screen, modes[slot]?.topInset != mode.topInset {
                 windows[slot]?.cover(screen, topInset: mode.topInset)
             }
@@ -673,8 +677,9 @@ final class App: NSObject, NSApplicationDelegate {
         let machine = options.bundled ? Machines.current : nil
         var changes: [Proto.DisplayState] = []
         for (slot, window) in windows {
-            guard let screen = screens[slot]?.screen else { continue }
-            let mode = Screens.mode(screen, hideNotch: hideNotch)
+            guard let shown = screens[slot] else { continue }
+            let screen = shown.screen
+            let mode = guestMode(for: shown)
             window.setCovering(!options.windowed, on: screen, machine: machine, topInset: mode.topInset) { [weak self] in
                 self?.performGuestAction($0)
             }
@@ -709,7 +714,9 @@ final class App: NSObject, NSApplicationDelegate {
     func sendNotches() {
         let screens = Screens.current()
         for slot in 0..<Screens.count {
-            let n = options.windowed || hideNotch ? nil : (screens[slot]?.screen).flatMap(Screens.notch)
+            // A display cropped below its notch has none to keep clear.
+            let cropped = screens[slot].map { guestMode(for: $0).topInset > 0 } ?? false
+            let n = options.windowed || cropped ? nil : (screens[slot]?.screen).flatMap(Screens.notch)
             control.send(Proto.notch(scanout: UInt32(slot), x: UInt32(n?.x ?? 0), y: 0,
                                      width: UInt32(n?.width ?? 0), height: UInt32(n?.height ?? 0)))
             if let n { NSLog("Underlay: scanout %d notch %dx%d at %d", slot, n.width, n.height, n.x) }
@@ -730,7 +737,7 @@ final class App: NSObject, NSApplicationDelegate {
         for slot in 0..<Screens.count {
             if let shown = screens[slot] {
                 let screen = shown.screen
-                let mode = Screens.mode(screen, hideNotch: hideNotch)
+                let mode = guestMode(for: shown)
                 // By the display's identity: a window that is hidden with
                 // the app has no screen to compare.
                 if windows[slot] != nil, slotDisplay[slot] != shown.id {

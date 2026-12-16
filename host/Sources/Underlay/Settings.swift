@@ -17,7 +17,8 @@ struct MachineSettings: Equatable {
     var forwardPorts = Config.forwardPorts
     var openOnMac = Config.openOnMac
     var appIDs = MacApps.ids
-    var hideNotch = Config.hideNotch
+    /// The displays Linux stays below the notch of.
+    var hiddenNotches = Screens.hiddenNotches
 }
 
 final class SettingsModel: ObservableObject {
@@ -72,6 +73,12 @@ final class SettingsModel: ObservableObject {
     private func changedDisplays() {
         displays = Screens.connected(machine: target)
         onDisplays()
+    }
+
+    /// The notch choice belongs to the display, not the machine.
+    func hideNotch(_ display: String, _ on: Bool) {
+        Screens.setHideNotch(on, of: display)
+        displays = Screens.connected(machine: target)
     }
 
     /// A cable in or out while the page shows.
@@ -140,7 +147,7 @@ final class SettingsModel: ObservableObject {
         if running.forwardPorts != next.forwardPorts || running.openOnMac != next.openOnMac || running.appIDs != next.appIDs {
             sections.append(LibraryModel.SettingsTab.integrations.title)
         }
-        if running.hideNotch != next.hideNotch {
+        if running.hiddenNotches != next.hiddenNotches {
             sections.append(LibraryModel.Tab.displays.title)
         }
         return sections
@@ -412,7 +419,7 @@ struct DisplaysTab: View {
                 }
             }
             DisplayAssignment(displays: model.displays, following: !model.ownDisplays,
-                              hideNotch: model.booted?.hideNotch ?? Config.hideNotch, give: model.give)
+                              give: model.give, hideNotch: model.hideNotch)
         }
     }
 }
@@ -422,21 +429,14 @@ struct DefaultDisplaysTab: View {
 
     var body: some View {
         SettingsPage {
-            DisplayAssignment(displays: model.defaultDisplays, following: false, hideNotch: model.hideNotch, give: model.give)
+            DisplayAssignment(displays: model.defaultDisplays, following: false,
+                              give: model.give, hideNotch: model.hideNotch)
             SettingsGroup("New displays") {
                 Picker("Assign new displays to", selection: $model.newDisplayOwner) {
                     Text("Linux").tag(Owner.linux)
                     Text("macOS").tag(Owner.mac)
                 }
                 if model.defaultDisplays.count > 1 { LabeledContent(GuestShortcut.display.title) { GuestShortcut.display.keys } }
-            }
-            if !Screens.notchedDisplays.isEmpty {
-                SettingsGroup("Notch", note: "Notch detected on \(Screens.notchedDisplays.joined(separator: ", ")).") {
-                    Toggle(isOn: $model.hideNotch) {
-                        Text("Hide the notch")
-                        Text("Keep Linux below the camera notch in full screen. Applies the next time Linux starts.")
-                    }
-                }
             }
         }
     }
@@ -445,8 +445,8 @@ struct DefaultDisplaysTab: View {
 private struct DisplayAssignment: View {
     let displays: [ConnectedDisplay]
     let following: Bool
-    let hideNotch: Bool
     let give: (String, Owner) -> Void
+    let hideNotch: (String, Bool) -> Void
 
     private func arrangement(in size: CGSize) -> some View {
         let frames = displays.map(\.screen.frame)
@@ -499,8 +499,10 @@ private struct DisplayAssignment: View {
             GeometryReader { g in arrangement(in: g.size) }
                 .frame(height: 170)
 
-            if choice {
-                ForEach(displays) { d in
+            // Each display's own row, then its notch choice. A lone notched
+            // panel has the choice too, without the owner row.
+            ForEach(displays) { d in
+                if choice {
                     LabeledContent {
                         Picker("System", selection: owner(d)) {
                             Text("Linux").tag(Owner.linux)
@@ -510,8 +512,15 @@ private struct DisplayAssignment: View {
                         .disabled(following)
                     } label: {
                         Text(d.name)
-                        let m = Screens.mode(d.screen, hideNotch: hideNotch)
+                        let m = Screens.mode(d.screen)
                         Text(verbatim: "\(m.width) × \(m.height)")
+                    }
+                }
+                if Screens.notchInset(d.screen) > 0 {
+                    Toggle(isOn: Binding(get: { d.hideNotch }, set: { hideNotch(d.id, $0) })) {
+                        Text("Hide the notch on \(d.name)")
+                        let m = Screens.mode(d.screen, hideNotch: true)
+                        Text(verbatim: "Keep Linux below the camera notch in full screen, at \(m.width) × \(m.height). Applies the next time Linux starts.")
                     }
                 }
             }

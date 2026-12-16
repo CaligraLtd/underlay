@@ -88,6 +88,9 @@ struct ConnectedDisplay: Identifiable {
     let owner: Owner
     /// Its scanout, while it is Linux's and one is free.
     let slot: Int?
+    /// Linux is to stay below this display's notch. Chosen per display,
+    /// and only a display with a notch can take it.
+    let hideNotch: Bool
 }
 
 enum Screens {
@@ -125,11 +128,6 @@ enum Screens {
 
     static func notchInset(_ screen: NSScreen) -> CGFloat {
         max(0, screen.safeAreaInsets.top)
-    }
-
-    static var notchedDisplays: [String] {
-        var seen = Set<String>()
-        return NSScreen.screens.filter { notchInset($0) > 0 }.map(\.localizedName).filter { seen.insert($0).inserted }
     }
 
     static func mode(_ screen: NSScreen, hideNotch: Bool = false) -> ScreenMode {
@@ -184,16 +182,19 @@ enum Screens {
         var owner: Owner
         var slot: Int?
         var seen: Double
+        var hideNotch: Bool
 
         init(_ d: [String: Any], fallback: Owner) {
             owner = (d["owner"] as? String).flatMap(Owner.init) ?? fallback
             slot = d["slot"] as? Int
             seen = d["seen"] as? Double ?? 0
+            hideNotch = d["hideNotch"] as? Bool ?? false
         }
 
         var dictionary: [String: Any] {
             var d: [String: Any] = ["owner": owner.rawValue, "seen": seen]
             if let slot { d["slot"] = slot }
+            if hideNotch { d["hideNotch"] = true }
             return d
         }
     }
@@ -232,6 +233,21 @@ enum Screens {
         save(known)
     }
 
+    /// Off unless chosen, so an existing setup is not changed. It is the
+    /// app's choice for the display, whichever machine runs.
+    static func setHideNotch(_ on: Bool, of key: String) {
+        var known = load()
+        var k = known[key] ?? Known([:], fallback: newOwner)
+        k.hideNotch = on
+        known[key] = k
+        save(known)
+    }
+
+    /// Every display chosen to stay below its notch, connected or not.
+    static var hiddenNotches: Set<String> {
+        Set(load().filter(\.value.hideNotch).keys)
+    }
+
     /// The displays connected now, each with its owner and, for Linux's,
     /// its scanout. A display keeps the scanout it had; one that never had
     /// any takes a scanout no known display remembers, and failing that the
@@ -263,7 +279,8 @@ enum Screens {
         if !defaults, machine == nil, !(known.mapValues(\.dictionary) as NSDictionary).isEqual(before) { save(known) }
         return screens.map {
             ConnectedDisplay(id: $0.key, name: $0.screen.localizedName, screen: $0.screen,
-                             owner: owner($0.key), slot: slots[$0.key])
+                             owner: owner($0.key), slot: slots[$0.key],
+                             hideNotch: known[$0.key]!.hideNotch && notchInset($0.screen) > 0)
         }
     }
 

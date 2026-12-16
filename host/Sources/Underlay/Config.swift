@@ -79,17 +79,6 @@ enum Config {
         set { d.set(newValue, forKey: "clipboardToMac") }
     }
 
-    /// Off unless chosen, so an existing setup is not changed.
-    static var hideNotch: Bool {
-        get { flag("hideNotch", default: false) }
-        set { d.set(newValue, forKey: "hideNotch") }
-    }
-
-    /// The first-run suggestion: on unless the choice was already saved.
-    static var hideNotchFirstRun: Bool {
-        d.object(forKey: "hideNotch") as? Bool ?? true
-    }
-
     /// The Mac's localhost reaches what listens in Linux (underlayd,
     /// forward.rs). On unless switched off; read at each start.
     static var forwardPorts: Bool {

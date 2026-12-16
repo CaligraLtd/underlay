@@ -37,7 +37,6 @@ final class AppPreferences: ObservableObject {
     /// As the app's settings have them, for every machine without its own.
     @Published var defaultDisplays = Screens.connected(defaults: true)
     @Published var newDisplayOwner = Screens.newOwner { didSet { Screens.newOwner = newDisplayOwner } }
-    @Published var hideNotch = Config.hideNotch { didSet { Config.hideNotch = hideNotch } }
 
     init() {
         let flag = { (key: String, value: Bool) in UserDefaults.standard.object(forKey: key) as? Bool ?? value }
@@ -57,6 +56,11 @@ final class AppPreferences: ObservableObject {
         Screens.setDefaultOwner(owner, of: display)
         defaultDisplays = Screens.connected(defaults: true)
         onDisplays()
+    }
+
+    func hideNotch(_ display: String, _ on: Bool) {
+        Screens.setHideNotch(on, of: display)
+        defaultDisplays = Screens.connected(defaults: true)
     }
 
     func refresh() {
@@ -105,7 +109,8 @@ final class AppPreferences: ObservableObject {
 
 extension ConnectedDisplay {
     static func same(_ a: [ConnectedDisplay], _ b: [ConnectedDisplay]) -> Bool {
-        a.map(\.id) == b.map(\.id) && a.map(\.owner) == b.map(\.owner) && a.map(\.screen.frame) == b.map(\.screen.frame)
+        a.map(\.id) == b.map(\.id) && a.map(\.owner) == b.map(\.owner) && a.map(\.hideNotch) == b.map(\.hideNotch)
+            && a.map(\.screen.frame) == b.map(\.screen.frame)
     }
 }
 

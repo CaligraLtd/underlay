@@ -43,12 +43,27 @@ import Testing
 @Test func topEdgeLookupUsesTheWindowNotTheView() {
     // A covering window on a notched display: its view stops 32 pt below
     // the window's top, so the point beyond the top is above the window.
-    let window = NSRect(x: 0, y: 0, width: 1512, height: 982)
-    let beyond = Screens.beyondTop(of: window, x: 700)
-    #expect(beyond == NSPoint(x: 700, y: 985))
-    #expect(!window.contains(beyond))
-    let view = NSRect(x: 0, y: 0, width: 1512, height: 950)
-    #expect(Screens.beyondTop(of: window, x: 700).y > view.maxY + 3)
+    // On a display placed away from the origin: the point is 3 above the
+    // window's top, not 3 above the view's.
+    let window = NSRect(x: 1280, y: -182, width: 1512, height: 982)
+    let view = NSRect(x: 1280, y: -182, width: 1512, height: 950)
+    let beyond = Screens.beyondTop(of: window, x: 2036)
+    #expect(beyond == NSPoint(x: 2036, y: 803))
+    #expect(!window.insetBy(dx: -0.5, dy: -0.5).contains(beyond))
+    #expect(view.maxY + 3 < window.maxY)
+}
+
+@Test func notchChoiceIsKeptPerDisplay() {
+    let defaults = UserDefaults.standard
+    let saved = defaults.object(forKey: "displays")
+    defer { saved.map { defaults.set($0, forKey: "displays") } ?? defaults.removeObject(forKey: "displays") }
+    defaults.removeObject(forKey: "displays")
+    #expect(Screens.hiddenNotches.isEmpty)
+    Screens.setHideNotch(true, of: "A")
+    #expect(Screens.hiddenNotches == ["A"])
+    Screens.setHideNotch(true, of: "B")
+    Screens.setHideNotch(false, of: "A")
+    #expect(Screens.hiddenNotches == ["B"])
 }
 
 @Test @MainActor func wakeResetsTrackpad() {

@@ -56,7 +56,6 @@ final class Remote {
             d.name = w[1]
             d.password = w[2]
             d.again = w[2]
-            d.hideNotch = model.draftHideNotch
             d.autologin = w.count < 6 || w[5] != "manual"
             var resources: (Int, Int)?
             if w.count >= 8 {
