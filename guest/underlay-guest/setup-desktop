@@ -272,6 +272,11 @@ case $desktop in
         give hyprland/mako .config/mako/config ;;
     plasma)
         command -v startplasma-wayland >/dev/null || exit 1
+        # A returning user may have picked a scale and a layout already.
+        if [[ ! -e $home/.config/kwinoutputconfig.json && ! -e $home/.local/share/kscreen ]] &&
+           command -v kscreen-doctor >/dev/null && [[ -x /usr/bin/python3 ]]; then
+            give plasma/underlay-scale.desktop .config/autostart/underlay-scale.desktop
+        fi
         give plasma/kcminputrc .config/kcminputrc
         give plasma/powerdevilrc .config/powerdevilrc
         give plasma/kscreenlockerrc .config/kscreenlockerrc

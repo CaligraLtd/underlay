@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Underlay display setup
+OnlyShowIn=KDE;
+NoDisplay=true
+Exec=/usr/bin/python3 /usr/share/underlay/desktop/plasma/first-scale.py
