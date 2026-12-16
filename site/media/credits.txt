@@ -13,5 +13,5 @@ https://creativecommons.org/licenses/by-sa/4.0/
 Altai appears as the desktop wallpaper in the recording and screenshots.
 The wallpaper is available under CC BY-SA 4.0.
 
-Geist by the Geist Project Authors is bundled as a Latin subset under
-the SIL Open Font License 1.1. See ../fonts/OFL.txt.
+The distribution logos come from the Underlay app. Arch Linux, Fedora,
+Ubuntu and Debian retain their respective marks.

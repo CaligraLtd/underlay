@@ -1,26 +1,33 @@
-const pair = document.querySelector('.pair');
-const host = document.querySelector('[data-host]');
-const guest = document.querySelector('[data-guest]');
+const preview = document.querySelector('.preview');
+const screenButton = preview.querySelector('.screen');
+const shortcut = preview.querySelector('.switch');
 
-function showLinux(active) {
-  pair.classList.toggle('switched', active);
-  guest.setAttribute('aria-pressed', String(active));
-  host.setAttribute('aria-pressed', String(!active));
-  pair.querySelector('picture').setAttribute('aria-hidden', String(active));
-  pair.querySelector('.linux').setAttribute('aria-hidden', String(!active));
+function switchDesktop() {
+  const linux = preview.classList.toggle('linux');
+  const label = linux ? 'Back to macOS' : 'Switch to Linux';
+  screenButton.setAttribute('aria-label', label);
+  shortcut.querySelector('span').textContent = label;
 }
-host.addEventListener('click', () => showLinux(false));
-guest.addEventListener('click', () => showLinux(true));
-showLinux(false);
 
-function plainClick(event) {
-  return !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
-}
+screenButton.disabled = false;
+shortcut.hidden = false;
+screenButton.addEventListener('click', switchDesktop);
+shortcut.addEventListener('click', switchDesktop);
+
+// H previews the switch on the page. Leave system and browser shortcuts alone.
+document.addEventListener('keydown', event => {
+  if (event.key.toLowerCase() !== 'h' || event.repeat || event.isComposing ||
+      event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+      document.querySelector('dialog[open]')) return;
+  const rect = screenButton.getBoundingClientRect();
+  if (rect.y < innerHeight && rect.bottom > 0) switchDesktop();
+});
+
 
 const film = document.querySelector('#film');
 const movie = film.querySelector('video');
 const chapters = film.querySelectorAll('button[data-time]');
-document.querySelector('.watch').addEventListener('click', event => {
+document.querySelector('.demo').addEventListener('click', event => {
   if (!plainClick(event) || !film.showModal) return;
   event.preventDefault();
   film.showModal();

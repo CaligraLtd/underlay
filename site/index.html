@@ -12,40 +12,50 @@
   <meta property="og:image:alt" content="The Underlay library running Fedora Linux with KDE Plasma">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="media/icon.png">
-  <link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
-  <noscript><style>.switcher { display: none; }</style></noscript>
   <script defer src="site.js"></script>
 </head>
 <body id="home">
-<header class="wrap">
-  <nav class="bar" aria-label="Main">
-    <a class="brand" href="#home"><img src="media/icon.png" alt="">Underlay <span>0.3.0</span></a>
-    <div><a href="#tour">Features</a><a href="https://github.com/seg6/underlay/tree/main/docs">Docs ↗</a><a href="https://github.com/seg6/underlay">GitHub ↗</a></div>
-  </nav>
-  <div class="mast">
-    <h1>Underlay</h1>
-    <div class="intro">
-      <p>Linux on your Mac. <br><span>One app, one shortcut.</span></p>
-      <div class="buttons">
-        <a class="getapp" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg"><svg viewBox="0 0 18 18" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 1v12m-5-5 5 5 5-5M2 16h14"/></svg>Download for Mac</a>
-        <a href="media/demo.mp4" class="watch"><svg viewBox="0 0 12 14" width="11" height="14" fill="currentColor"><path d="M1 1L11 7 1 13Z"/></svg>Watch demo</a>
-      </div>
+<header class="hero">
+  <div class="intro panel">
+    <nav aria-label="Main">
+      <span>0.3.0</span>
+      <a href="https://github.com/seg6/underlay/tree/main/docs">Docs</a>
+      <a href="https://github.com/seg6/underlay">GitHub ↗</a>
+    </nav>
+    <img class="logo" src="media/icon.png" width="80" height="80" alt="">
+    <h1>Underlay. <span>Linux on your Mac, <br>in one app.</span></h1>
+    <div class="actions">
+      <a class="pill" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg">
+        <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v13m-5.5-5.5L9 15l5.5-5.5"/></svg>
+        Download
+      </a>
+      <a class="pill demo" href="media/demo.mp4">
+        <svg viewBox="0 0 12 14" fill="currentColor" aria-hidden="true"><path d="M1 1L11 7 1 13Z"/></svg>
+        Demo
+      </a>
     </div>
+    <div class="distros">
+      <img src="media/arch.svg" alt="Arch Linux" title="Arch Linux">
+      <img src="media/fedora.svg" alt="Fedora" title="Fedora">
+      <img src="media/ubuntu.svg" alt="Ubuntu" title="Ubuntu">
+      <img src="media/debian.svg" alt="Debian" title="Debian">
+    </div>
+  </div>
+  <div class="preview panel grain" role="group" aria-label="Desktop preview">
+    <button class="screen" aria-label="Switch to Linux" disabled>
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="media/library-light.webp">
+        <img src="media/library.webp" width="2080" height="1360" fetchpriority="high" alt="Underlay on macOS">
+      </picture>
+      <img class="desktop" src="media/fedora.webp" alt="Fedora running KDE Plasma">
+    </button>
+    <button class="switch" title="Click or press H to switch the preview" hidden>
+      <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>H</kbd>
+      <span>Switch to Linux</span>
+    </button>
   </div>
 </header>
-<section class="stage wrap" aria-label="Desktop preview">
-  <div class="land">
-    <div class="switcher">
-      <button aria-pressed="true" data-host>macOS</button><button aria-pressed="false" data-guest>Linux</button>
-    </div>
-    <div class="pair">
-      <picture><source media="(prefers-color-scheme: light)" srcset="media/library-light.webp"><img src="media/library.webp" alt="The Underlay library on macOS, with a preview of Fedora Linux" width="2080" height="1360" fetchpriority="high"></picture>
-      <img class="linux" src="media/fedora.webp" alt="Fedora Linux running KDE Plasma in Underlay">
-    </div>
-  </div>
-  <div class="spec"><span>Apple silicon &nbsp;/&nbsp; macOS 26+</span><span>Free &amp; open source</span></div>
-</section>
 <main id="tour" class="wrap">
   <section class="spread">
     <div class="copy">
