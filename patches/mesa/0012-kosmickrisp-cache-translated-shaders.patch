@@ -1,0 +1,501 @@
+Base: mesa-26.3.1 (fec8830) + 0011
+Generated-by: LLM
+
+Cache translated shaders in the device and on disk. Adapted from
+Steamac patches 0054 and 0055 by steamac <steamac@local>, with the
+integrity check from 0076 redesigned to cover the disk key, metadata
+and contents of both precompiled NIR and translated MSL. Keep imported
+application cache bytes out of the host disk cache. Include additional
+state in the pipeline keys and recover from invalid entries.
+
+https://github.com/fxgl/steamac/tree/82976cf1ccc9bc8444e8c585bbbd5fc8dadd029c/host/kosmickrisp/patches
+SPDX-License-Identifier: MIT
+Copyright 2026 FX GAMES FZ LLC and the patch authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+associated documentation files (the "Software"), to deal in the Software without restriction,
+including without limitation the rights to use, copy, modify, merge, publish, distribute,
+sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or
+substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT
+NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT
+OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index 9950b19..1fd29c9 100644
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -314,6 +314,18 @@ kk_CreateDevice(VkPhysicalDevice physicalDevice,
+       dev->has_queue = true;
+    }
+ 
++   /* Share live shaders when no application cache is supplied. The last
++    * pipeline release also removes its weak entry. */
++   struct vk_pipeline_cache_create_info cache_info = {
++      .weak_ref = true,
++      .skip_disk_cache = dev->vk.disable_internal_cache,
++   };
++   dev->vk.mem_cache = vk_pipeline_cache_create(&dev->vk, &cache_info, NULL);
++   if (dev->vk.mem_cache == NULL) {
++      result = VK_ERROR_OUT_OF_HOST_MEMORY;
++      goto fail_queue;
++   }
++
+    result = kk_device_init_meta(dev);
+    if (result != VK_SUCCESS)
+       goto fail_mem_cache;
+@@ -348,6 +360,8 @@ fail_query_table:
+ fail_meta:
+    kk_device_finish_meta(dev);
+ fail_mem_cache:
++   vk_pipeline_cache_destroy(dev->vk.mem_cache, NULL);
++fail_queue:
+    if (dev->has_queue) {
+       kk_queue_finish(dev, &dev->queue);
+       dev->has_queue = false;
+@@ -385,6 +399,8 @@ kk_DestroyDevice(VkDevice _device, const VkAllocationCallbacks *pAllocator)
+    kk_query_table_finish(dev, &dev->occlusion_queries);
+    kk_destroy_sampler_heap(dev, &dev->samplers);
+ 
++   vk_pipeline_cache_destroy(dev->vk.mem_cache, NULL);
++
+    /* Geometry heap */
+    if (dev->heap)
+       kk_destroy_bo(dev, dev->heap);
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index 65b99ed..f6c0230 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -962,6 +962,13 @@ kk_get_device_properties(
+             "Mesa " PACKAGE_VERSION MESA_GIT_SHA1);
+ }
+ 
++static uint64_t
++kk_physical_device_compiler_flags(const struct kk_physical_device *pdev)
++{
++   return (uint64_t)pdev->info.gpu_apple_family |
++          ((uint64_t)pdev->info.msl_version << 32);
++}
++
+ static void
+ kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)
+ {
+@@ -973,12 +980,43 @@ kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)
+    _mesa_blake3_update(&blake3_ctx, instance->driver_build_sha,
+                        sizeof(instance->driver_build_sha));
+ 
++   /* Version the driver-private disk envelope independently of Mesa. */
++   const uint32_t cache_version = 1;
++   _mesa_blake3_update(&blake3_ctx, &cache_version, sizeof(cache_version));
++
++   /* The MSL a shader translates to depends on the GPU family, the MSL
++    * version and the workarounds in effect (MESA_KK_DISABLE_WORKAROUNDS and
++    * the OS version), so a cached shader is only valid for the same ones */
++   const uint64_t compiler_flags = kk_physical_device_compiler_flags(pdev);
++   _mesa_blake3_update(&blake3_ctx, &compiler_flags, sizeof(compiler_flags));
++   _mesa_blake3_update(&blake3_ctx, &pdev->settings.disabled_workarounds,
++                       sizeof(pdev->settings.disabled_workarounds));
++   /* The other debug flags only affect logging or advertised capabilities.
++    * force_robustness changes both SPIR-V translation and NIR lowering. */
++   const bool force_robustness = KK_DEBUG(FORCE_ROBUSTNESS);
++   _mesa_blake3_update(&blake3_ctx, &force_robustness,
++                       sizeof(force_robustness));
++
+    unsigned char blake3[BLAKE3_KEY_LEN];
+    _mesa_blake3_final(&blake3_ctx, blake3);
+ 
+    STATIC_ASSERT(BLAKE3_KEY_LEN >= VK_UUID_SIZE);
+    memcpy(pdev->vk.properties.pipelineCacheUUID, blake3, VK_UUID_SIZE);
+    memcpy(pdev->vk.properties.shaderBinaryUUID, blake3, VK_UUID_SIZE);
++
++#ifdef ENABLE_SHADER_CACHE
++   /* The translated MSL of every shader, so a title's second run does not
++    * translate its whole shader set again (Metal keeps the compiled libraries
++    * in its own cache, keyed by the MSL) */
++   char renderer[16];
++   snprintf(renderer, sizeof(renderer), "kk_apple%u",
++            pdev->info.gpu_apple_family);
++
++   char timestamp[BLAKE3_HEX_LEN];
++   _mesa_blake3_format(timestamp, blake3);
++
++   pdev->vk.disk_cache = disk_cache_create(renderer, timestamp, compiler_flags);
++#endif
+ }
+ 
+ static void
+@@ -1223,6 +1261,7 @@ kk_enumerate_physical_devices(struct vk_instance *_instance)
+    return VK_SUCCESS;
+ 
+ fail_disk_cache:
++   kk_physical_device_free_disk_cache(pdev);
+    vk_physical_device_finish(&pdev->vk);
+ fail_mtl_dev:
+    mtl_release(pdev->mtl_dev_handle);
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 41602ae..208ddb9 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -110,7 +110,7 @@ has_static_depth_stencil_state(const struct vk_graphics_pipeline_state *state)
+ }
+ 
+ struct kk_vs_key {
+-   bool is_points;
++   VkPrimitiveTopology topology;
+    struct vk_vertex_input_state vi;
+ };
+ 
+@@ -119,11 +119,16 @@ kk_populate_vs_key(struct kk_vs_key *key,
+                    const struct vk_graphics_pipeline_state *state)
+ {
+    memset(key, 0, sizeof(*key));
+-   key->is_points =
+-      (state->ia->primitive_topology == VK_PRIMITIVE_TOPOLOGY_POINT_LIST);
++   key->topology = state->ia->primitive_topology;
+    key->vi = *state->vi;
+ }
+ 
++static bool kk_is_possible_both_depth_clip_clamp(
++   const struct vk_graphics_pipeline_state *state, bool enabled);
++static inline uint8_t
++kk_get_logical_color_att_index(const struct vk_graphics_pipeline_state *state,
++                               uint8_t i);
++
+ struct kk_fs_key {
+    VkFormat color_formats[MESA_VK_MAX_COLOR_ATTACHMENTS];
+    struct vk_color_blend_state color_blend;
+@@ -131,11 +136,21 @@ struct kk_fs_key {
+    uint32_t rasterization_samples;
+    uint16_t static_sample_mask;
+    bool sample_shading_enable;
+-   bool has_depth;
+-   bool has_stencil;
+    bool dynamic_input_attachment_map;
+-   uint8_t depth_input_att;
+-   uint8_t stencil_input_att;
++   bool has_static_ds;
++   bool has_color_blend;
++   bool has_input_map;
++   struct vk_input_attachment_location_state input_map;
++   /* The VS holding the pipeline is built from these too
++    * (gather_graphics_pipeline_create_info), so equal keys must mean equal
++    * attachments, not only "has depth" */
++   VkFormat depth_format;
++   VkFormat stencil_format;
++   uint32_t color_attachment_count;
++   uint8_t color_map[MESA_VK_MAX_COLOR_ATTACHMENTS];
++   /* msl_nir_lower_multisample_alpha bakes both into the fragment shader */
++   bool alpha_to_coverage_enable;
++   bool alpha_to_one_enable;
+ };
+ 
+ static void
+@@ -149,31 +164,35 @@ kk_populate_fs_key(struct kk_fs_key *key,
+    memcpy(key->color_formats, state->rp->color_attachment_formats,
+           sizeof(key->color_formats));
+ 
+-   if (has_static_depth_stencil_state(state))
++   key->has_static_ds = has_static_depth_stencil_state(state);
++   if (key->has_static_ds)
+       key->ds = *(state->ds);
+ 
+    /* Blend state gets [de]serialized, so we need to hash it */
+-   if (state->cb)
++   key->has_color_blend = state->cb != NULL;
++   if (key->has_color_blend)
+       key->color_blend = *(state->cb);
+ 
+    if (state->ms) {
+       key->rasterization_samples = state->ms->rasterization_samples;
+       key->static_sample_mask = state->ms->sample_mask;
+       key->sample_shading_enable = state->ms->sample_shading_enable;
++      key->alpha_to_coverage_enable = state->ms->alpha_to_coverage_enable;
++      key->alpha_to_one_enable = state->ms->alpha_to_one_enable;
+    }
+ 
+-   /* Depth writes are removed unless there's an actual attachment */
+-   key->has_depth = state->rp->depth_attachment_format != VK_FORMAT_UNDEFINED;
+-   key->has_stencil =
+-      state->rp->stencil_attachment_format != VK_FORMAT_UNDEFINED;
+-
+    /* Values that modify if a forced depth is present or not */
+-   key->depth_input_att =
+-      state->ial ? state->ial->depth_att : MESA_VK_ATTACHMENT_NO_INDEX;
+-   key->stencil_input_att =
+-      state->ial ? state->ial->stencil_att : MESA_VK_ATTACHMENT_NO_INDEX;
++   key->has_input_map = state->ial != NULL;
++   if (key->has_input_map)
++      key->input_map = *state->ial;
+    key->dynamic_input_attachment_map =
+       BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_INPUT_ATTACHMENT_MAP);
++
++   key->depth_format = state->rp->depth_attachment_format;
++   key->stencil_format = state->rp->stencil_attachment_format;
++   key->color_attachment_count = state->rp->color_attachment_count;
++   for (uint32_t i = 0; i < MESA_VK_MAX_COLOR_ATTACHMENTS; i++)
++      key->color_map[i] = kk_get_logical_color_att_index(state, i);
+ }
+ 
+ enum kk_feature_key {
+@@ -210,17 +229,28 @@ kk_hash_graphics_state(struct vk_physical_device *device,
+       _mesa_blake3_update(&blake3_ctx, &key, sizeof(key));
+    }
+ 
+-   if (stages & VK_SHADER_STAGE_FRAGMENT_BIT) {
++   /* The VS carries the Metal pipeline, including attachments and
++    * sample count, even when we synthesize a missing fragment stage. */
++   if (stages & VK_SHADER_STAGE_ALL_GRAPHICS) {
+       struct kk_fs_key key;
+       kk_populate_fs_key(&key, state);
+       _mesa_blake3_update(&blake3_ctx, &key, sizeof(key));
+ 
+       _mesa_blake3_update(&blake3_ctx, &state->mv->view_mask,
+                           sizeof(state->mv->view_mask));
++
++      const bool clip_clamp[2] = {
++         kk_is_possible_both_depth_clip_clamp(state, false),
++         kk_is_possible_both_depth_clip_clamp(state, true),
++      };
++      _mesa_blake3_update(&blake3_ctx, clip_clamp, sizeof(clip_clamp));
+    }
+ 
+    enum kk_feature_key feature_key = kk_make_feature_key(enabled_features);
+    _mesa_blake3_update(&blake3_ctx, &feature_key, sizeof(feature_key));
++   const bool force_robustness = KK_DEBUG(FORCE_ROBUSTNESS);
++   _mesa_blake3_update(&blake3_ctx, &force_robustness,
++                       sizeof(force_robustness));
+ 
+    _mesa_blake3_final(&blake3_ctx, blake3_out);
+ }
+@@ -1755,6 +1785,10 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
+ 
+    enum kk_feature_key features = kk_make_feature_key(enabled_features);
+ 
++   /* Account for NIR lowering and MSL generation separately from Metal. */
++   const char *log = getenv("MESA_KK_COMPILE_LOG");
++   int64_t start = log && *log == '1' ? os_time_get_nano() : 0;
++
+    /* Vulkan doesn't enforce a fragment shader to build pipelines. We may need
+     * to create one. */
+    nir_shader *nir_shaders[shader_count + 1u];
+@@ -1832,6 +1866,10 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
+       }
+    }
+ 
++   if (start)
++      fprintf(stderr, "kk: translated %u stages in %lld ns\n", total_shaders,
++              (long long)(os_time_get_nano() - start));
++
+    /* Compile pipeline:
+     * 1. Compute pipeline
+     * 2. Graphics with all stages (since we don't support GPL nor shader
+@@ -1904,6 +1942,15 @@ kk_msl_deserialize(struct blob_reader *blob, mesa_shader_stage stage,
+ {
+    const uint32_t entrypoint_length = blob_read_uint32(blob);
+    const uint32_t code_length = blob_read_uint32(blob);
++   /* Validate lengths and terminators before allocating or calling Metal. */
++   if (blob->overrun || !entrypoint_length || !code_length ||
++       (uint64_t)entrypoint_length + code_length > (size_t)(blob->end - blob->current))
++      return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
++   const char *entrypoint = blob_read_bytes(blob, entrypoint_length);
++   const char *code = blob_read_bytes(blob, code_length);
++   if (entrypoint[entrypoint_length - 1] || code[code_length - 1])
++      return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
++
+    struct msl_compile_data *data = &shader->msl_data[stage];
+    data->entrypoint_name = ralloc_array(NULL, char, entrypoint_length);
+    if (data->entrypoint_name == NULL)
+@@ -1913,11 +1960,8 @@ kk_msl_deserialize(struct blob_reader *blob, mesa_shader_stage stage,
+    if (data->code == NULL)
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+ 
+-   blob_copy_bytes(blob, (void *)data->entrypoint_name, entrypoint_length);
+-   blob_copy_bytes(blob, (void *)data->code, code_length);
+-
+-   if (blob->overrun)
+-      return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
++   memcpy((void *)data->entrypoint_name, entrypoint, entrypoint_length);
++   memcpy((void *)data->code, code, code_length);
+ 
+    return VK_SUCCESS;
+ }
+@@ -1932,20 +1976,31 @@ kk_deserialize_shader(struct vk_device *vk_dev, struct blob_reader *blob,
+ 
+    struct kk_shader_info info;
+    blob_copy_bytes(blob, &info, sizeof(info));
+-   if (blob->overrun)
++   if (blob->overrun || (unsigned)info.stage > MESA_SHADER_COMPUTE)
+       return vk_error(dev, VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT);
+ 
++   if (info.stage == MESA_SHADER_VERTEX) {
++      const uint32_t stages = info.vs.additional_stages_bits;
++      if (!(stages & BITFIELD_BIT(MESA_SHADER_FRAGMENT)) ||
++          (stages & ~(BITFIELD_BIT(MESA_SHADER_FRAGMENT) |
++                      BITFIELD_BIT(MESA_SHADER_TESS_CTRL) |
++                      BITFIELD_BIT(MESA_SHADER_TESS_EVAL) |
++                      BITFIELD_BIT(MESA_SHADER_GEOMETRY))) ||
++          info.vs.color_attachment_count > MAX_DRAW_BUFFERS)
++         return vk_error(dev, VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT);
++   }
++
+    struct kk_shader *shader = vk_shader_zalloc(
+       &dev->vk, &kk_shader_ops, info.stage, pAllocator, sizeof(*shader));
+    if (shader == NULL)
+       return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
+ 
++   /* The failure path destroys partly restored per-stage allocations. */
++   shader->info = info;
+    VkResult result = kk_msl_deserialize(blob, info.stage, shader);
+    if (result != VK_SUCCESS)
+       goto fail;
+ 
+-   shader->info = info;
+-
+    if (shader->info.stage == MESA_SHADER_VERTEX) {
+       u_foreach_bit(stage, shader->info.vs.additional_stages_bits) {
+          result = kk_msl_deserialize(blob, stage, shader);
+diff --git a/src/util/disk_cache.c b/src/util/disk_cache.c
+index 3aaa4a8..6b658c4 100644
+--- a/src/util/disk_cache.c
++++ b/src/util/disk_cache.c
+@@ -87,7 +87,15 @@ disk_cache_init_queue(struct disk_cache *cache)
+     * The queue will resize automatically when it's full, so adding new jobs
+     * doesn't stall.
+     */
+-   return util_queue_init(&cache->cache_queue, "disk$", 32, 4,
++#ifdef __APPLE__
++   /* On Darwin we observed disk workers stuck reacquiring the finish
++    * barrier's mutex on instance destruction. A single asynchronous
++    * writer avoids that cross-worker barrier. */
++   const unsigned threads = 1;
++#else
++   const unsigned threads = 4;
++#endif
++   return util_queue_init(&cache->cache_queue, "disk$", 32, threads,
+                           UTIL_QUEUE_INIT_RESIZE_IF_FULL |
+                           UTIL_QUEUE_INIT_USE_MINIMUM_PRIORITY |
+                           UTIL_QUEUE_INIT_SET_FULL_THREAD_AFFINITY, NULL);
+diff --git a/src/util/disk_cache_os.c b/src/util/disk_cache_os.c
+index 15b6a81..b028c95 100644
+--- a/src/util/disk_cache_os.c
++++ b/src/util/disk_cache_os.c
+@@ -730,8 +730,17 @@ disk_cache_load_item(struct disk_cache *cache, char *filename, size_t *size)
+ 
+     uint8_t *uncompressed_data =
+        parse_and_validate_cache_item(cache, data, sb.st_size, size);
+-   if (!uncompressed_data)
++   if (!uncompressed_data) {
++      /* A malformed item will otherwise block every later write for this
++       * key. Do not remove a replacement published since the failed read. */
++      struct stat current;
++      if (lstat(filename, &current) == 0 && S_ISREG(current.st_mode) &&
++          current.st_dev == sb.st_dev && current.st_ino == sb.st_ino) {
++         disk_cache_evict_item(cache, filename);
++         filename = NULL;
++      }
+       goto fail;
++   }
+ 
+    free(data);
+    free(filename);
+diff --git a/src/vulkan/runtime/vk_pipeline_cache.c b/src/vulkan/runtime/vk_pipeline_cache.c
+index 225ba3a..792911e 100644
+--- a/src/vulkan/runtime/vk_pipeline_cache.c
++++ b/src/vulkan/runtime/vk_pipeline_cache.c
+@@ -35,6 +35,7 @@
+ #include "util/u_debug.h"
+ #include "util/disk_cache.h"
+ #include "util/hash_table.h"
++#include "util/mesa-blake3.h"
+ #include "util/set.h"
+ 
+ #define vk_pipeline_cache_log(cache, ...)                                      \
+@@ -50,6 +51,40 @@ get_disk_cache(const struct vk_pipeline_cache *cache)
+    return cache->base.device->physical->disk_cache;
+ }
+ 
++/* The Underlay host shares a local cache between guest sessions. Bind the
++ * serialized data to its disk key, including all metadata read before NIR or
++ * MSL deserialization. The checksum detects stale or damaged entries, it is
++ * not authentication. Keep the application-facing cache format unchanged.
++ */
++static bool
++kk_disk_cache(const struct vk_pipeline_cache *cache)
++{
++   return cache->base.device->physical->properties.driverID ==
++          VK_DRIVER_ID_MESA_KOSMICKRISP;
++}
++
++static void
++kk_cache_digest(const cache_key key, const void *data, size_t size,
++                blake3_hash digest)
++{
++   struct mesa_blake3 ctx;
++   _mesa_blake3_init(&ctx);
++   _mesa_blake3_update(&ctx, key, sizeof(cache_key));
++   _mesa_blake3_update(&ctx, data, size);
++   _mesa_blake3_final(&ctx, digest);
++}
++
++static bool
++kk_cache_verify(const cache_key key, const uint8_t *data, size_t *size)
++{
++   blake3_hash digest;
++   if (*size <= sizeof(digest))
++      return false;
++   *size -= sizeof(digest);
++   kk_cache_digest(key, data, *size, digest);
++   return memcmp(digest, data + *size, sizeof(digest)) == 0;
++}
++
+ static bool
+ vk_raw_data_cache_object_serialize(struct vk_pipeline_cache_object *object,
+                                    struct blob *blob)
+@@ -373,10 +408,11 @@ vk_pipeline_cache_lookup_object(struct vk_pipeline_cache *cache,
+          size_t data_size;
+          uint8_t *data = disk_cache_get(disk_cache, cache_key, &data_size);
+          if (data) {
+-            object = vk_pipeline_cache_object_deserialize(cache,
+-                                                          key_data, key_size,
+-                                                          data, data_size,
+-                                                          ops);
++            if (!kk_disk_cache(cache) || kk_cache_verify(cache_key, data, &data_size))
++               object = vk_pipeline_cache_object_deserialize(cache,
++                                                             key_data, key_size,
++                                                             data, data_size,
++                                                             ops);
+             free(data);
+             if (object != NULL) {
+                return vk_pipeline_cache_insert_object(cache, object);
+@@ -449,7 +485,13 @@ vk_pipeline_cache_add_object(struct vk_pipeline_cache *cache,
+             disk_cache_compute_key(disk_cache, object->key_data,
+                                    object->key_size, cache_key);
+ 
+-            disk_cache_put(disk_cache, cache_key, blob.data, blob.size, NULL);
++            if (kk_disk_cache(cache)) {
++               blake3_hash digest;
++               kk_cache_digest(cache_key, blob.data, blob.size, digest);
++               blob_write_bytes(&blob, digest, sizeof(digest));
++            }
++            if (!blob.out_of_memory)
++               disk_cache_put(disk_cache, cache_key, blob.data, blob.size, NULL);
+          }
+ 
+          blob_finish(&blob);
+@@ -466,7 +508,9 @@ vk_pipeline_cache_create_and_insert_object(struct vk_pipeline_cache *cache,
+                                            const struct vk_pipeline_cache_object_ops *ops)
+ {
+    struct disk_cache *disk_cache = get_disk_cache(cache);
+-   if (!cache->skip_disk_cache && disk_cache) {
++   /* Application imports and pipeline binaries are not host-generated
++    * entries. Never promote them to the shared KosmicKrisp disk cache. */
++   if (!cache->skip_disk_cache && disk_cache && !kk_disk_cache(cache)) {
+       cache_key cache_key;
+       disk_cache_compute_key(disk_cache, key_data, key_size, cache_key);
+       disk_cache_put(disk_cache, cache_key, data, data_size, NULL);
