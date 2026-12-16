@@ -135,6 +135,7 @@ fn serve_messages(
     suspend: &crate::suspend::Suspend,
     desks: &crate::desk::Desks,
 ) -> Result<()> {
+    let mut gamepads = crate::gamepad::Gamepads::default();
     while let Some(m) = read_msg(conn, buf)? {
         match m {
             Msg::PowerOff => power_off(),
@@ -151,6 +152,7 @@ fn serve_messages(
             Msg::Clip(c) => sessions.mac_copied(c),
             Msg::Prefs(p) => follow.update(p),
             Msg::Account(a) => crate::account::received(&a),
+            Msg::Bridge(b) if b.topic == "gamepad-v1" => gamepads.receive(&b.data),
             Msg::Bridge(b) if b.topic == "forward-v1" => {
                 crate::ports::ENABLED.store(true, std::sync::atomic::Ordering::Release);
             }

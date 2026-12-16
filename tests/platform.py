@@ -107,6 +107,9 @@ def exercise(vm, conn, work, args, proxy, lan):
         if stage not in ("booting", "account", "ready", "starting"):
             raise RuntimeError(stage)
 
+    if args.gamepads:
+        from gamepads import check_gamepads
+        check_gamepads(conn, guest, bridge)
     # Headless guests have no compositor polling DRM after hotplug.
     def modes():
         return guest("for p in /sys/class/drm/card*-Virtual-*; do "
@@ -228,6 +231,7 @@ if __name__ == "__main__":
     parser.add_argument("--vmm", type=Path, default=BIN / "underlayd")
     parser.add_argument("--kernel", type=Path, help="override cached kernel with the kit’s matching Image")
     parser.add_argument("--check-kit", action="store_true", help="check the installed guest kit and virtual devices")
+    parser.add_argument("--gamepads", action="store_true", help="exercise virtual pads on a guest with Python 3")
     parser.add_argument("--agent", type=Path, help="exercise a replacement Linux agent in the temporary guest")
     network = parser.add_mutually_exclusive_group()
     network.add_argument("--bridge", action="store_true", help="test DHCP, DNS, restart and localhost isolation over a private Unix socket")
