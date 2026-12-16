@@ -973,6 +973,7 @@ struct MachineRows: View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(model.machines) { m in
                 let on = model.pane == .machine && model.selected == m.id
+                let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
                 let (word, tone) = state(m)
                 // Not a Button: a button keeps the mouse to itself, and a
                 // row is also dragged to a new place.
@@ -987,13 +988,16 @@ struct MachineRows: View {
                         if tone != .off { Circle().fill(tone == .on ? Theme.green : Theme.accent).frame(width: 7, height: 7) }
                     }
                     .padding(.horizontal, 10).padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(on ? Theme.accentSoft : .clear))
-                    .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(on ? Theme.accentLine : .clear, lineWidth: 1))
+                    .background(on ? Theme.line : .clear, in: shape)
+                    // Draw focus inside the row so the scroll view can't clip it.
+                    .overlay {
+                        if focused == m.id { shape.strokeBorder(Theme.accent, lineWidth: 1.5) }
+                    }
                     .contentShape(Rectangle())
                 }
                 .onTapGesture { model.select(m.id) }
                 .gesture(reorder(m.id))
-                .focusable()
+                .focusable().focusEffectDisabled()
                 .focused($focused, equals: m.id)
                 .onKeyPress(keys: [.upArrow, .downArrow]) { key in
                     step(from: m.id, offset: key.key == .upArrow ? -1 : 1, reorder: key.modifiers.contains(.option))
@@ -1015,10 +1019,6 @@ struct MachineRows: View {
                 .scaleEffect(model.dragging == m.id ? 1.02 : 1)
                 .shadow(color: .black.opacity(model.dragging == m.id ? 0.35 : 0), radius: 8, y: 3)
                 .zIndex(model.dragging == m.id ? 1 : 0)
-                .contextMenu {
-                    Button("Rename…") { model.select(m.id); model.rename() }
-                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([m.disk]) }
-                }
             }
         }
     }
