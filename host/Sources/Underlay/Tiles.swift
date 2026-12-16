@@ -58,6 +58,9 @@ final class Tiles {
     func show(_ surfaces: [IOSurface], index: Int, damage: CGRect) {
         locked {
             guard columns > 0, rows > 0, surfaces.indices.contains(index) else { return }
+            // The VMM still paces a flip whose pixels did not change.
+            // Keep the existing layers, including any partial overlays.
+            if anchor != nil && damage.isEmpty { return }
             let new = surfaces[index]
             func promote() {
                 removeOverlays()
