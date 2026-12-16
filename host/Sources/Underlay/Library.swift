@@ -589,6 +589,7 @@ final class LibraryModel: ObservableObject {
         setup?.phase = .cancelling
         if s.phase == .disk {
             ImageBuild.cancel()
+            RemoteImage.cancel()
         } else {
             discardCancelled()
         }

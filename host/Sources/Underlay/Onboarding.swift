@@ -395,7 +395,10 @@ struct SetupPage: View {
                         }
                         .frame(maxWidth: 480, maxHeight: 144)
                         HStack(spacing: 10) {
-                            Button("Show Log") { NSWorkspace.shared.activateFileViewerSelecting([ImageBuild.log]) }
+                            Button("Show Log") {
+                                let log = BrandConfig.current.remoteImage != nil ? RemoteImage.log : ImageBuild.log
+                                NSWorkspace.shared.activateFileViewerSelecting([log])
+                            }
                                 .ubutton(.secondary, .large)
                             Button("Try Again") { model.prepare() }.ubutton(.primary, .large).keyboardShortcut(model.settingsMenuOpen ? nil : .defaultAction)
                         }

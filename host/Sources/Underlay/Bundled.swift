@@ -88,42 +88,60 @@ enum Bundled {
     /// Publish a disk only after its boot metadata is safely on disk.
     static func prepareDisk(encryption: DiskCreation? = nil, progress: ((Double, String) -> Void)? = nil) throws {
         let fm = FileManager.default
-        try prepareKernel()
-        if encryption != nil || Machines.current.encryptedVolume != nil {
+        let remote = BrandConfig.current.remoteImage
+        let machine = Machines.current
+        let useRemote = remote != nil && machine.importing == nil && machine.kernelArguments == nil
+        if !useRemote {
+            try prepareKernel()
+        }
+        if encryption != nil || machine.encryptedVolume != nil {
             guard fm.isReadableFile(atPath: ImageBuild.unlock.path) else {
                 throw NSError(domain: "Underlay", code: 6, userInfo: [
-                    NSLocalizedDescriptionKey: "The disk unlock image is missing. Reinstall Underlay."
+                    NSLocalizedDescriptionKey: "The disk unlock image is missing. Reinstall \(BrandConfig.current.resolvedAppName)."
                 ])
             }
         }
         try fm.createDirectory(at: disk.deletingLastPathComponent(), withIntermediateDirectories: true)
         if !fm.fileExists(atPath: disk.path) {
-            let machine = Machines.current
             let partial = disk.appendingPathExtension("partial")
             try? fm.removeItem(at: partial)
             defer { try? fm.removeItem(at: partial) }
-            let found: ImageBuild.Found
             guard machine.encryptedVolume == nil || machine.encryptedVolume == encryption?.volume else {
                 throw CocoaError(.fileNoSuchFile)
             }
-            if let image = machine.importing {
-                found = try ImageBuild.adopt(URL(fileURLWithPath: image), as: partial, progress: progress)
+            if let remote, machine.importing == nil {
+                let manifest = try RemoteImage.prepareDisk(remote, to: partial, progress: progress)
+                _ = try Machines.edit(machine.id) {
+                    $0.distro = remote.resolvedDistroId
+                    $0.system = manifest.map { "\(remote.resolvedDistroTitle) \($0.version)" } ?? remote.resolvedDistroTitle
+                    $0.desktop = nil
+                    $0.kernelArguments = nil
+                    $0.encryptedVolume = nil
+                }
+                try fm.moveItem(at: partial, to: disk)
             } else {
-                found = try ImageBuild.make(partial, distro: machine.kind ?? .arch, encryption: encryption, progress: progress)
+                let found: ImageBuild.Found
+                if let image = machine.importing {
+                    found = try ImageBuild.adopt(URL(fileURLWithPath: image), as: partial, progress: progress)
+                } else {
+                    found = try ImageBuild.make(partial, distro: machine.kind ?? .arch, encryption: encryption, progress: progress)
+                }
+                _ = try Machines.edit(machine.id) {
+                    $0.distro = found.distro
+                    $0.system = found.name
+                    $0.kernelArguments = found.arguments
+                    $0.encryptedVolume = encryption?.volume
+                }
+                try fm.moveItem(at: partial, to: disk)
+                if machine.importing != nil { Machines.update { $0.importing = nil } }
             }
-            _ = try Machines.edit(machine.id) {
-                $0.distro = found.distro
-                $0.system = found.name
-                $0.kernelArguments = found.arguments
-                $0.encryptedVolume = encryption?.volume
-            }
-            try fm.moveItem(at: partial, to: disk)
-            if machine.importing != nil { Machines.update { $0.importing = nil } }
         }
-        guard let arguments = Machines.current.kernelArguments, !arguments.isEmpty else {
-            throw NSError(domain: "Underlay", code: 5, userInfo: [
-                NSLocalizedDescriptionKey: "This disk has no direct boot information. Create a new machine or open this disk with the version of Underlay that made it."
-            ])
+        if !useRemote {
+            guard let arguments = Machines.current.kernelArguments, !arguments.isEmpty else {
+                throw NSError(domain: "Underlay", code: 5, userInfo: [
+                    NSLocalizedDescriptionKey: "This disk has no direct boot information. Create a new machine or open this disk with the version of \(BrandConfig.current.resolvedAppName) that made it."
+                ])
+            }
         }
         let size = (try fm.attributesOfItem(atPath: disk.path)[.size] as? NSNumber)?.uint64Value ?? 0
         if size < diskBytes {
@@ -209,12 +227,14 @@ enum Bundled {
         var args = ["--disk", disk.path, bridge == nil ? "--net" : "--bridge-socket", bridge ?? net.path, "--icd", icd.path, "--console", consoleLog.path,
                     "--cpus", String(cpus), "--memory", String(memoryMiB)]
         let machine = Machines.current
-        if machine.startNested { args.append("--nested") }
-        args += ["--kernel", kernel.path,
-                 "--cmdline", "console=hvc0 \(machine.kernelArguments ?? "") rw quiet TERM=dumb fbcon=font:TER16x32 systemd.firstboot=off plymouth.enable=0\(FirstBoot.choices(machine))",
-                 "--share-ro", "underlay-kit=\(kit.path)"]
-        if let volume = machine.encryptedVolume {
-            args += ["--initrd", ImageBuild.unlock.path, "--unlock-volume", volume]
+        if let kernelArguments = machine.kernelArguments, !kernelArguments.isEmpty {
+            if machine.startNested { args.append("--nested") }
+            args += ["--kernel", kernel.path,
+                     "--cmdline", "console=hvc0 \(kernelArguments) rw quiet TERM=dumb fbcon=font:TER16x32 systemd.firstboot=off plymouth.enable=0\(FirstBoot.choices(machine))",
+                     "--share-ro", "underlay-kit=\(kit.path)"]
+            if let volume = machine.encryptedVolume {
+                args += ["--initrd", ImageBuild.unlock.path, "--unlock-volume", volume]
+            }
         }
         // The Mac's folders the settings share, for /mnt/mac in the guest.
         args += ["--live-shares"] + Config.shareArguments
