@@ -13,7 +13,7 @@ window = ptr(gtk.gtk_window_new(0))
 area = ptr(gtk.gtk_drawing_area_new())
 gtk.gtk_container_add(window, area)
 ticks = []
-motion = sys.argv[1] == "motion"
+motion = sys.argv[1] in ("motion", "patch")
 limit = int(sys.argv[2]) if motion else 240
 if motion:
     gtk.gtk_window_fullscreen(window)
@@ -52,7 +52,11 @@ def tick(_, clock, data):
     if len(ticks) >= limit:
         gtk.gtk_main_quit()
         return 0
-    if motion or sys.argv[1] == "full":
+    if sys.argv[1] == "patch":
+        width = gtk.gtk_widget_get_allocated_width(area)
+        height = gtk.gtk_widget_get_allocated_height(area)
+        gtk.gtk_widget_queue_draw_area(area, width // 2 - 64, height // 2 - 64, 128, 128)
+    elif motion or sys.argv[1] == "full":
         gtk.gtk_widget_queue_draw(area)
     else:
         gtk.gtk_widget_queue_draw_area(area, 0, 0, 64, 64)

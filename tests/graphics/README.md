@@ -19,9 +19,10 @@ cargo test --release -p underlayd alternating_damage -- --ignored --nocapture
 
 Each run gets a separate APFS clone, four vCPUs, 4 GiB RAM and one virtual
 1920×1080 display at 60 Hz or 120 Hz (add `--hz 120`). No network is configured. A Mach receiver
-timestamps frame messages and acknowledges the
-newest completed frame at each simulated vsync. It does not involve AppKit,
-WindowServer presentation, physical input or a real display clock.
+timestamps frame messages and acknowledges the newest completed frame
+at each simulated vsync. The optional display clock below substitutes
+the Mac's refresh timeline. Neither path presents a window or measures
+physical input or panel scanout.
 
 The GTK3 client changes the same 64×64 patch of a 960×540 window over
 240 frame callbacks. It requests a small repaint in the baseline. Each
@@ -179,7 +180,7 @@ scale before comparing runs. Keep other guest sessions and builds stopped.
 
 A fullscreen GTK3 client repaints a scrolling list on each frame callback.
 The receiver reads one pixel of a 16-shade marker from each completed
-surface. The report counts changes at the simulated refresh, including
+surface. The report counts changes at each refresh, including
 refreshes with no frame in the denominator. A repeated shade counts as
 a repeat, so advancing by a multiple of 16 frames can undercount changes.
 A missing marker invalidates the run. The list is drawn with Cairo. It
@@ -190,3 +191,23 @@ WindowServer and actual panel scanout.
 `partial` counts nonempty subrectangles. `unchanged` and
 `pointer_unchanged` count zero-area damage separately. A verified
 unchanged frame still gets a presentation acknowledgement.
+
+Add `--patch` to a motion run to animate only the 128×128 logical-pixel
+marker. This holds the display mode, window size and measurement point
+constant while changing how much the client repaints.
+
+## Built-in display clock
+
+```sh
+xcrun swiftc -O tests/graphics/clock.swift -o target/display-clock
+```
+
+Add `--display-clock "$PWD/target/display-clock"` to the comparison
+command. The helper requests the selected rate with a CADisplayLink on
+the built-in screen. Keep the screen awake. Each `link` record contains
+the receiver time, vsync, target vsync and callback time in nanoseconds.
+The receiver acknowledges only the newest frame received by the vsync,
+even if another frame arrived before the callback. Check `link_hz` in
+the motion report against the requested rate. Empty slots are relative
+to the requested rate. These timestamps measure availability at the
+receiver and exclude Underlay's layer transaction and WindowServer.

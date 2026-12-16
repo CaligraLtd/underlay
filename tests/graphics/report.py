@@ -70,6 +70,11 @@ def report(path):
     idle = [r for r in rows if marks.get("idle", marks["pointer"]) < r[1] < marks["pointer"]]
     periods = [b[4] - a[4] for a, b in zip(reports, reports[1:])]
     extra = {}
+    links = [r[2] for r in steady if r[0] == "link"]
+    if links:
+        if len(links) < 2 or any(a >= b for a, b in zip(links, links[1:])):
+            raise ValueError(f"{path}: invalid display clock")
+        extra["link_hz"] = round((len(links) - 1) * 1e9 / (links[-1] - links[0]), 2)
     if motion.exists():
         if any(r[5] is None for r in reports):
             raise ValueError(f"{path}: missing scroll marker")
@@ -78,7 +83,7 @@ def report(path):
             if a[5] != b[5]:
                 changes.append(b[4])
         gaps = [b - a for a, b in zip(changes, changes[1:])]
-        extra = dict(
+        extra.update(
             changed_fps=round(len(gaps) * 1e9 / sum(periods), 2),
             repeats=len(reports) - len(changes),
             changed_gap_ms=[percentile(gaps, p) for p in (50, 95, 99, 100)] if gaps else [],
