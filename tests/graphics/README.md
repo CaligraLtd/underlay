@@ -168,3 +168,25 @@ and [damage property](https://github.com/KDE/kwin/blob/v6.8.4/src/backends/drm/d
 Two A–B–B–A comparisons at 120 Hz (one per Plasma fixture) found no
 partial frames with either setting. The four hotspot runs had 23 empty
 refresh slots in total against zero in the controls.
+
+## Sustained scrolling
+
+Use `--motion 1440 --hz 120` for a 12-second nominal sweep, or
+`--motion 7440 --hz 120` for about a minute. Add `--panel retina` to
+pass the 3024×1964, 301×196 mm display profile to the guest. The default
+1920×1080 mode omits physical dimensions. Check the compositor's actual
+scale before comparing runs. Keep other guest sessions and builds stopped.
+
+A fullscreen GTK3 client repaints a scrolling list on each frame callback.
+The receiver reads one pixel of a 16-shade marker from each completed
+surface. The report counts changes at the simulated refresh, including
+refreshes with no frame in the denominator. A repeated shade counts as
+a repeat, so advancing by a multiple of 16 frames can undercount changes.
+A missing marker invalidates the run. The list is drawn with Cairo. It
+measures software repaint and compositor throughput in addition to the
+VMM's presentation work. It excludes physical input, a real browser,
+WindowServer and actual panel scanout.
+
+`partial` counts nonempty subrectangles. `unchanged` and
+`pointer_unchanged` count zero-area damage separately. A verified
+unchanged frame still gets a presentation acknowledgement.

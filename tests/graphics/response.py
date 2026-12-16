@@ -15,7 +15,8 @@ for prop in (io.IOSurfaceGetWidth, io.IOSurfaceGetHeight, io.IOSurfaceGetBytesPe
 
 
 class Reader:
-    def __init__(self):
+    def __init__(self, motion=False):
+        self.motion = motion
         self.ring = []
 
     def reset(self, message=None):
@@ -41,6 +42,8 @@ class Reader:
             offset = (io.IOSurfaceGetHeight(surface) // 2 * io.IOSurfaceGetBytesPerRow(surface)
                       + io.IOSurfaceGetWidth(surface) // 2 * 4 - 20 * 4)
             b, g, r = c.string_at(io.IOSurfaceGetBaseAddress(surface) + offset, 3)
+            if self.motion:
+                return round(g / 17) if max(b, g, r) - min(b, g, r) < 10 else None
             if b > 200 and max(g, r) < 60:
                 return 'blue'
             if g > 200 and max(b, r) < 60:

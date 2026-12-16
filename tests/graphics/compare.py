@@ -25,8 +25,8 @@ def packet(kind, data=b''):
 
 
 def present(port, conn, rows, stopped, reader):
-    # Acknowledge the latest frame on a synthetic clock. Only the input
-    # experiment maps surfaces to identify its guest test pattern.
+    # Acknowledge the latest frame on a synthetic clock. Only the motion
+    # and input experiments map surfaces to identify its guest test pattern.
     buf = c.create_string_buffer(32768)
     tick = now() + PERIOD
     pending = None
@@ -106,10 +106,15 @@ END""")
         from response import measure
         return measure(guest, wayland, conn, rows, packet, now, args.out)
     script = Path(__file__).with_name('animate.py').read_text()
+    workload = 'motion' if args.motion else args.variant
+    if args.motion:
+        # Keep the software cursor clear of the animation marker.
+        conn.sendall(packet(2, struct.pack('<IHHIHHIHHI', 1, 3, 0, 10000, 3, 1, 10000, 0, 0, 0)))
+        (args.out / 'motion.txt').write_text(str(args.motion))
     rows.append(['animation', now()])
     result = guest('runuser -u "$(id -nu 1000)" -- env XDG_RUNTIME_DIR=/run/user/1000 '
                    f'WAYLAND_DISPLAY={wayland} GDK_BACKEND=wayland python3 - '
-                   + args.variant + " <<'END'\n" + script + "\nEND")
+                   + f"{workload} {args.motion}" + " <<'END'\n" + script + "\nEND")
     (args.out / 'ticks.txt').write_text(result.stdout)
     rows.append(['closed', now()])
     time.sleep(2)  # Keep closing effects out of the idle and pointer windows.
@@ -144,23 +149,24 @@ def run(args):
         cmdline += f' virtio_gpu.host_vblank={int(args.variant != "guest")} virtio_gpu.cursor_hotspot={int(args.variant == "hotspot")}'
         env = dict(os.environ, UNDERLAY_EXEC=str(work / 'exec'), RUST_LOG='warn')
         args.out.mkdir(parents=True)
+        (args.out / 'panel.txt').write_text(args.panel)
         (args.out / 'hz.txt').write_text(str(args.hz))
         reader = None
-        if args.latency:
+        if args.latency or args.motion:
             from response import Reader
-            reader = Reader()
+            reader = Reader(motion=bool(args.motion))
         rows = []
 
         def guest(script, check=True):
             result = sp.run([args.cli, '-u', 'root', '--', 'sh', '-ec', script], env=env,
-                            capture_output=True, timeout=30, text=True)
+                            capture_output=True, timeout=30 + 3 * args.motion / args.hz, text=True)
             if check and result.returncode:
                 raise RuntimeError(result.stdout + result.stderr)
             return result
 
         cmd = [args.vmm, '--disk', work / 'disk', '--kernel', args.kernel, '--cmdline',
                f'console=hvc0 {cmdline} rw quiet systemd.firstboot=off plymouth.enable=0',
-               '--cpus', '4', '--memory', '4096', '--display', f'1920x1080@{args.hz}',
+               '--cpus', '4', '--memory', '4096', '--display', (f'3024x1964@{args.hz}/301x196' if args.panel == 'retina' else f'1920x1080@{args.hz}'),
                '--control', work / 'control', '--exec', work / 'exec', '--console', args.out / 'console',
                '--share-ro', f'underlay-kit={args.kit}', '--display-service', name]
         with (args.out / 'vm.log').open('w') as log, sp.Popen(cmd, env=env, stderr=log) as vm:
@@ -198,9 +204,14 @@ if __name__ == '__main__':
         parser.add_argument('--' + key, type=Path, required=True)
     parser.add_argument('--variant', choices=['host', 'guest', 'hotspot', 'full'], default='host')
     parser.add_argument('--hz', type=int, choices=[60, 120], default=60)
-    parser.add_argument('--latency', action='store_true')
+    parser.add_argument('--panel', choices=['1080p', 'retina'], default='1080p')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--latency', action='store_true')
+    modes.add_argument('--motion', type=int, default=0, metavar='TICKS')
     args = parser.parse_args()
-    if args.latency and args.variant == 'full':
+    if args.motion and not 240 <= args.motion <= 14400:
+        parser.error('motion needs 240 to 14400 ticks')
+    if (args.latency or args.motion) and args.variant == 'full':
         parser.error('full only applies to the animation')
     PERIOD = round(1e9 / args.hz)
     run(args)

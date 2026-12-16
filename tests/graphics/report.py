@@ -50,13 +50,17 @@ def report(path):
         return latency(path, rows, hz)
     marks = {r[0]: r[1] for r in rows if r[0] in ("animation", "closed", "idle", "pointer", "done")}
     ticks = [int(line.split()[0]) for line in (path / "ticks.txt").read_text().splitlines()]
-    if len(ticks) != 240 or any(b <= a for a, b in zip(ticks, ticks[1:])):
+    motion = path / "motion.txt"
+    expected = int(motion.read_text()) if motion.exists() else 240
+    if len(ticks) != expected or any(b <= a for a, b in zip(ticks, ticks[1:])):
         raise ValueError(f"{path}: incomplete or nonmonotonic client clock")
     # Leave out process startup, window effects and shutdown. Host and
     # guest time are different domains. Only compare within each clock.
     intervals = [b - a for a, b in zip(ticks[30:], ticks[31:])]
     end = marks.get("closed", marks["pointer"])
     steady = [r for r in rows if marks["animation"] + 1e9 < r[1] < end - .25e9]
+    rings = [r for r in rows if r[0] == "ring" and r[1] < marks["animation"]]
+    pixels = rings[-1][4] * rings[-1][5]
     frames = [r for r in steady if r[0] == "frame"]
     reports = [r for r in steady if r[0] == "vsync"]
     if not frames or len(reports) < 2:
@@ -65,8 +69,23 @@ def report(path):
     moves = [r for r in rows if marks["pointer"] < r[1] < marks["done"]]
     idle = [r for r in rows if marks.get("idle", marks["pointer"]) < r[1] < marks["pointer"]]
     periods = [b[4] - a[4] for a, b in zip(reports, reports[1:])]
+    extra = {}
+    if motion.exists():
+        if any(r[5] is None for r in reports):
+            raise ValueError(f"{path}: missing scroll marker")
+        changes = [reports[0][4]]
+        for a, b in zip(reports, reports[1:]):
+            if a[5] != b[5]:
+                changes.append(b[4])
+        gaps = [b - a for a, b in zip(changes, changes[1:])]
+        extra = dict(
+            changed_fps=round(len(gaps) * 1e9 / sum(periods), 2),
+            repeats=len(reports) - len(changes),
+            changed_gap_ms=[percentile(gaps, p) for p in (50, 95, 99, 100)] if gaps else [],
+            steady_seconds=round(sum(periods)/1e9, 3),
+        )
     return dict(
-        name=path.name, hz=hz,
+        name=path.name, hz=hz, **extra,
         tick_ms_p99_max=[percentile(intervals, p) for p in (99, 100)],
         report_gap_ms=[percentile(periods, p) for p in (50, 95, 99, 100)],
         empty_slots=sum(max(0, round(t * hz / 1e9) - 1) for t in periods),
@@ -75,13 +94,15 @@ def report(path):
         ticks_over_25ms=sum(t > 25e6 for t in intervals),
         flush_to_receive_ms_p95=percentile([r[1] - r[7] for r in frames], 95),
         frames=len(frames),
-        partial=sum(r[10] * r[11] < 1920 * 1080 for r in frames),
+        unchanged=sum(r[10] * r[11] == 0 for r in frames),
+        partial=sum(0 < r[10] * r[11] < pixels for r in frames),
         reported=len(reports),
         unacknowledged=sum((r[3], r[6]) not in acknowledged for r in frames),
         gaps_over_25ms=sum(t > 25e6 for t in periods),
         release_reasons=Counter(r[-1] for r in frames),
         idle_frames=sum(r[0] == "frame" for r in idle) if "idle" in marks else None,
-        pointer_full=sum(r[0] == "frame" and r[10] * r[11] == 1920 * 1080 for r in moves),
+        pointer_unchanged=sum(r[0] == "frame" and r[10] * r[11] == 0 for r in moves),
+        pointer_full=sum(r[0] == "frame" and r[10] * r[11] == pixels for r in moves),
         pointer_moves=sum(r[0] == "move" for r in moves),
         pointer_frames=sum(r[0] == "frame" for r in moves),
     )
