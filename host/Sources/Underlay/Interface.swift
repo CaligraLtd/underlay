@@ -347,6 +347,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     /// Keep the guest's windows and display links, but release all input
     /// before returning to macOS. Opening the library must not undo this.
     func parkGuest() {
+        desktopReturn.cancel()
         parked = true
         settingsFromLinux = false
         // Give macOS control back before sending any guest key releases.
@@ -359,6 +360,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         hideEscape()
         hideEdgeBar()
         windows.values.forEach { $0.orderOut(nil) }
+        recordDesktop(.park)
         if library?.isVisible != true, NSApp.isActive { NSApp.hide(nil) }
         windows.values.forEach { $0.view.input.releaseAll() }
         Gamepads.shared.focusChanged()
@@ -381,20 +383,23 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         NSApp.presentationOptions = options.windowed ? [] : App.guestPresentation
         if sleep.paused {
             sleep.resume()
+            recordDesktop(.resume)
             CameraSharing.shared.suspended = false
             library?.model.run = guestState.run
         }
+        recordDesktop(.open)
         activateGuest()
+        verifyReturn()
     }
 
-    private func activateGuest() {
+    func activateGuest(recovering: Bool = false) {
         // Unhide before activation so the old Space's saved window order
         // cannot overwrite our selection. Leave sheets and alerts in front.
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         if let focus = windows.values.first(where: { $0.screen == NSScreen.main }) ?? windows.values.first {
             if options.windowed {
                 if focus.isMiniaturized { focus.deminiaturize(nil) }
-                focus.makeKeyAndOrderFront(nil)
+                if recovering { focus.recoverOnCurrentSpace() } else { focus.makeKeyAndOrderFront(nil) }
                 focus.makeFirstResponder(focus.view)
             } else {
                 GuestSpace.restore(Array(windows.values), focus: focus)

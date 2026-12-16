@@ -173,6 +173,8 @@ final class App: NSObject, NSApplicationDelegate {
     var settingsFromLinux = false
     // Closing a guest window or suspending hides the desktop independently
     // of whether the library is open. App activation alone must not undo it.
+    var desktopReturn = DesktopReturn()
+    var desktopHistory = DesktopHistory()
     var parked = false
     private var sessionActive = true
     private var hostSleeping = false
@@ -295,6 +297,7 @@ final class App: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             Gamepads.shared.focusChanged()
+            self?.desktopReturn.cancel()
             self?.windows.values.forEach { $0.view.input.releaseAll() }
             self?.hideEscape()
             self?.hideEdgeBar()
@@ -325,16 +328,19 @@ final class App: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
                                                object: nil, queue: .main) { [weak self] note in
             guard note.object is ScreenWindow else { return }
+            self?.recordDesktop(.visibility)
             self?.reconcileInput()
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
+            self?.recordDesktop(.space)
             self?.reconcileInput()
         }
         // The guest's counter stopped while the Mac slept; its agent sets
         // the clock again.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
+            self?.recordDesktop(.wake)
             self?.hostSleeping = false
             self?.sleep.macWoke()
             Gamepads.shared.sleeping = false
@@ -365,6 +371,8 @@ final class App: NSObject, NSApplicationDelegate {
             self?.takePointer()
         }
         sleep.onWillSleep = { [weak self] in
+            self?.desktopReturn.cancel()
+            self?.recordDesktop(.sleep)
             self?.hostSleeping = true
             Gamepads.shared.sleeping = true
             CameraSharing.shared.sleeping = true
@@ -374,7 +382,10 @@ final class App: NSObject, NSApplicationDelegate {
             self.control?.send(Proto.sleep())
             return true
         }
-        sleep.onPause = { [weak self] in self?.parkGuest() }
+        sleep.onPause = { [weak self] in
+            self?.recordDesktop(.suspend)
+            self?.parkGuest()
+        }
         sleep.onWake = { [weak self] in
             NSLog("Underlay: waking Linux")
             self?.control?.send(Proto.wake())
@@ -551,6 +562,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     private func finishBoot() {
+        desktopReturn.cancel()
         sleep.reset()
         firstBootWatch?.invalidate()
         firstBootWatch = nil
@@ -633,7 +645,8 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func changePresentation() {
+    func changePresentation(recovering: Bool = false) {
+        if !recovering { desktopReturn.cancel() }
         let screens = Screens.current()
         guard screens.count == windows.count,
               windows.allSatisfy({ screens[$0.key]?.id == slotDisplay[$0.key] }),
@@ -659,7 +672,7 @@ final class App: NSObject, NSApplicationDelegate {
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         if options.windowed {
             windows.values.forEach { $0.orderFront(nil) }
-            focus.makeKeyAndOrderFront(nil)
+            if recovering { focus.recoverOnCurrentSpace() } else { focus.makeKeyAndOrderFront(nil) }
         } else {
             GuestSpace.restore(Array(windows.values), focus: focus)
         }
@@ -670,6 +683,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         takeInput()
+        if !options.windowed { verifyReturn() }
         Gamepads.shared.focusChanged()
     }
 
@@ -909,6 +923,7 @@ final class App: NSObject, NSApplicationDelegate {
               let screen = inputWindow?.screen else { return }
         capture.begin(park: globalPoint(parkingPlace(on: screen)))
         guard capture.on else { return }
+        recordDesktop(.capture)
         windows.values.forEach { $0.view.overlay.show(true); $0.view.refreshCursor() }
         // A cursor set as the app comes to the front can be lost: set it
         // again once activation has settled.
@@ -937,6 +952,7 @@ final class App: NSObject, NSApplicationDelegate {
             w.view.overlay.hotSpot().map { globalPoint(w.convertPoint(toScreen: w.view.convert($0, to: nil))) }
         }
         capture.end(at: point)
+        recordDesktop(.release)
         windows.values.forEach { $0.view.overlay.show(false); $0.view.refreshCursor() }
     }
 
@@ -1016,6 +1032,7 @@ final class App: NSObject, NSApplicationDelegate {
         pacers[slot] = pacer
         win.view.overlay.show(capture.on)
         display.setLayer(win.view.tiles, pacer: pacer, overlay: win.view.overlay, for: UInt32(slot))
+        if !options.background { pacer.trackVisibility(of: win) }
         windows[slot] = win
         win.view.onRateChange = { [weak self] in self?.reattachLinks(slot) }
         display.trace.attach(slot, to: win.view)
@@ -1069,7 +1086,7 @@ final class App: NSObject, NSApplicationDelegate {
         // Escape is independent of shortcut practice, display health and
         // guest acknowledgement. Never turn a second press into a return.
         if e.keyCode == kVK_ANSI_E, library?.isVisible != true || capture.on {
-            if !e.isARepeat { parkGuest() }
+            if !e.isARepeat { recordDesktop(.escape); parkGuest() }
             return true
         }
         if let practice = library?.model.practice, practice.active {

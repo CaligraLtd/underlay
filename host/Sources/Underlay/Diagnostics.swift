@@ -103,6 +103,9 @@ extension App {
             lines += ["", "Known errors in the latest VM log (last 512 KiB)"]
             lines += Diagnostics.failures(in: Bundled.underlaydLog)
         }
+        if !desktopHistory.lines.isEmpty {
+            lines += ["", "Recent desktop events"] + desktopHistory.lines
+        }
         return Diagnostics(text: lines.joined(separator: "\n") + "\n")
     }
 }
@@ -150,5 +153,34 @@ struct DiagnosticPreview: View {
         func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
             FileWrapper(regularFileWithContents: Data(text.utf8))
         }
+    }
+}
+
+/// Only fixed event names and presentation state. No titles, keys, device
+/// names, app identities, clipboard data or guest-provided text.
+struct DesktopHistory {
+    enum Event: String {
+        case open, park, suspend, resume, sleep, wake, space, visibility
+        case capture, release, retry, fallback, unavailable, escape, notification
+    }
+
+    private(set) var lines: [String] = []
+    private var start: TimeInterval?
+    mutating func record(_ event: Event, windowed: Bool, paused: Bool, visible: Int, total: Int,
+                         active: Bool, captured: Bool, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        if start == nil { start = now }
+        let elapsed = Int((now - (start ?? now)) * 1000)
+        let state = [windowed ? "window" : "full", paused ? "paused" : "awake",
+                     active ? "active" : "background", captured ? "captured" : "free"]
+        lines.append("+\(elapsed)ms  \(event.rawValue)  \(visible)/\(total) visible  " + state.joined(separator: " "))
+        if lines.count > 48 { lines.removeFirst() }
+    }
+}
+
+extension App {
+    func recordDesktop(_ event: DesktopHistory.Event) {
+        desktopHistory.record(event, windowed: options.windowed, paused: sleep.paused,
+                              visible: windows.values.filter { $0.presentedOnCurrentDesktop }.count,
+                              total: windows.count, active: NSApp.isActive, captured: capture.on)
     }
 }
