@@ -5,6 +5,7 @@ import random
 import shlex
 import struct
 import time
+import zlib
 
 io = c.CDLL('/System/Library/Frameworks/IOSurface.framework/IOSurface')
 cf = c.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
@@ -15,7 +16,8 @@ for prop in (io.IOSurfaceGetWidth, io.IOSurfaceGetHeight, io.IOSurfaceGetBytesPe
 
 
 class Reader:
-    def __init__(self, motion=False):
+    def __init__(self, motion=False, app=None):
+        self.app = app
         self.motion = motion
         self.ring = []
 
@@ -39,9 +41,22 @@ class Reader:
         if io.IOSurfaceLock(surface, 1, None):
             raise RuntimeError('Cannot read surface')
         try:
+            if self.app == 'editor':
+                h, w = io.IOSurfaceGetHeight(surface), io.IOSurfaceGetWidth(surface)
+                stride = io.IOSurfaceGetBytesPerRow(surface)
+                base = io.IOSurfaceGetBaseAddress(surface)
+                checksum = 0
+                for y in range(h * 4 // 10, h * 6 // 10, 7):
+                    checksum = zlib.crc32(c.string_at(base + y * stride + w, w), checksum)
+                return checksum
             offset = (io.IOSurfaceGetHeight(surface) // 2 * io.IOSurfaceGetBytesPerRow(surface)
                       + io.IOSurfaceGetWidth(surface) // 2 * 4 - 20 * 4)
             b, g, r = c.string_at(io.IOSurfaceGetBaseAddress(surface) + offset, 3)
+            if self.app == 'browser':
+                if b > 220 and r > 220 and g < 30:
+                    return 'ready'
+                if b > 220 and g > 220 and r < 30:
+                    return 'done'
             if self.motion:
                 return round(g / 17) if max(b, g, r) - min(b, g, r) < 10 else None
             if b > 200 and max(g, r) < 60:

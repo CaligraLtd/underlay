@@ -43,12 +43,50 @@ def latency(path, rows, hz):
     })
 
 
+def editor(path, rows, hz):
+    starts = [r for r in rows if r[0] == "edit"]
+    ends = [r for r in rows if r[0] == "edited"]
+    if len(starts) != 88 or len(ends) != 88 or not any(r[0] == "verified" for r in rows):
+        raise ValueError(f"{path}: incomplete or unverified editor test")
+    if len({r[5] for r in ends}) != 2:
+        raise ValueError(f"{path}: expected two editor states")
+    received, shown = [], []
+    for i, (start, end) in enumerate(zip(starts, ends)):
+        if (start[3] != i or end[4] != i or end[5] != ends[i % 2][5]
+                or not start[1] <= end[3] <= end[2] <= end[1]):
+            raise ValueError(f"{path}: mismatched edit {i}")
+        if i >= 8:
+            received.append(end[3] - start[1])
+            shown.append(end[2] - start[1])
+    info = json.loads((path / "editor.txt").read_text())
+    return dict(name=path.name, hz=hz, editor=info['editor'], terminal=info['terminal'],
+                actions=len(shown), receive_ms=[percentile(received, p) for p in (50, 95, 99, 100)],
+                tick_ms=[percentile(shown, p) for p in (50, 95, 99, 100)],
+                over_two_periods=sum(t * hz > 2e9 for t in shown))
+
+
+def browser_bounds(rows):
+    # A compositor may stop presenting during the static lead-in, or
+    # continue to present the end card for several refreshes.
+    samples = [r for r in rows if r[0] == "vsync"]
+    ready = max((i for i, r in enumerate(samples) if r[5] == "ready"), default=-1)
+    done = next((i for i, r in enumerate(samples) if r[5] == "done"), -1)
+    if ready < 0 or done <= ready + 1:
+        raise ValueError("Missing browser markers or scroll frames")
+    return samples[ready + 1][1], samples[done][1]
+
+
 def report(path):
     rows = json.loads((path / "trace.json").read_text())
     hz = int((path / "hz.txt").read_text()) if (path / "hz.txt").exists() else 60
+    if (path / "editor.txt").exists():
+        return editor(path, rows, hz)
     if any(row[0] == "action" for row in rows):
         return latency(path, rows, hz)
     marks = {r[0]: r[1] for r in rows if r[0] in ("animation", "closed", "idle", "pointer", "done")}
+    browser = path / "browser.json"
+    if browser.exists():
+        marks["animation"], marks["closed"] = browser_bounds(rows)
     records = [line.split() for line in (path / "ticks.txt").read_text().splitlines()]
     ticks = [int(row[0]) for row in records]
     motion = path / "motion.txt"
@@ -58,7 +96,7 @@ def report(path):
     # Leave out process startup, window effects and shutdown. Host and
     # guest time are different domains. Only compare within each clock.
     intervals = [b - a for a, b in zip(ticks[30:], ticks[31:])]
-    end = marks.get("closed", marks["pointer"])
+    end = marks["closed"] if "closed" in marks else marks["pointer"]
     steady = [r for r in rows if marks["animation"] + 1e9 < r[1] < end - .25e9]
     rings = [r for r in rows if r[0] == "ring" and r[1] < marks["animation"]]
     pixels = rings[-1][4] * rings[-1][5]
@@ -67,16 +105,28 @@ def report(path):
     if not frames or len(reports) < 2:
         raise ValueError(f"{path}: insufficient steady frames")
     acknowledged = {(row[2], row[3]) for row in rows if row[0] == "vsync"}
-    moves = [r for r in rows if marks["pointer"] < r[1] < marks["done"]]
-    idle = [r for r in rows if marks.get("idle", marks["pointer"]) < r[1] < marks["pointer"]]
     periods = [b[4] - a[4] for a, b in zip(reports, reports[1:])]
     extra = {}
+    if browser.exists():
+        extra["browser"] = json.loads(browser.read_text())
+        if extra["browser"]["y"] != (expected - 1) * 8:
+            raise ValueError(f"{path}: incomplete scroll")
     if all(len(row) == 4 for row in records):
         # GTK frame times are in microseconds, unlike the monotonic samples.
         gdk = [int(row[1]) for row in records[30:]]
         extra["gdk_step_us"] = Counter(b - a for a, b in zip(gdk, gdk[1:])).most_common(3)
         extra["gdk_complete"] = sum(int(row[2]) for row in records[30:])
         extra["gdk_refresh_us"] = Counter(int(row[3]) for row in records[30:]).most_common(3)
+    if "pointer" in marks:
+        moves = [r for r in rows if marks["pointer"] < r[1] < marks["done"]]
+        extra.update(
+            pointer_distinct=len({tuple(r[2:]) for r in moves if r[0] == "move"}),
+            pointer_unchanged=sum(r[0] == "frame" and r[10] * r[11] == 0 for r in moves),
+            pointer_full=sum(r[0] == "frame" and r[10] * r[11] == pixels for r in moves),
+            pointer_shapes=sum(r[0] == "shape" for r in moves),
+            pointer_moves=sum(r[0] == "move" for r in moves),
+            pointer_frames=sum(r[0] == "frame" for r in moves),
+        )
     renderer = path / "renderer.txt"
     if renderer.exists():
         extra["renderer"] = renderer.read_text().strip()
@@ -86,7 +136,7 @@ def report(path):
             raise ValueError(f"{path}: invalid display clock")
         extra["link_hz"] = round((len(links) - 1) * 1e9 / (links[-1] - links[0]), 2)
     if motion.exists():
-        if any(r[5] is None for r in reports):
+        if any(not isinstance(r[5], int) for r in reports):
             raise ValueError(f"{path}: missing scroll marker")
         changes = [reports[0][4]]
         for a, b in zip(reports, reports[1:]):
@@ -117,12 +167,8 @@ def report(path):
         unacknowledged=sum((r[3], r[6]) not in acknowledged for r in frames),
         gaps_over_25ms=sum(t > 25e6 for t in periods),
         release_reasons=Counter(r[-1] for r in frames),
-        idle_frames=sum(r[0] == "frame" for r in idle) if "idle" in marks else None,
-        pointer_unchanged=sum(r[0] == "frame" and r[10] * r[11] == 0 for r in moves),
-        pointer_full=sum(r[0] == "frame" and r[10] * r[11] == pixels for r in moves),
-        pointer_shapes=sum(r[0] == "shape" for r in moves),
-        pointer_moves=sum(r[0] == "move" for r in moves),
-        pointer_frames=sum(r[0] == "frame" for r in moves),
+        idle_frames=sum(marks["idle"] < r[1] < marks["pointer"] for r in rows
+                        if r[0] == "frame") if "idle" in marks else None,
     )
 
 

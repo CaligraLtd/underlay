@@ -129,6 +129,9 @@ END""")
         raise RuntimeError(f"No Wayland socket for UID 1000: {wayland!r}")
     log = guest('journalctl -b _COMM=kwin_wayland -o cat | grep -i atomic || true')
     (args.out / 'atomic.txt').write_text(log.stdout)
+    if args.app:
+        from applications import measure
+        return measure(args, guest, conn, rows, packet, now, wayland)
     if args.latency:
         from response import measure
         return measure(guest, wayland, conn, rows, packet, now, args.out)
@@ -161,8 +164,10 @@ END""")
     rows.append(['idle', now()])
     time.sleep(1.4)
     rows.append(['pointer', now()])
-    for i in range(120):
-        x = 5000 + i * 120
+    for i in range(120 * args.sweeps):
+        # Reverse without repeating endpoints. The default 120 positions
+        # stay identical to earlier traces.
+        x = 5000 + (119 - abs(119 - i % 238)) * 120
         report = struct.pack('<IHHIHHIHHI', 1, 3, 0, x, 3, 1, 10000, 0, 0, 0)
         conn.sendall(packet(2, report))
         rows.append(['input', now(), x])
@@ -192,9 +197,9 @@ def run(args):
         (args.out / 'panel.txt').write_text(args.panel)
         (args.out / 'hz.txt').write_text(str(args.hz))
         reader = None
-        if args.latency or args.motion:
+        if args.latency or args.motion or args.app:
             from response import Reader
-            reader = Reader(motion=bool(args.motion))
+            reader = Reader(motion=bool(args.motion), app=args.app)
         rows = []
 
         def guest(script, check=True):
@@ -252,19 +257,25 @@ if __name__ == '__main__':
     parser.add_argument('--hz', type=int, choices=[60, 120], default=60)
     parser.add_argument('--display-clock', type=Path, help='compiled clock.swift helper')
     parser.add_argument('--panel', choices=['1080p', 'retina'], default='1080p')
+    parser.add_argument('--sweeps', type=int, default=1, choices=range(1, 17), metavar='N')
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--latency', action='store_true')
     paint = parser.add_mutually_exclusive_group()
+    paint.add_argument('--app', choices=['browser', 'editor'])
     paint.add_argument('--egl', action='store_true', help='pace OpenGL with Wayland EGL swaps')
     paint.add_argument('--gl', action='store_true', help='draw --motion with OpenGL')
     paint.add_argument('--patch', action='store_true', help='animate only the marker during --motion')
     modes.add_argument('--motion', type=int, default=0, metavar='TICKS')
     args = parser.parse_args()
-    if (args.patch or args.gl or args.egl) and not args.motion:
-        parser.error('patch, gl and egl require motion')
+    if args.app == 'editor' and (args.motion or args.latency):
+        parser.error('the editor test has its own fixed input sequence')
+    if args.sweeps != 1 and (args.app or args.latency):
+        parser.error('sweeps require a client that closes before pointer tests')
+    if (args.patch or args.gl or args.egl or args.app == 'browser') and not args.motion:
+        parser.error('paint options require motion')
     if args.motion and not 240 <= args.motion <= 14400:
         parser.error('motion needs 240 to 14400 ticks')
-    if (args.latency or args.motion) and args.variant == 'full':
+    if (args.latency or args.motion or args.app) and args.variant == 'full':
         parser.error('full only applies to the animation')
     PERIOD = round(1e9 / args.hz)
     run(args)

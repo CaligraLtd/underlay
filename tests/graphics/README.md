@@ -243,3 +243,41 @@ even if another frame arrived before the callback. Check `link_hz` in
 the motion report against the requested rate. Empty slots are relative
 to the requested rate. These timestamps measure availability at the
 receiver and exclude Underlay's layer transaction and WindowServer.
+
+## Applications and pointer movement
+
+Use the same comparison command with a fresh output directory for each
+run. For the built-in panel add `--panel retina --hz 120 --display-clock
+"$PWD/target/display-clock"`. Run one VM at a time.
+
+- `--app browser --motion 720` opens Firefox, Firefox ESR or Chromium
+  in kiosk mode with a disposable profile. A loopback server inside the
+  guest serves the document and receives the browser's animation timestamps
+  and final scroll offset. Each callback scrolls eight CSS pixels. A strip
+  in the document moves with the text. The receiver checks the two end
+  markers and counts changes in the strip during scrolling. Compare
+  `changed_fps` with `tick_ms_p50_p95` to distinguish new pixels from
+  JavaScript callbacks. This measures scripted scrolling, excluding the
+  path from a trackpad to the browser. The browser may choose its own
+  rendering backend.
+- `--app editor` starts Vim or a Vim-compatible vi in Kitty, Konsole or
+  GNOME Terminal. It injects alternating X and Backspace keys. The receiver
+  samples a band through the middle of the screen away from the caret,
+  checks for the same two alternating pixel hashes and verifies the saved
+  document in the guest. The first eight actions warm up the test.
+  `receive_ms` and `tick_ms` give the median, p95, p99 and maximum delay
+  for the remaining 80 edits. The former ends at the matching Mach frame,
+  the latter at its scheduled refresh. A timeout can mean missing damage,
+  unexpected focus, layout or other animations in the sampled band.
+  Inspect the failed run before drawing conclusions about latency.
+- `--sweeps 8` extends the pointer phase of a GTK or EGL run to 960
+  events, reversing direction at each endpoint. Use up to 16 sweeps.
+  `pointer_distinct` counts unique output and coordinate combinations
+  across the whole run. The same coordinates recur on the return trip.
+  Compare `pointer_moves` and `pointer_full` against the input count.
+  A full damage rectangle alone cannot establish that the compositor
+  rendered new content.
+
+The application runs end after the workload and omit the pointer phase.
+Use the same browser, terminal, screen scale and session when comparing
+changes. The receiver's pixel sampling runs only in the harness.

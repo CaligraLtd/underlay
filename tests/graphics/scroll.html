@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Underlay scroll test</title>
+<style>
+  body { margin: 0; color: #24292c; font: 16px/1.5 sans-serif; background: #edf0f3 }
+  article { margin: 0 auto; max-width: 860px; padding: 18px 48px; border-bottom: 1px solid #bac6cf }
+  h2 { font-size: 19px; margin: 0 }
+  p { margin: 6px 0 }
+  #strip { position: absolute; top: 0; left: calc(50% - 64px); width: 128px }
+</style>
+<main></main><div id="strip"></div>
+<script>
+const count = Number(location.hash.slice(1));
+const main = document.querySelector("main");
+const strip = document.querySelector("#strip");
+main.innerHTML = Array.from({length: Math.ceil(count / 8) + 60}, (_, i) =>
+  `<article><h2>Change ${i + 1} · Display timing</h2>
+  <p>The guest submits its frame to the compositor. The display link supplies a refresh timestamp
+  and a target for the following frame.</p><code>output-${i % 8} &nbsp; • &nbsp; 3024 × 1964</code></article>`
+).join("");
+// This strip belongs to the scrolling document. Moving a separate overlay
+// would count callbacks even when the browser did not move the page.
+strip.style.height = main.offsetHeight + "px";
+strip.style.background = "repeating-linear-gradient(" + Array.from({length: 16}, (_, i) =>
+  `rgb(${i * 17} ${i * 17} ${i * 17}) ${i * 8}px ${i * 8 + 8}px`
+).join(",") + ")";
+strip.style.backgroundPositionY = Math.floor(innerHeight / 2) - 4 + "px";
+const cover = document.createElement('div');
+cover.style.cssText = "position:fixed;inset:30%;background:#ff00ff";
+document.body.append(cover);
+let times = [];
+function step(t) {
+  scrollTo(0, times.length * 8);
+  times.push(t);
+  if (times.length < count) requestAnimationFrame(step);
+  else {
+    cover.style.background = "#00ffff";
+    document.body.append(cover);
+    setTimeout(() => fetch("/done", {method:"POST", body:JSON.stringify({times, y:scrollY, dpr:devicePixelRatio,
+    size:[innerWidth, innerHeight], agent:navigator.userAgent})}), 500);
+  }
+}
+setTimeout(() => { cover.remove(); requestAnimationFrame(step); }, 1300);
+</script>
