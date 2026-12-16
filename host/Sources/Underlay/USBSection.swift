@@ -43,7 +43,7 @@ struct USBSection: View {
     @State private var copied: String?
 
     var body: some View {
-        SettingsGroup("USB devices · Experimental", note: socket == nil ? nil :
+        SettingsGroup("USB devices (Experimental)", note: socket == nil ? nil :
             "Eject mounted volumes first. Run the command as an administrator in Terminal. Linux has exclusive access until you press Control-C. USB audio and video aren’t supported.") {
             if let socket {
                 if let failure {

@@ -70,11 +70,11 @@ final class ShareMounts: ObservableObject {
         }
         let access = active.readOnly ? "read only" : "read and write"
         switch states[folder.name] {
-        case .mounted: return "Mounted · \(access)"
-        case .missing: return "Not mounted · \(access)"
+        case .mounted: return "Mounted, \(access)"
+        case .missing: return "Not mounted, \(access)"
         case .conflict: return "Another mount uses this location"
-        case .absent: return "Not attached · check the Mac folder and restart"
-        case nil: return "Mount unconfirmed · started with \(access)"
+        case .absent: return "Not attached. Check the Mac folder and restart"
+        case nil: return "Mount unconfirmed (\(access) at startup)"
         }
     }
 }

@@ -96,7 +96,7 @@ struct NewLinux: View {
                         if model.offered.count > 1 {
                             Menu("Change Distribution") {
                                 ForEach(model.offered) { k in
-                                    Button("\(k.title) · \(k.release)") {
+                                    Button("\(k.title) \(k.release)") {
                                         model.draft.distro = k
                                         model.draft.desktop = k.desktops[0]
                                     }
@@ -305,7 +305,7 @@ struct SetupPage: View {
         let first = setup.phase == .firstBoot
         VStack(alignment: .leading, spacing: 20) {
             PageHead(distro: m?.distro, name: name,
-                     line: setup.imported ? "From a disk image" : setup.desktop == .none ? setup.source : "\(setup.source) · \(setup.desktop.title)",
+                     line: setup.imported ? "From a disk image" : setup.desktop == .none ? setup.source : "\(setup.source), \(setup.desktop.title)",
                      badge: setup.needsAttention ? ("Needs attention", .off) : ("Setting up", .busy)) {
                 if first {
                     if setup.boot == .installing || setup.boot == .interrupted {

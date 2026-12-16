@@ -1104,7 +1104,7 @@ private struct MachinePage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            PageHead(distro: machine.distro, name: machine.name, line: machine.summary.replacingOccurrences(of: ", ", with: " · "),
+            PageHead(distro: machine.distro, name: machine.name, line: machine.summary,
                      badge: badge) {
                 Menu {
                     Button("Rename…") { model.rename() }

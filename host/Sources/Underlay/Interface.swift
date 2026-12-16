@@ -51,7 +51,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         if let m = all.first(where: { $0.id == guest }), run != .off {
             let word = run == .running ? "running for " + Self.since(bootedAt) : run == .suspended ? "suspended"
                 : run == .stopping ? "powering off" : "starting"
-            menu.addItem(withTitle: "\(m.name) · \(word)", action: nil, keyEquivalent: "")
+            menu.addItem(withTitle: "\(m.name) (\(word))", action: nil, keyEquivalent: "")
             _ = add("Open Linux", #selector(menuGoToLinux), "h", "arrow.up.right", menu)
             if options.bundled, run == .running {
                 _ = add(GuestAction.sharing.label, #selector(menuSharing), "", GuestAction.sharing.symbol, menu)

@@ -16,7 +16,7 @@ import Testing
     var edited = started
     edited.readOnly = false
     #expect(mounts.description(edited, booted: nil) == nil)
-    #expect(mounts.description(edited, booted: [started])?.contains("read only") == true)
+    #expect(mounts.description(edited, booted: [started]) == "Mount unconfirmed (read only at startup)")
     edited.path = "/two/Data"
     #expect(mounts.description(edited, booted: [started]) == "Added on next start")
 }

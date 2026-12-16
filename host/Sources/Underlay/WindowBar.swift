@@ -63,7 +63,7 @@ final class WindowBar: NSObject, NSToolbarDelegate {
         titleWidth.isActive = true
         heading.addArrangedSubview(title)
         if let desktop {
-            let subtitle = NSTextField(labelWithString: "·  " + desktop)
+            let subtitle = NSTextField(labelWithString: desktop)
             subtitle.font = .systemFont(ofSize: 12)
             subtitle.textColor = .secondaryLabelColor
             heading.addArrangedSubview(subtitle)

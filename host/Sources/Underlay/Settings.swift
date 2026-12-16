@@ -268,21 +268,26 @@ private struct DiskAccess: View {
 
     var body: some View {
         SettingsGroup("Disk encryption") {
-            LabeledContent("LUKS2", value: saved ? "Touch ID or passphrase" : "Passphrase")
-            if saved {
-                Button("Forget Saved Key…") { confirming = true }
-                    .confirmationDialog("Forget the key for this disk and its copies?", isPresented: $confirming) {
-                        Button("Forget Key", role: .destructive) {
-                            do {
-                                try DiskLock.forget(volume)
-                                saved = false
-                            } catch {
-                                Ask.failed("Couldn’t remove the saved disk key", error)
+            LabeledContent("LUKS2") {
+                HStack {
+                    Text(saved ? "Touch ID or passphrase" : "Passphrase")
+                        .foregroundStyle(.secondary)
+                    if saved {
+                        Button("Forget Saved Key…") { confirming = true }
+                            .confirmationDialog("Forget the key for this disk and its copies?", isPresented: $confirming) {
+                                Button("Forget Key", role: .destructive) {
+                                    do {
+                                        try DiskLock.forget(volume)
+                                        saved = false
+                                    } catch {
+                                        Ask.failed("Couldn’t remove the saved disk key", error)
+                                    }
+                                }
+                            } message: {
+                                Text("The disk passphrase will be required at startup.")
                             }
-                        }
-                    } message: {
-                        Text("The disk passphrase will be required at startup.")
                     }
+                }
             }
         }
         .onAppear { saved = DiskLock.hasKey(volume) }
