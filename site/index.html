@@ -125,55 +125,58 @@
     </div>
   </section>
 
-  <section class="bridge">
+  <section class="row integration">
+    <div class="panel copy">
+      <h2>Work across both systems. <span>Start a server in Linux and open it in your Mac browser.</span></h2>
+      <a class="link watch" href="media/demo.mp4#t=56.5" data-start="56.5">▶︎ &nbsp;Watch it in the demo</a>
+    </div>
+    <dl class="panel commands">
+      <div><dt>Shared folders</dt><dd>Find your Mac folders under <code>/mnt/mac</code> in Linux.</dd></div>
+      <div><dt>Terminal</dt><dd>Run <code>underlay make</code> on your Mac to build a project in Linux.</dd></div>
+      <div><dt>Mac apps</dt><dd>Use <code>mac-open</code> in Linux to open a file or link on the Mac.</dd></div>
+      <div><dt>Clipboard</dt><dd>Copy on either side and paste on the other.</dd></div>
+      <div><dt>Touch ID</dt><dd>Unlock Linux or approve <code>sudo</code> with your fingerprint.</dd></div>
+    </dl>
+  </section>
+
+  <section class="row inside">
+    <div class="panel copy">
+      <h2>Inside Underlay. <span>Linux uses your Mac’s GPU and follows the display’s refresh rate, including 120 Hz on supported Macs.</span></h2>
+      <ul class="parts">
+        <li><b>Desktop</b><span>GNOME, Plasma, Hyprland or your own setup.</span></li>
+        <li><b>Linux</b><span>One kernel boots all four distributions. Install packages with pacman, dnf or apt.</span></li>
+        <li><b>underlayd</b><span>Runs the virtual machine and its devices using libkrun and virtio.</span></li>
+        <li><b>Underlay</b><span>Displays Linux on your Mac and passes through keyboard and trackpad input.</span></li>
+        <li><b>macOS</b><span>Provides the Metal drivers behind Vulkan and OpenGL in Linux.</span></li>
+      </ul>
+      <a class="link" href="https://github.com/seg6/underlay/blob/main/docs/architecture.md">Read the architecture notes ↗</a>
+    </div>
+    <div class="panel stack grain">
+      <svg viewBox="0 0 520 487" aria-hidden="true"><g class="l5"><polygon fill="#161330" points="50,359 260,464 260,477 50,372"/><polygon fill="#201b41" points="470,359 260,464 260,477 470,372"/><polygon fill="#2c3265" stroke="#898984" stroke-linejoin="round" points="260,254 470,359 260,464 50,359"/></g><g class="l4"><polygon fill="#3e2f75" points="50,299 260,404 260,417 50,312"/><polygon fill="#523e9a" points="470,299 260,404 260,417 470,312"/><polygon fill="#5557ba" stroke="#a391e4" stroke-linejoin="round" points="260,194 470,299 260,404 50,299"/></g><g class="l3"><polygon fill="#4856aa" points="50,239 260,344 260,357 50,252"/><polygon fill="#6876cb" points="470,239 260,344 260,357 470,252"/><polygon fill="#909be9" stroke="#bcbff8" stroke-linejoin="round" points="260,134 470,239 260,344 50,239"/></g><g class="l2"><polygon fill="#d77878" points="50,179 260,284 260,297 50,192"/><polygon fill="#ee8b7b" points="470,179 260,284 260,297 470,192"/><polygon fill="#ffb49a" stroke="#ffdfc3" stroke-linejoin="round" points="260,74 470,179 260,284 50,179"/></g><g class="l1"><polygon fill="#878683" points="50,119 260,224 260,237 50,132"/><polygon fill="#b1b0ac" points="470,119 260,224 260,237 470,132"/><polygon fill="#f6f5ef" stroke="#f9f8f4" stroke-linejoin="round" points="260,14 470,119 260,224 50,119"/></g></svg>
+    </div>
+  </section>
+
+  <section class="panel finish">
+    <img src="media/icon.png" width="70" height="70" alt="">
     <div>
-      <span class="index">04 / Working together</span>
-      <h2>Write it on a Mac.<br>Run it on Linux.</h2>
+      <h2>Download Underlay. <span>Free and open source.</span></h2>
+      <p>For Macs with Apple silicon running macOS 26 or later.</p>
     </div>
-    <div class="commands">
-      <div><code>/mnt/mac</code><p>Share a Mac folder with Linux while it runs. Set read-only or read and write access for each folder.</p></div>
-      <div><code>underlay make</code><p>Run a Linux build from Terminal on your Mac.</p></div>
-      <div><code>localhost</code><p>Start a web server in Linux and open it in your Mac browser.</p></div>
-      <div><code>mac-open</code><p>Open a file or link in a Mac app from the Linux shell.</p></div>
-      <div><code>sudo</code><p>Approve Linux administrator requests with Touch ID.</p></div>
-      <div><code>Clipboard</code><p>Copy on either side and paste on the other.</p></div>
-    </div>
-  </section>
-
-  <section class="under">
-    <span class="index">05 / Architecture</span>
-    <h2>Under the desktop.</h2>
-    <div class="inside">
-      <svg viewBox="0 0 520 487" aria-hidden="true"><g class="l5"><polygon fill="#161330" points="50,359 260,464 260,477 50,372"/><polygon fill="#201b41" points="470,359 260,464 260,477 470,372"/><polygon fill="#30275c" stroke="#898984" stroke-linejoin="round" points="260,254 470,359 260,464 50,359"/></g><g class="l4"><polygon fill="#3e2f75" points="50,299 260,404 260,417 50,312"/><polygon fill="#523e9a" points="470,299 260,404 260,417 470,312"/><polygon fill="#644ffd" stroke="#a391e4" stroke-linejoin="round" points="260,194 470,299 260,404 50,299"/></g><g class="l3"><polygon fill="#9a2714" points="50,239 260,344 260,357 50,252"/><polygon fill="#bb301d" points="470,239 260,344 260,357 470,252"/><polygon fill="#f4522d" stroke="#f98569" stroke-linejoin="round" points="260,134 470,239 260,344 50,239"/></g><g class="l2"><polygon fill="#c06d20" points="50,179 260,284 260,297 50,192"/><polygon fill="#db7722" points="470,179 260,284 260,297 470,192"/><polygon fill="#ffa456" stroke="#ffbc73" stroke-linejoin="round" points="260,74 470,179 260,284 50,179"/></g><g class="l1"><polygon fill="#878683" points="50,119 260,224 260,237 50,132"/><polygon fill="#b1b0ac" points="470,119 260,224 260,237 470,132"/><polygon fill="#f6f5ef" stroke="#f9f8f4" stroke-linejoin="round" points="260,14 470,119 260,224 50,119"/></g></svg>
-      <div>
-        <ul class="parts">
-          <li><b>Desktop</b><span>Hyprland, Plasma, GNOME or your own setup.</span></li>
-          <li><b>Linux</b><span>One direct-boot kernel for all four distributions. Install packages with pacman, dnf or apt.</span></li>
-          <li><b>underlayd</b><span>The Rust process that runs the virtual machine and its devices using libkrun and virtio.</span></li>
-          <li><b>Underlay</b><span>Matches the Linux desktop to your display’s refresh rate, including 120 Hz on supported Macs.</span></li>
-          <li><b>macOS</b><span>Gives Linux apps access to the Apple GPU through Metal for Vulkan and OpenGL.</span></li>
-        </ul>
-        <a class="textlink" href="https://github.com/seg6/underlay/blob/main/docs/architecture.md">Read the architecture notes ↗</a>
-      </div>
-    </div>
-  </section>
-
-  <section class="finish">
-    <h2>Linux on your Mac.</h2>
-    <p>Free and open source for Apple silicon, macOS 26 or later.</p>
-    <a class="getapp" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg"><svg viewBox="0 0 18 18" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 1v12m-5-5 5 5 5-5M2 16h14"/></svg>Download for Mac</a>
+    <a class="pill" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg">
+      <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v13m-5.5-5.5L9 15l5.5-5.5"/></svg>
+      Download for Mac
+    </a>
   </section>
 </main>
 
-<footer class="wrap">
-  <span class="word"><img src="media/icon.png" alt="">Underlay</span>
-  <hr>
+<footer>
+  <a href="#home">Underlay 0.3.0 ↑</a>
   <a href="https://github.com/seg6/underlay/releases">Releases</a>
   <a href="https://github.com/seg6/underlay/tree/main/docs">Docs</a>
   <a href="https://github.com/seg6/underlay">GitHub</a>
   <a href="https://ko-fi.com/seg6_">Ko-fi</a>
   <a href="media/credits.txt">Credits</a>
-  <span>GPL-3.0</span>
+  <a href="https://github.com/seg6/underlay/blob/main/LICENSE">GPL-3.0</a>
 </footer>
 
 <dialog id="film" aria-label="Underlay demo">

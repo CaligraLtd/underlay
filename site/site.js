@@ -27,12 +27,13 @@ document.addEventListener('keydown', event => {
 const film = document.querySelector('#film');
 const movie = film.querySelector('video');
 const chapters = film.querySelectorAll('button[data-time]');
-document.querySelector('.demo').addEventListener('click', event => {
+document.querySelectorAll('.demo, .watch').forEach(link => link.addEventListener('click', event => {
   if (!plainClick(event) || !film.showModal) return;
   event.preventDefault();
   film.showModal();
+  movie.currentTime = Number(link.dataset.start ?? 0);
   movie.play().catch(() => {}); // The player also has native controls.
-});
+}));
 film.addEventListener('close', () => movie.pause());
 chapters.forEach(button => button.addEventListener('click', () => {
   movie.currentTime = Number(button.dataset.time);
