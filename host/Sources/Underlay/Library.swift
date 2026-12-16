@@ -969,56 +969,62 @@ struct MachineRows: View {
             }
     }
 
+    private func label(_ m: Machine, selected: Bool, word: String, tone: Badge.Tone) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        return HStack(spacing: 10) {
+            DistroMark(distro: m.distro, size: 32)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(m.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(word).font(.system(size: 11.5)).foregroundStyle(Theme.text2)
+            }
+            Spacer(minLength: 0)
+            if tone != .off { Circle().fill(tone == .on ? Theme.green : Theme.accent).frame(width: 7, height: 7) }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 9)
+        .background(selected ? Theme.line : .clear, in: shape)
+        // Draw focus inside the row so the scroll view can't clip it.
+        .overlay {
+            if focused == m.id { shape.strokeBorder(Theme.accent, lineWidth: 1.5) }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func row(_ m: Machine) -> some View {
+        let selected = model.pane == .machine && model.selected == m.id
+        let (word, tone) = state(m)
+        // A button would keep the mouse to itself and prevent dragging.
+        return label(m, selected: selected, word: word, tone: tone)
+            .onTapGesture { model.select(m.id) }
+            .gesture(reorder(m.id))
+            .focusable().focusEffectDisabled()
+            .focused($focused, equals: m.id)
+            .onKeyPress(keys: [.upArrow, .downArrow]) { key in
+                step(from: m.id, offset: key.key == .upArrow ? -1 : 1, reorder: key.modifiers.contains(.option))
+            }
+            .onKeyPress(.space) { model.select(m.id); return .handled }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(m.name)
+            .accessibilityValue(word)
+            .accessibilityHint("Use arrow keys to select and Option with arrow keys to reorder.")
+            .accessibilityAction(named: "Move up") { model.shift(m.id, offset: -1) }
+            .accessibilityAction(named: "Move down") { model.shift(m.id, offset: 1) }
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { model.select(m.id) }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(model.machines) { m in
-                let on = model.pane == .machine && model.selected == m.id
-                let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-                let (word, tone) = state(m)
-                // Not a Button: a button keeps the mouse to itself, and a
-                // row is also dragged to a new place.
-                Group {
-                    HStack(spacing: 10) {
-                        DistroMark(distro: m.distro, size: 32)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(m.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                            Text(word).font(.system(size: 11.5)).foregroundStyle(Theme.text2)
-                        }
-                        Spacer(minLength: 0)
-                        if tone != .off { Circle().fill(tone == .on ? Theme.green : Theme.accent).frame(width: 7, height: 7) }
-                    }
-                    .padding(.horizontal, 10).padding(.vertical, 9)
-                    .background(on ? Theme.line : .clear, in: shape)
-                    // Draw focus inside the row so the scroll view can't clip it.
-                    .overlay {
-                        if focused == m.id { shape.strokeBorder(Theme.accent, lineWidth: 1.5) }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .onTapGesture { model.select(m.id) }
-                .gesture(reorder(m.id))
-                .focusable().focusEffectDisabled()
-                .focused($focused, equals: m.id)
-                .onKeyPress(keys: [.upArrow, .downArrow]) { key in
-                    step(from: m.id, offset: key.key == .upArrow ? -1 : 1, reorder: key.modifiers.contains(.option))
-                }
-                .onKeyPress(.space) { model.select(m.id); return .handled }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(m.name)
-                .accessibilityValue(word)
-                .accessibilityHint("Use arrow keys to select and Option with arrow keys to reorder.")
-                .accessibilityAction(named: "Move up") { model.shift(m.id, offset: -1) }
-                .accessibilityAction(named: "Move down") { model.shift(m.id, offset: 1) }
-                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-                .accessibilityAction { model.select(m.id) }
-                .id(m.id)
-                .background(GeometryReader { g in
-                    Color.clear.onAppear { if m.id == model.machines.first?.id { pitch = g.size.height + 3 } }
-                })
-                .offset(y: model.dragging == m.id ? lift : 0)
-                .scaleEffect(model.dragging == m.id ? 1.02 : 1)
-                .shadow(color: .black.opacity(model.dragging == m.id ? 0.35 : 0), radius: 8, y: 3)
-                .zIndex(model.dragging == m.id ? 1 : 0)
+                let dragging = model.dragging == m.id
+                row(m)
+                    .id(m.id)
+                    .background(GeometryReader { g in
+                        Color.clear.onAppear { if m.id == model.machines.first?.id { pitch = g.size.height + 3 } }
+                    })
+                    .offset(y: dragging ? lift : 0)
+                    .scaleEffect(dragging ? 1.02 : 1)
+                    .shadow(color: .black.opacity(dragging ? 0.35 : 0), radius: 8, y: 3)
+                    .zIndex(dragging ? 1 : 0)
             }
         }
     }

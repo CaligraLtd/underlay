@@ -312,6 +312,47 @@ struct SharingTab: View {
         }
     }
 
+    private func folderRow(_ folder: Binding<SharedFolder>) -> some View {
+        let share = folder.wrappedValue
+        return HStack {
+            Button {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: share.path)])
+            } label: { Image(systemName: "folder").foregroundStyle(Theme.accent) }
+            .buttonStyle(.plain).help("Show in Finder")
+            VStack(alignment: .leading) {
+                Text((share.path as NSString).abbreviatingWithTildeInPath)
+                    .lineLimit(1).truncationMode(.middle).help(share.path)
+                Text("/mnt/mac/\(share.name)").font(.callout.monospaced()).foregroundStyle(.secondary)
+                if let text = mounts.description(share, booted: model.booted?.shares),
+                   model.liveShares?.messages[share.name] == nil || model.booted?.shares.contains(where: { $0.path == share.path }) == true {
+                    Text(text).font(.callout).foregroundStyle(.secondary)
+                }
+                changeStatus(share)
+            }
+            Spacer()
+            Picker("Access to \(share.name)", selection: folder.readOnly) {
+                Text("Read and write").tag(false)
+                Text("Read only").tag(true)
+            }
+            .labelsHidden().frame(width: 140)
+            Button {
+                let path = share.path
+                model.shares.removeAll { $0.path == path }
+            } label: { Image(systemName: "minus.circle") }
+            .buttonStyle(.borderless).help("Stop sharing this folder")
+            .accessibilityLabel("Stop sharing \(share.name)")
+        }
+    }
+
+    // Removed folders stay visible until Linux confirms the change.
+    private var removedFolders: [SharedFolder] {
+        let booted = model.booted?.shares ?? []
+        let unconfirmed = model.liveShares?.unconfirmed ?? []
+        return (booted + unconfirmed).filter { old in
+            !model.shares.contains { $0.path == old.path && $0.name == old.name }
+        }
+    }
+
     var body: some View {
         SettingsPage {
             SettingsGroup("Camera and microphone", link: "Permissions", action: openPermissions) {
@@ -321,46 +362,15 @@ struct SharingTab: View {
             }
             SettingsGroup("Shared folders", note: model.shares.isEmpty ? nil :
                 "Close open files in Linux before changing access.") {
-                ForEach($model.shares) { $share in
-                    HStack {
-                        Button {
-                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: share.path)])
-                        } label: { Image(systemName: "folder").foregroundStyle(Theme.accent) }
-                        .buttonStyle(.plain).help("Show in Finder")
-                        VStack(alignment: .leading) {
-                            Text((share.path as NSString).abbreviatingWithTildeInPath)
-                                .lineLimit(1).truncationMode(.middle).help(share.path)
-                            Text("/mnt/mac/\(share.name)").font(.callout.monospaced()).foregroundStyle(.secondary)
-                            if let text = mounts.description(share, booted: model.booted?.shares),
-                               model.liveShares?.messages[share.name] == nil || model.booted?.shares.contains(where: { $0.path == share.path }) == true {
-                                Text(text).font(.callout).foregroundStyle(.secondary)
-                            }
-                            changeStatus(share)
+                ForEach($model.shares) { folderRow($0) }
+                ForEach(removedFolders) { old in
+                    VStack(alignment: .leading) {
+                        Text((old.path as NSString).abbreviatingWithTildeInPath)
+                        if model.booted?.shares.contains(old) == true {
+                            Text(old.readOnly ? "Linux still has read access." : "Linux still has read and write access.")
+                                .font(.callout).foregroundStyle(.secondary)
                         }
-                        Spacer()
-                        Picker("Access to \(share.name)", selection: $share.readOnly) {
-                            Text("Read and write").tag(false)
-                            Text("Read only").tag(true)
-                        }
-                        .labelsHidden().frame(width: 140)
-                        Button {
-                            let path = share.path
-                            model.shares.removeAll { $0.path == path }
-                        } label: { Image(systemName: "minus.circle") }
-                        .buttonStyle(.borderless).help("Stop sharing this folder")
-                        .accessibilityLabel("Stop sharing \(share.name)")
-                    }
-                }
-                ForEach((model.booted?.shares ?? []) + (model.liveShares?.unconfirmed ?? [])) { old in
-                    if !model.shares.contains(where: { $0.path == old.path && $0.name == old.name }) {
-                        VStack(alignment: .leading) {
-                            Text((old.path as NSString).abbreviatingWithTildeInPath)
-                            if model.booted?.shares.contains(old) == true {
-                                Text(old.readOnly ? "Linux still has read access." : "Linux still has read and write access.")
-                                    .font(.callout).foregroundStyle(.secondary)
-                            }
-                            changeStatus(old)
-                        }
+                        changeStatus(old)
                     }
                 }
                 HStack {
