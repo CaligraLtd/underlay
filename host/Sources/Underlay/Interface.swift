@@ -349,19 +349,20 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     func parkGuest() {
         parked = true
         settingsFromLinux = false
+        // Give macOS control back before sending any guest key releases.
+        NSApp.presentationOptions = []
+        releasePointer()
         if sleep.paused {
             CameraSharing.shared.suspended = true
             library?.model.run = guestState.run
         }
         hideEscape()
         hideEdgeBar()
-        windows.values.forEach { $0.view.input.releaseAll() }
-        releasePointer()
-        Gamepads.shared.focusChanged()
-        clipboard.leaving()
-        NSApp.presentationOptions = []
         windows.values.forEach { $0.orderOut(nil) }
         if library?.isVisible != true, NSApp.isActive { NSApp.hide(nil) }
+        windows.values.forEach { $0.view.input.releaseAll() }
+        Gamepads.shared.focusChanged()
+        clipboard.leaving()
     }
 
     /// Only an explicit return to Linux releases a guest pause.
@@ -537,6 +538,10 @@ private struct EscapeView: View {
                 item(.power, "power", stopping ? force : (compact ? "Off & Quit" : nil))
             }
             .frame(width: compact ? 240 : 600)
+            if !stopping {
+                Text("Press E to release input and return to macOS.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.text)
+            }
             if stopping {
                 Text("Press Q again to force power off. Unsaved work will be lost.")
                     .font(.system(size: 12)).foregroundStyle(Theme.text)
