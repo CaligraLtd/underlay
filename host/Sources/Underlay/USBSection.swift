@@ -21,6 +21,12 @@ struct USBChoice: Identifiable {
         return "sudo " + quote(helper.path) + " attach --socket " + quote(socket.path) + " --pid \(pid) " + id
     }
 
+    // The same port and product may now refer to a replacement.
+    // Ask the user to select it again instead of silently retargeting.
+    func current(in devices: [USBChoice]) -> USBChoice? {
+        devices.first { $0.id == id }
+    }
+
     static func scan() throws -> [USBChoice] {
         let process = Process()
         process.executableURL = Bundled.usbHelper
@@ -42,6 +48,42 @@ struct USBSection: View {
     @State private var failure: String?
     @State private var copied: String?
 
+    @MainActor private func refresh(_ socket: URL, copying selection: USBChoice? = nil) {
+        scanning = true
+        copied = nil
+        failure = nil
+        let clipboardVersion = NSPasteboard.general.changeCount
+        Task {
+            defer { scanning = false }
+            do {
+                let devices = try await Task.detached { try USBChoice.scan() }.value
+                guard socket == Bundled.usbSocket else { return }
+                choices = devices
+                guard let selection else { return }
+                guard let process = Bundled.usbProcess, process.isRunning else {
+                    failure = "The machine stopped. Start it again before sharing a device."
+                    return
+                }
+                guard let device = selection.current(in: devices) else {
+                    failure = "The device disconnected. Reconnect it and select it again."
+                    return
+                }
+                let clipboard = NSPasteboard.general
+                guard clipboard.changeCount == clipboardVersion else {
+                    failure = "The clipboard changed. Copy the command again."
+                    return
+                }
+                let command = device.command(helper: Bundled.usbHelper, socket: socket, pid: process.processIdentifier)
+                clipboard.clearContents()
+                if clipboard.setString(command, forType: .string) { copied = device.id }
+            } catch {
+                guard socket == Bundled.usbSocket else { return }
+                choices = nil
+                failure = "Couldn’t list USB devices. " + error.localizedDescription
+            }
+        }
+    }
+
     var body: some View {
         SettingsGroup("USB devices (Experimental)", note: socket == nil ? nil :
             "Eject mounted volumes first. Run the command as an administrator in Terminal. Linux has exclusive access until you press Control-C. USB audio and video aren’t supported.") {
@@ -59,31 +101,12 @@ struct USBSection: View {
                         }
                         Spacer()
                         Button(copied == device.id ? "Copied" : "Copy Attach Command") {
-                            guard socket == Bundled.usbSocket, let process = Bundled.usbProcess, process.isRunning else {
-                                failure = "The machine stopped. Start it again before sharing a device."
-                                return
-                            }
-                            NSPasteboard.general.clearContents()
-                            if NSPasteboard.general.setString(device.command(helper: Bundled.usbHelper, socket: socket, pid: process.processIdentifier), forType: .string) {
-                                copied = device.id
-                            }
-                        }
+                            refresh(socket, copying: device)
+                        }.disabled(scanning)
                     }
                 }
                 Button(scanning ? "Looking for Devices…" : choices == nil ? "Find USB Devices" : "Refresh Devices") {
-                    scanning = true
-                    copied = nil
-                    failure = nil
-                    Task {
-                        defer { scanning = false }
-                        do {
-                            let devices = try await Task.detached { try USBChoice.scan() }.value
-                            if socket == Bundled.usbSocket { choices = devices }
-                        } catch {
-                            choices = nil
-                            failure = "Couldn’t list USB devices. " + error.localizedDescription
-                        }
-                    }
+                    refresh(socket)
                 }.disabled(scanning)
             } else {
                 Text("Start this machine to share a USB device.").foregroundStyle(.secondary)
