@@ -203,3 +203,40 @@ fn alternating_damage() {
         }
     });
 }
+
+/// Replay the backing size in #19, the panel cap, then rotation and return
+/// on the same external output. A full-size blit and an RGBA conversion
+/// must both reach the last row after changing pitch and reusing a blob.
+#[test]
+#[ignore = "requires a Metal device and a 6400x3600 IOSurface ring"]
+fn scaled_external_scanout() {
+    let mut memory = vec![Page([0; 4096]); (6400u32 * 3600).div_ceil(4096) as usize];
+    objc2::rc::autoreleasepool(|_| {
+        let displays = Box::leak(Box::new(Displays::new(vec![]).unwrap()));
+        let mut display = Display::new(displays, None, None).unwrap();
+        for (width, height) in [(6400u32, 3600u32), (3840, 2160), (2160, 3840), (3840, 2160)] {
+            let pitch = width.next_multiple_of(64);
+            let last = ((height - 1) * pitch) as usize;
+            for (format, expected) in [
+                (krun::DISPLAY_FORMAT_B8G8R8X8_UNORM, 0xff123456),
+                (krun::DISPLAY_FORMAT_R8G8B8X8_UNORM, 0xff563412),
+            ] {
+                display.configure(1, width, height, format).unwrap();
+                memory[last / 4096].0[last % 4096] = 0xff123456;
+                let blob = krun_display_blob {
+                    resource_id: 1,
+                    format,
+                    width,
+                    height,
+                    stride: pitch * 4,
+                    offset: 0,
+                    host_ptr: memory.as_mut_ptr().cast(),
+                    size: (memory.len() * size_of::<Page>()) as u64,
+                };
+                display.present_blob(1, &blob, None).unwrap();
+                assert_eq!(pixel(&mut display, 1, height as usize - 1), expected, "{width}x{height}");
+                memory[last / 4096].0[last % 4096] = 0;
+            }
+        }
+    });
+}
