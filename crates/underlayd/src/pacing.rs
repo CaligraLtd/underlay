@@ -11,7 +11,8 @@
 //! the refresh period, from its display link. That gives the screen's vsync
 //! timeline, and a timer here releases each frame on it, a little before
 //! the vsync that shows it so the guest has most of a period to draw the
-//! next. That frame cannot reach the app before the vsync has passed. With
+//! next. For a quick guest, shorten this head start so it is less likely
+//! to replace the first frame before the vsync. With
 //! no recent timeline (the display link was idle) a frame is released when
 //! the app reports it, and one never reported (the window is hidden, the
 //! app is gone) after [`DEADLINE`].
@@ -92,9 +93,28 @@ struct Scanout {
     pending: Option<Pending>,
     /// A recent vsync and the refresh period, in ns.
     vsync: Option<(u64, u64)>,
+    /// A fast guest can finish a second frame before the same refresh.
+    /// Keep a shorter head start until rendering needs more time again.
+    fast: bool,
     /// When the last flush was let go and why (a `RELEASED_*`); the guest's
     /// next frame starts there.
     released: (u64, u32),
+}
+
+impl Scanout {
+    fn head_start(&mut self, now: u64, period: u64, early: u64) -> u64 {
+        // Only use feedback from this output. A quick turnaround means a
+        // full 2 ms head start can replace a frame before it is shown.
+        // Leave hysteresis so small changes in render time don't turn into
+        // an alternating pair of long and short frame intervals.
+        let elapsed = now.saturating_sub(self.released.0);
+        if !matches!(self.released.1, RELEASED_TIMED | RELEASED_REPORTED) || elapsed >= period / 2 {
+            self.fast = false;
+        } else if elapsed < early.saturating_add(DEFAULT_LEAD_NS) {
+            self.fast = true;
+        }
+        if self.fast { early.min(DEFAULT_LEAD_NS) } else { early }
+    }
 }
 
 /// Why a flush was let go: on the vsync timeline, on the app's report that
@@ -173,7 +193,8 @@ impl Presents {
         let pending = match s.vsync {
             Some((v, p)) if v <= now && now - v < TIMELINE_FRESH_NS => Pending {
                 seq,
-                release_ns: next_vsync(now + self.lead_ns, v, p).saturating_sub(self.early_ns),
+                release_ns: next_vsync(now + self.lead_ns, v, p)
+                    .saturating_sub(s.head_start(now, p, self.early_ns)),
                 timed: true,
             },
             _ => Pending {
@@ -224,6 +245,8 @@ impl Presents {
         if let Some(s) = guard.0.get_mut(scanout as usize) {
             s.disconnected = !enabled;
             s.changed_ns = now_ns();
+            s.fast = false;
+            s.released = (0, 0);
             s.vsync = None;
             if let Some(pending) = s.pending.take() {
                 s.last_shown = s.last_shown.max(pending.seq);
@@ -335,6 +358,24 @@ mod tests {
             wake_rx,
             wake_tx,
         }
+    }
+
+    #[test]
+    fn fast_frames_leave_room_for_the_previous_refresh() {
+        let mut s = Scanout::default();
+        let hz120 = 8_333_333;
+        let early = 2_000_000;
+        assert_eq!(s.head_start(1, hz120, early), early);
+        s.released = (10_000_000, RELEASED_TIMED);
+        assert_eq!(s.head_start(11_500_000, hz120, early), 500_000);
+        s.released = (20_000_000, RELEASED_REPORTED);
+        assert_eq!(s.head_start(23_000_000, hz120, early), 500_000);
+        assert_eq!(s.head_start(25_000_000, hz120, early), early);
+        s.released = (26_000_000, RELEASED_TIMED);
+        assert_eq!(s.head_start(27_100_000, hz120, early), 500_000);
+        assert_eq!(s.head_start(27_100_000, hz120, 0), 0);
+        s.released = (30_000_000, RELEASED_DEADLINE);
+        assert_eq!(s.head_start(30_100_000, hz120, early), early);
     }
 
     #[test]
