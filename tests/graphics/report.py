@@ -49,7 +49,8 @@ def report(path):
     if any(row[0] == "action" for row in rows):
         return latency(path, rows, hz)
     marks = {r[0]: r[1] for r in rows if r[0] in ("animation", "closed", "idle", "pointer", "done")}
-    ticks = [int(line.split()[0]) for line in (path / "ticks.txt").read_text().splitlines()]
+    records = [line.split() for line in (path / "ticks.txt").read_text().splitlines()]
+    ticks = [int(row[0]) for row in records]
     motion = path / "motion.txt"
     expected = int(motion.read_text()) if motion.exists() else 240
     if len(ticks) != expected or any(b <= a for a, b in zip(ticks, ticks[1:])):
@@ -70,6 +71,12 @@ def report(path):
     idle = [r for r in rows if marks.get("idle", marks["pointer"]) < r[1] < marks["pointer"]]
     periods = [b[4] - a[4] for a, b in zip(reports, reports[1:])]
     extra = {}
+    if all(len(row) == 4 for row in records):
+        # GTK frame times are in microseconds, unlike the monotonic samples.
+        gdk = [int(row[1]) for row in records[30:]]
+        extra["gdk_step_us"] = Counter(b - a for a, b in zip(gdk, gdk[1:])).most_common(3)
+        extra["gdk_complete"] = sum(int(row[2]) for row in records[30:])
+        extra["gdk_refresh_us"] = Counter(int(row[3]) for row in records[30:]).most_common(3)
     renderer = path / "renderer.txt"
     if renderer.exists():
         extra["renderer"] = renderer.read_text().strip()
@@ -89,6 +96,8 @@ def report(path):
         extra.update(
             changed_fps=round(len(gaps) * 1e9 / sum(periods), 2),
             repeats=len(reports) - len(changes),
+            # A frozen last image never contributes a completed gap.
+            trailing_unchanged_ms=round((reports[-1][4] - changes[-1]) / 1e6, 3),
             changed_gap_ms=[percentile(gaps, p) for p in (50, 95, 99, 100)] if gaps else [],
             steady_seconds=round(sum(periods)/1e9, 3),
         )

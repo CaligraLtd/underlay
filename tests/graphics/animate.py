@@ -8,6 +8,9 @@ ptr, integer, real = c.c_void_p, c.c_int, c.c_double
 gtk.gtk_window_new.restype = ptr
 gtk.gtk_drawing_area_new.restype = ptr
 gtk.gdk_frame_clock_get_frame_time.restype = c.c_int64
+gtk.gdk_frame_clock_get_frame_counter.restype = c.c_int64
+gtk.gdk_frame_clock_get_timings.restype = ptr
+gtk.gdk_frame_timings_get_refresh_interval.restype = c.c_int64
 gtk.gtk_init(None, None)
 window = ptr(gtk.gtk_window_new(0))
 gpu = sys.argv[1] == "gl"
@@ -54,7 +57,15 @@ def draw(_, cr, data):
 
 @c.CFUNCTYPE(integer, ptr, ptr, ptr)
 def tick(_, clock, data):
-    ticks.append((time.monotonic_ns(), gtk.gdk_frame_clock_get_frame_time(ptr(clock))))
+    start = time.monotonic_ns()
+    clock = ptr(clock)
+    # GDK may advance its own fallback clock even on a faster output.
+    # Inspect the preceding timing record while the clock still owns it.
+    frame = gtk.gdk_frame_clock_get_frame_counter(clock)
+    prev = ptr(gtk.gdk_frame_clock_get_timings(clock, c.c_int64(frame - 1))) if frame > 0 else None
+    complete = gtk.gdk_frame_timings_get_complete(prev) if prev else 0
+    interval = gtk.gdk_frame_timings_get_refresh_interval(prev) if prev else 0
+    ticks.append((start, gtk.gdk_frame_clock_get_frame_time(clock), complete, interval))
     if len(ticks) >= limit:
         gtk.gtk_main_quit()
         return 0

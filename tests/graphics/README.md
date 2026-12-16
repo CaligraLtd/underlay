@@ -209,7 +209,15 @@ window. This variant needs libEGL and libwayland-egl. GTK sets up the
 fullscreen window. The client then submits with `eglSwapBuffers` and
 swap interval one, without the GTK frame clock or the GL widget. The
 EGL client logs only the monotonic start of each draw in `ticks.txt`.
-The other clients also record the GDK frame time in microseconds.
+The GTK clients log the GDK frame time in microseconds and the previous
+timing record's completion flag and refresh interval in microseconds.
+An incomplete record with interval zero and steps of 16,667 µs means
+GDK is falling back to its own clock. Older two-column logs still work.
+
+The EGL client services GTK events between swaps. Otherwise it can
+miss shell pings and trigger a compositor's unresponsive-window prompt.
+Check `trailing_unchanged_ms` alongside the longest completed gap.
+The latter cannot capture an image that stays frozen until the end.
 
 The comparison includes the application's buffer management and
 presentation path. It cannot isolate shader time or predict direct

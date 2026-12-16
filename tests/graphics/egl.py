@@ -62,6 +62,11 @@ gl.glViewport(0, 0, width * scale, height * scale)
 renderer = ScrollGL()
 ticks = []
 for i in range(int(sys.argv[2])):
+    # EGL's swap queue does not dispatch the toolkit's Wayland events.
+    # Handle shell pings even during a long uninterrupted animation.
+    for _ in range(8):
+        if not gtk.g_main_context_iteration(None, 0):
+            break
     ticks.append(time.monotonic_ns())
     renderer.render(width, height, scale, i)
     checked(egl.eglSwapBuffers(d, out), 'swap')
