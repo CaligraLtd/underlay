@@ -51,6 +51,13 @@ dist/dev-build.sh
 The script signs `underlayd` with the hypervisor entitlement, which
 macOS requires before a process may create a virtual machine.
 
+Run the same command after edits. Keep `target/` and `host/.build/` in
+place. Cargo reuses incremental work. On toolchains that provide SwiftPM's
+native driver, Swift recompiles changed files and their dependents with
+optimizations enabled. Other toolchains use the standard release build.
+Use `dist/dev-build.sh release` to match the release compiler settings,
+including Swift whole-module optimization.
+
 ## Running a development build
 
 ```sh
@@ -194,6 +201,14 @@ from the repository alone:
    the libraries, `underlayd` and the app, bundles them with the Linux
    parts and makes `Underlay.dmg`. It then checks that every library in
    the image loads and that nothing in it requires a newer macOS.
+
+Changes to host inputs on `main` run the Mac build and tests without
+starting a Linux build or importing the release certificate. A release
+tag can reuse the resulting caches. Swift executables, native libraries
+and Rust helpers are saved separately as soon as each build succeeds.
+Only exact matches skip compilation. On a partial Rust match Cargo
+rechecks dependencies. Packaging, release signing and image verification
+run on every release.
 
 To release, set the version in `Cargo.toml`, push, and push a tag:
 

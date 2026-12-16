@@ -1,0 +1,93 @@
+name: Build the Mac host
+description: Compile the release executables before importing any signing identity.
+runs:
+  using: composite
+  steps:
+    - name: Identify the compiler and SDK
+      id: tools
+      shell: bash
+      run: |
+        set -euo pipefail
+        {
+          uname -m
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-build-version
+          ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX26*.sdk 2>/dev/null || true
+          swift --version
+          rustc -vV
+          cargo --version
+          echo "$GITHUB_WORKSPACE"
+        } | tee "$RUNNER_TEMP/mac-tools"
+        echo "id=$(shasum -a 256 "$RUNNER_TEMP/mac-tools" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+    # SwiftPM's build database contains absolute paths. Only move finished
+    # executables between runners, with an exact match on the package inputs.
+    - uses: actions/cache/restore@v6
+      id: swift
+      with:
+        path: |
+          host/.build/release/Underlay
+          host/.build/release/underlay-usb
+        key: swift-${{ steps.tools.outputs.id }}-${{ hashFiles('host/Sources/**', 'host/Package.*', 'host/Info.plist', 'dist/dev-build.sh') }}
+    - name: Compile the Swift app
+      if: steps.swift.outputs.cache-hit != 'true'
+      shell: bash
+      run: dist/dev-build.sh swift
+    - uses: actions/cache/save@v6
+      if: steps.swift.outputs.cache-hit != 'true'
+      with:
+        path: |
+          host/.build/release/Underlay
+          host/.build/release/underlay-usb
+        key: ${{ steps.swift.outputs.cache-primary-key }}
+
+    - name: Tools
+      shell: bash
+      run: brew install meson ninja pkgconf llvm lld libepoxy vulkan-loader vulkan-headers glslang spirv-tools spirv-headers spirv-llvm-translator libclc lua zstd go
+    - uses: actions/cache/restore@v6
+      id: vendor
+      with:
+        path: target/vendor/prefix
+        key: libraries-${{ steps.tools.outputs.id }}-${{ hashFiles('vendor/build.sh', 'patches/**') }}
+    - name: Libraries
+      if: steps.vendor.outputs.cache-hit != 'true'
+      shell: bash
+      run: vendor/build.sh
+    - uses: actions/cache/save@v6
+      if: steps.vendor.outputs.cache-hit != 'true'
+      with:
+        path: target/vendor/prefix
+        key: ${{ steps.vendor.outputs.cache-primary-key }}
+
+    # On a source change, let Cargo recheck its fingerprints and reuse
+    # compiled dependencies. Never skip compilation on a partial match.
+    - uses: actions/cache/restore@v6
+      id: rust
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target/release
+        key: rust-${{ steps.vendor.outputs.cache-primary-key }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-${{ hashFiles('crates/underlayd/**', 'crates/underlay-cli/**', 'crates/underlay-proto/**', 'dist/dev-build.sh', 'dist/underlayd.entitlements') }}
+        restore-keys: |
+          rust-${{ steps.vendor.outputs.cache-primary-key }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}-
+          rust-${{ steps.vendor.outputs.cache-primary-key }}-
+    - name: Compile underlayd and the CLI
+      if: steps.rust.outputs.cache-hit != 'true'
+      shell: bash
+      run: dist/dev-build.sh rust
+    - uses: actions/cache/save@v6
+      if: steps.rust.outputs.cache-hit != 'true'
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target/release
+        key: ${{ steps.rust.outputs.cache-primary-key }}
+    - name: Check host executables
+      shell: bash
+      run: |
+        test -x host/.build/release/Underlay
+        test -x host/.build/release/underlay-usb
+        test -x target/release/underlay
+        target/release/underlayd --version

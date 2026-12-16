@@ -1,0 +1,33 @@
+# Build on the default branch so the next release tag can reuse these caches.
+# No Linux build, release credentials or publishing here.
+name: Mac build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/actions/mac/**
+      - .github/workflows/host.yml
+      - host/**
+      - Cargo.toml
+      - Cargo.lock
+      - crates/underlayd/**
+      - crates/underlay-cli/**
+      - crates/underlay-proto/**
+      - vendor/build.sh
+      - patches/**
+      - dist/dev-build.sh
+      - dist/underlayd.entitlements
+permissions:
+  contents: read
+concurrency:
+  group: mac-build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  host:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/mac
+      - run: swift test -c release --package-path host --scratch-path "$RUNNER_TEMP/host-tests"
