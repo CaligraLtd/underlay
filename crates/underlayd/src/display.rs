@@ -32,8 +32,6 @@ use std::time::{Duration, Instant};
 use underlay_proto::DisplayState;
 use underlay_proto::display::RING;
 
-mod damage;
-
 const REPLUG_GAP: Duration = Duration::from_millis(300);
 
 /// Keep the latest request per port. Reconnect overlapping resizes in
@@ -269,9 +267,6 @@ struct Scanout {
     dropped_damage: Option<Region>,
     /// What changed in frames the app was not told of.
     unsent: Option<Region>,
-    /// Moving video is cheaper to copy. Recheck periodically, and as soon
-    /// as a previously idle desktop starts drawing again.
-    copy_until: Option<(u64, u64)>,
     /// 2D frames come in RGBA order, to be put in the surfaces' BGRA.
     rgba: bool,
 }
@@ -306,7 +301,6 @@ pub struct Display {
     /// Textures over guest memory, by virtio-gpu resource id.
     blobs: HashMap<u32, (krun_display_blob, Texture)>,
     generation: u32,
-    repair: Option<damage::Repair>,
     /// Built when a scanout first comes in RGBA order.
     convert: Option<Retained<ProtocolObject<dyn MTLComputePipelineState>>>,
 }
@@ -370,9 +364,7 @@ impl Display {
         let queue = device
             .newCommandQueue()
             .ok_or_else(|| anyhow::anyhow!("no Metal command queue"))?;
-        let repair = damage::Repair::new(&device);
         Ok(Display {
-            repair,
             displays,
             presents,
             device,
@@ -472,7 +464,6 @@ impl Display {
             damage: VecDeque::new(),
             dropped_damage: None,
             unsent: None,
-            copy_until: None,
             rgba,
         });
         Ok(())
@@ -739,9 +730,6 @@ impl Display {
             MTLPixelFormat::BGRA8Unorm => None,
             _ => Some(self.convert()?),
         };
-        // The worker is shared. With multiple outputs, the extra read
-        // takes time out of the other display's frame budget.
-        let single = self.repair.is_some() && self.scanouts.iter().flatten().nth(1).is_none();
         let s = self.scanout(id)?;
         if (s.width, s.height) != (b.width, b.height) {
             return Err(krun::DISPLAY_ERR_INVALID_PARAM);
@@ -761,12 +749,6 @@ impl Display {
         // Only what changed since the surface's frame is copied: a blinking
         // cursor costs a few pixels, not the whole screen.
         let copy = s.stale(index, changed);
-        let bypass = s.copy_until.is_some_and(|(seq, at)| s.seq < seq && flush_ns.saturating_sub(at) < 250_000_000);
-        let compare = if single && !bypass && changed == Region::full(s.width, s.height) {
-            s.last.map(|last| (s.ring[last].texture.clone(), s.stale(index, Region::full(0, 0))))
-        } else {
-            None
-        };
         // Keep a full repaint pending across any encoder or GPU error.
         // A partially written slot cannot be the basis for future damage.
         s.dropped_damage = Some(Region::full(s.width, s.height));
@@ -777,12 +759,7 @@ impl Display {
             let origin = MTLOrigin { x: copy.x0 as usize, y: copy.y0 as usize, z: 0 };
             let size =
                 MTLSize { width: (copy.x1 - copy.x0) as usize, height: (copy.y1 - copy.y0) as usize, depth: 1 };
-            let repair = self.repair.as_ref().zip(compare);
-            if let Some((repair, (previous, stale))) = &repair {
-                let enc = cb.computeCommandEncoder().ok_or(krun::DISPLAY_ERR_INTERNAL)?;
-                repair.encode(&enc, &source, previous, &target, *stale);
-                enc.endEncoding();
-            } else if let Some(convert) = convert {
+            if let Some(convert) = convert {
                 let enc = cb.computeCommandEncoder().ok_or(krun::DISPLAY_ERR_INTERNAL)?;
                 enc.setComputePipelineState(&convert);
                 let at = [copy.x0, copy.y0];
@@ -813,13 +790,6 @@ impl Display {
             if cb.status() != MTLCommandBufferStatus::Completed {
                 log::error!("scanout {id}: Metal copy failed: {:?}", cb.error());
                 return Err(krun::DISPLAY_ERR_INTERNAL);
-            }
-            if let Some((repair, _)) = repair {
-                changed = repair.read();
-                let s = self.scanout(id)?;
-                let area = u64::from(changed.x1 - changed.x0) * u64::from(changed.y1 - changed.y0);
-                s.copy_until = (area > u64::from(s.width) * u64::from(s.height) / 4)
-                    .then_some((s.seq + 16, flush_ns));
             }
         }
         let s = self.scanout(id)?;
