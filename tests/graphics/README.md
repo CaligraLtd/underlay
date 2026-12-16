@@ -204,10 +204,17 @@ stripes and marker with one fullscreen triangle and a fragment shader.
 Check `renderer.txt` for the renderer string. The run fails if the
 renderer does not report Venus.
 
-This compares two application paths, including GTK's handling of the GL
-widget and its framebuffer. It cannot isolate shader time or predict
-direct scanout, Vulkan, browser or video performance. Both runs use the
-same guest desktop and the same Metal copy into the IOSurface.
+Use `--egl` in place of `--gl` to run the same shader on a Wayland EGL
+window. This variant needs libEGL and libwayland-egl. GTK sets up the
+fullscreen window. The client then submits with `eglSwapBuffers` and
+swap interval one, without the GTK frame clock or the GL widget. The
+EGL client logs only the monotonic start of each draw in `ticks.txt`.
+The other clients also record the GDK frame time in microseconds.
+
+The comparison includes the application's buffer management and
+presentation path. It cannot isolate shader time or predict direct
+scanout, Vulkan, browser or video performance. All three paths use
+the same guest desktop and the same Metal copy into the IOSurface.
 
 During the absolute pointer sweep, `pointer_shapes` counts cursor images
 and hide requests. `pointer_moves` counts position messages. A compositor

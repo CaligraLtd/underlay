@@ -132,10 +132,11 @@ END""")
     if args.latency:
         from response import measure
         return measure(guest, wayland, conn, rows, packet, now, args.out)
-    script = Path(__file__).with_name('animate.py').read_text()
+    client = 'egl.py' if args.egl else 'animate.py'
+    script = Path(__file__).with_name(client).read_text()
     workload = 'motion' if args.motion else args.variant
-    if args.gl:
-        workload = 'gl'
+    if args.gl or args.egl:
+        workload = 'egl' if args.egl else 'gl'
         script = Path(__file__).with_name('opengl.py').read_text() + '\n' + script
     if args.patch:
         workload = 'patch'
@@ -149,7 +150,7 @@ END""")
                    f'WAYLAND_DISPLAY={wayland} GDK_BACKEND=wayland python3 - '
                    + f"{workload} {args.motion}" + " <<'END'\n" + script + "\nEND")
     ticks = result.stdout
-    if args.gl:
+    if args.gl or args.egl:
         info, _, ticks = ticks.partition('\n')
         (args.out / 'renderer.txt').write_text(info)
         if not info.startswith('GL_RENDERER ') or 'venus' not in info.lower():
@@ -254,12 +255,13 @@ if __name__ == '__main__':
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--latency', action='store_true')
     paint = parser.add_mutually_exclusive_group()
+    paint.add_argument('--egl', action='store_true', help='pace OpenGL with Wayland EGL swaps')
     paint.add_argument('--gl', action='store_true', help='draw --motion with OpenGL')
     paint.add_argument('--patch', action='store_true', help='animate only the marker during --motion')
     modes.add_argument('--motion', type=int, default=0, metavar='TICKS')
     args = parser.parse_args()
-    if (args.patch or args.gl) and not args.motion:
-        parser.error('patch and gl require motion')
+    if (args.patch or args.gl or args.egl) and not args.motion:
+        parser.error('patch, gl and egl require motion')
     if args.motion and not 240 <= args.motion <= 14400:
         parser.error('motion needs 240 to 14400 ticks')
     if (args.latency or args.motion) and args.variant == 'full':
