@@ -98,20 +98,31 @@ struct Account {
 }
 
 /// The named account, or the first a person has (root where there is none).
+/// Queries NSS (`getent passwd`) so systemd-homed accounts (UIDs 60001..60513)
+/// are resolved alongside local `/etc/passwd` accounts.
 fn account(name: &str) -> Result<Account> {
-    let passwd = std::fs::read_to_string("/etc/passwd").context("reading /etc/passwd")?;
-    let all = passwd.lines().filter_map(|l| {
-        let f: Vec<&str> = l.split(':').collect();
-        Some(Account {
-            name: f.first()?.to_string(),
-            uid: f.get(2)?.parse().ok()?,
-            shell: f.get(6)?.to_string(),
+    let passwd = Command::new("getent")
+        .arg("passwd")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .or_else(|| std::fs::read_to_string("/etc/passwd").ok())
+        .context("reading passwd database")?;
+    let mut all: Vec<Account> = passwd
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split(':').collect();
+            Some(Account {
+                name: f.first()?.to_string(),
+                uid: f.get(2)?.parse().ok()?,
+                shell: f.get(6)?.to_string(),
+            })
         })
-    });
-    let mut all: Vec<Account> = all.collect();
+        .collect();
     let at = if name.is_empty() {
         all.iter()
-            .position(|a| (1000..60000).contains(&a.uid))
+            .position(|a| (1000..=60513).contains(&a.uid) && a.name != "nobody" && a.name != "nfsnobody")
             .or_else(|| all.iter().position(|a| a.uid == 0))
     } else {
         all.iter().position(|a| a.name == name)

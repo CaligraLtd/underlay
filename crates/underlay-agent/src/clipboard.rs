@@ -125,7 +125,12 @@ fn main_loop() -> Result<()> {
             return Err(e.into());
         }
         if fds[0].revents != 0 {
-            guard.read().context("reading from the compositor")?;
+            match guard.read() {
+                Ok(_) => {}
+                Err(wayland_client::backend::WaylandError::Io(e))
+                    if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e).context("reading from the compositor"),
+            }
         } else {
             drop(guard);
         }
