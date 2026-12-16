@@ -289,6 +289,13 @@ enum Screens {
         return slots
     }
 
+    /// Just past the top edge of a window, as the pointer leaves upwards. A
+    /// view that stops below the notch's strip is lower than the window, so
+    /// this is the window's edge, not the view's.
+    static func beyondTop(of window: NSRect, x: CGFloat) -> NSPoint {
+        NSPoint(x: x, y: window.maxY + 3)
+    }
+
     /// The display on each scanout now.
     static func current() -> [Int: ConnectedDisplay] {
         var out: [Int: ConnectedDisplay] = [:]

@@ -857,7 +857,8 @@ final class App: NSObject, NSApplicationDelegate {
         // A deliberate push, not a pointer that came to rest at the edge.
         guard edgePressure > 24 else { return }
         let at = w.convertPoint(toScreen: w.view.convert(hot, to: nil))
-        let beyond = NSPoint(x: at.x + out.dx * 3, y: out.dy > 0 ? w.frame.maxY + 3 : at.y + out.dy * 3)
+        let beyond = out.dy > 0 ? Screens.beyondTop(of: w.frame, x: at.x + out.dx * 3)
+            : NSPoint(x: at.x + out.dx * 3, y: at.y + out.dy * 3)
         guard let there = Screens.display(at: beyond), there.owner == .mac else { return }
         edgePressure = 0
         NSLog("Underlay: the pointer goes over to macOS on %@", there.name)

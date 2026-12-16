@@ -40,6 +40,17 @@ import Testing
     #expect(builtIn.belowNotch(32, screenHeight: 982).arg == "3024x1900@120/302x190")
 }
 
+@Test func topEdgeLookupUsesTheWindowNotTheView() {
+    // A covering window on a notched display: its view stops 32 pt below
+    // the window's top, so the point beyond the top is above the window.
+    let window = NSRect(x: 0, y: 0, width: 1512, height: 982)
+    let beyond = Screens.beyondTop(of: window, x: 700)
+    #expect(beyond == NSPoint(x: 700, y: 985))
+    #expect(!window.contains(beyond))
+    let view = NSRect(x: 0, y: 0, width: 1512, height: 950)
+    #expect(Screens.beyondTop(of: window, x: 700).y > view.maxY + 3)
+}
+
 @Test @MainActor func wakeResetsTrackpad() {
     var events = [Proto.Event]()
     let pad = TrackpadInput(size: (14000, 8000)) { events += $0 }
