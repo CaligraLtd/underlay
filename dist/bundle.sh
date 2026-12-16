@@ -59,8 +59,21 @@ cp "$root"/dist/distros/*.svg "$c/Resources/distros/"
 # Libraries: the vendored ones and, transitively, whatever they load from
 # outside the system, each referred to as @rpath/<name>.
 python3 - "$c" "$prefix/lib" <<'EOF'
-import os, shutil, subprocess, sys
+import hashlib, os, plistlib, shutil, subprocess, sys
 contents, vendor = sys.argv[1:]
+# Identify the actual vendor binaries, including local patches and cached
+# builds. Hash before rewriting install names and signing the bundle.
+info = os.path.join(contents, "Info.plist")
+with open(info, "rb") as f:
+    metadata = plistlib.load(f)
+builds = {}
+for label, name in (("KosmicKrisp", "libvulkan_kosmickrisp.dylib"),
+                    ("libkrun", "libkrun.dylib"), ("virglrenderer", "libvirglrenderer.1.dylib")):
+    with open(os.path.join(vendor, name), "rb") as f:
+        builds[label] = hashlib.sha256(f.read()).hexdigest()[:16]
+metadata["UnderlayGraphicsBuilds"] = builds
+with open(info, "wb") as f:
+    plistlib.dump(metadata, f)
 fw = os.path.join(contents, "Frameworks")
 def deps(path):
     out = subprocess.run(["otool", "-L", path], capture_output=True, text=True, check=True).stdout

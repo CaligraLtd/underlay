@@ -15,6 +15,8 @@ final class Pacer: NSObject {
     private let lock = NSLock()
     /// The two newest frames, newest last.
     private var applied: [Applied] = []
+    private var dropped: UInt32 = 0
+    var surfaceDrops: UInt32 { lock.withLock { dropped } }
     private var reported: UInt64 = 0
     /// The newest frames' ways here, shown or not, for a hitch's account.
     private var history: [(seq: UInt64, times: Stutter.Times)] = []
@@ -55,6 +57,7 @@ final class Pacer: NSObject {
     /// generation must discard all pending and reported frames.
     func newSurfaces() {
         lock.lock()
+        dropped = 0
         reported = 0
         applied.removeAll()
         history.removeAll()
@@ -63,8 +66,9 @@ final class Pacer: NSObject {
 
     /// Any thread: a frame was given to the layer at `times.applied`
     /// (CLOCK_UPTIME_RAW ns).
-    func applied(generation: UInt32, index: UInt32, seq: UInt64, times: Stutter.Times) {
+    func applied(generation: UInt32, index: UInt32, seq: UInt64, times: Stutter.Times, dropped: UInt32 = 0) {
         lock.lock()
+        self.dropped = dropped
         applied.append(Applied(generation: generation, index: index, seq: seq, at: times.applied, times: times))
         if applied.count > 2 { applied.removeFirst() }
         history.append((seq, times))

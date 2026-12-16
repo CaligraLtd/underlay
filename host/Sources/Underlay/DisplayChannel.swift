@@ -248,7 +248,7 @@ final class DisplayChannel {
             let times = Stutter.Times(
                 released: buf.loadUnaligned(fromByteOffset: 72, as: UInt64.self), why: u32(buf, 80),
                 flush: flush, received: received, applied: applied)
-            pacer?.applied(generation: generation, index: index, seq: seq, times: times)
+            pacer?.applied(generation: generation, index: index, seq: seq, times: times, dropped: dropped)
             if trace.isOn {
                 trace.frame(scanout: scanout, seq: seq, dropped: dropped, flushNs: flush, recvNs: received, appliedNs: applied)
             }

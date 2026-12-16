@@ -6,6 +6,7 @@ final class AppPreferences: ObservableObject {
     private let d = UserDefaults.standard
     var onPrefs: () -> Void = {}
     var onHUD: () -> Void = {}
+    var diagnostics: () -> Diagnostics? = { nil }
     var onLogs: () -> Void = {}
     var onDisplays: () -> Void = {}
 
@@ -188,6 +189,7 @@ struct TerminalCommandRow: View {
 }
 
 struct GeneralTab: View {
+    @State private var report: Diagnostics?
     @ObservedObject var model: AppPreferences
 
     var body: some View {
@@ -208,11 +210,15 @@ struct GeneralTab: View {
             }
             SettingsGroup("Diagnostics") {
                 Toggle("Show frame statistics", isOn: $model.hud)
+                LabeledContent("Diagnostic report") {
+                    Button("Review…") { report = model.diagnostics() }
+                }
                 LabeledContent("Logs") {
                     Button("Show in Finder") { model.onLogs() }
                 }
             }
         }
+        .sheet(item: $report) { DiagnosticPreview(report: $0) }
     }
 }
 

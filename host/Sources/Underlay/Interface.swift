@@ -211,6 +211,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             let preferences = l.model.preferences
             preferences.onPrefs = { [weak self] in self?.prefs.resend() }
             preferences.onHUD = { [weak self] in self.map { app in app.windows.keys.forEach { app.showHUD($0) } } }
+            preferences.diagnostics = { [weak self] in self?.diagnostics() }
             preferences.onLogs = { [weak self] in self?.showLogs() }
             preferences.onDisplays = { [weak self] in
                 guard let self else { return }
