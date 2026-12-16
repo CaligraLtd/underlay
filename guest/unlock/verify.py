@@ -4,6 +4,7 @@ from pathlib import Path
 import hashlib
 import subprocess
 import tarfile
+import tempfile
 import sys
 
 
@@ -19,10 +20,21 @@ def check(path, release, agent, builder, modules):
     if not image.startswith(b"\x28\xb5\x2f\xfd"):
         sys.exit(f"{path}: expected a zstd-compressed initramfs")
 
-    def read(name):
-        return subprocess.check_output(["bsdtar", "-xOf", "-", name], input=image)
+    # macOS bsdtar can stop at the CPIO trailer while its zstd child is
+    # still writing padding. Decode the complete stream once, checking the
+    # decoder exit status independently of each archive lookup.
+    with tempfile.TemporaryFile() as archive:
+        subprocess.run(["zstd", "-qd"], input=image, stdout=archive, check=True)
+        check_archive(path, archive, release, agent, builder, modules)
 
-    files = set(subprocess.check_output(["bsdtar", "-tf", "-"], input=image).decode().splitlines())
+
+def check_archive(path, archive, release, agent, builder, modules):
+    def read(name):
+        archive.seek(0)
+        return subprocess.check_output(["bsdtar", "-xOf", "-", name], stdin=archive)
+
+    archive.seek(0)
+    files = set(subprocess.check_output(["bsdtar", "-tf", "-"], stdin=archive).decode().splitlines())
     directory = f"usr/lib/modules/{release}/kernel/"
     required = {
         "init", "config", "usr/bin/cryptsetup", "usr/lib/underlay/underlay-agent",
