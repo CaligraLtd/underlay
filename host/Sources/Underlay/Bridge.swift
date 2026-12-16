@@ -325,11 +325,18 @@ final class Touch: ObservableObject {
     }
 
     private static var isEnrolled: Bool {
+        let context = LAContext()
         var error: NSError?
-        let ready = LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
-        // Temporary lockout still means a finger is enrolled. Each prompt
-        // checks availability again and falls back to the Linux password.
-        return ready || (error as? LAError)?.code == .biometryLockout
+        if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) {
+            return true
+        }
+        // Temporary lockout or closed clamshell mode still means a finger is
+        // enrolled. Each prompt checks availability again and falls back to
+        // the Linux password.
+        guard context.biometryType != .none,
+              let error, error.domain == LAErrorDomain,
+              let code = LAError.Code(rawValue: error.code) else { return false }
+        return code != .biometryNotAvailable && code != .biometryNotEnrolled && code != .passcodeNotSet
     }
 
     func refreshEnrollment(_ now: Bool = Touch.isEnrolled) {
@@ -400,8 +407,9 @@ final class Touch: ObservableObject {
         let service = Touch.word(f[1]), user = Touch.word(f[2])
         guard !service.isEmpty, !user.isEmpty else { return no() }
         current = (id, context)
+        let guest = BrandConfig.current.resolvedGuestLabel
         context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
-                               localizedReason: f.count > 4 ? "unlock Linux for \(user)" : "approve \(service) for \(user) in Linux") { [weak self] ok, _ in
+                               localizedReason: f.count > 4 ? "unlock \(guest) for \(user)" : "approve \(service) for \(user) in \(guest)") { [weak self] ok, _ in
             DispatchQueue.main.async {
                 if self?.current?.id == id { self?.current = nil }
                 Bridge.post("touch-result", [id, ok ? "ok" : "no"])

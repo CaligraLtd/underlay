@@ -38,8 +38,8 @@ const HELPER: &str = "/usr/lib/underlay/underlay-agent touch";
 /// How long the Mac has to answer.
 const WAIT: Duration = Duration::from_secs(60);
 /// The services screen lockers prove the user with: GNOME's (GDM's, which
-/// is also its login), Plasma's and hyprlock's.
-const LOCKERS: [&str; 3] = ["gdm-password", "kde", "hyprlock"];
+/// is also its login), Plasma's, hyprlock's and swaylock's.
+const LOCKERS: [&str; 4] = ["gdm-password", "kde", "hyprlock", "swaylock"];
 /// A locker's question waits for the person, however long they are away.
 const AWAY: Duration = Duration::from_secs(7 * 24 * 3600);
 
