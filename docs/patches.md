@@ -6,7 +6,7 @@ applied to the base listed below.
 
 | Project | Base | Patches | Applied by |
 |---|---|---|---|
-| [libkrun](#libkrun) | `stable-1.19.x` at `9624b41` (v1.19.8) | 23 | `vendor/build.sh`, with `git am` |
+| [libkrun](#libkrun) | `stable-1.19.x` at `9624b41` (v1.19.8) | 25 | `vendor/build.sh`, with `git am` |
 | [virglrenderer](#virglrenderer) | `main` at `b3a13ac` | 2 | `vendor/build.sh`, with `git am` |
 | [Mesa](#mesa-kosmickrisp) | `mesa-26.3.1` | 10 | `vendor/build.sh`, with `git apply` |
 | [Linux](#linux-kernel) | Arch Linux ARM's `linux-aarch64` 7.3.8 | 7 | `guest/kernel/PKGBUILD` |
@@ -56,6 +56,23 @@ described below.
 | `0023` Worker waits | Respect finite and indefinite kqueue waits. Sleep idle input workers until events arrive. |
 | `0025` Audio recovery | Report start errors, retain a usable stream state and reopen active streams on device changes or stalled callbacks. |
 | `0026` Microphone access | Check permission on capture start and during route recovery. Release input on revocation. |
+
+### Guest RAM on macOS
+
+[`0028`](../patches/libkrun/0028-hvf-account-for-guest-ram-once.patch) uses
+`hv_vm_allocate` for guest RAM at boot and for replacement blocks when
+Linux reports free pages. This corrects [double accounting in the process
+footprint](https://github.com/libkrun/libkrun/issues/938) when both the
+host and the guest touch a page. The change leaves the VM's RAM size,
+firmware and GPU mappings alone. Resident memory can still include both
+mappings. A smaller footprint alone does not demonstrate physical savings.
+
+Adapted from [thorinf's Steamac patch](https://github.com/fxgl/steamac/blob/82976cf1ccc9bc8444e8c585bbbd5fc8dadd029c/host/libkrun/patches/0024-hvf-use-hypervisor-backed-guest-ram.patch)
+under Apache-2.0. On Apple Silicon run `tests/guest-ram.sh` after fetching
+the vendor sources. It applies the series in a temporary directory, tests
+the balloon and VMM, then runs the signed footprint check in its own
+process. The check writes the same 64 MiB from the host and a small ARM64
+guest, then repeats after block replacement.
 
 ### Other
 
