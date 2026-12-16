@@ -1,7 +1,8 @@
-# Graphics comparisons on a disposable Plasma guest
+# Graphics comparisons on a disposable Wayland guest
 
-Use a powered-off **test image** with Debian 13, Plasma Wayland automatic
-login as UID 1000 on wayland-0, Python 3, GTK3 and the current kit. Place
+Use a powered-off **test image** with Plasma, GNOME or Hyprland, automatic
+Wayland login as UID 1000, a systemd user session, Python 3, GTK3 and the
+current kit. The harness detects the Wayland socket. Place
 the base metadata containing `arguments=` beside it as `disk.img.conf`.
 Use the same signed VMM, kit, kernel and disk for all variants.
 
@@ -17,8 +18,8 @@ cargo test --release -p underlayd alternating_damage -- --ignored --nocapture
 ```
 
 Each run gets a separate APFS clone, four vCPUs, 4 GiB RAM and one virtual
-1920×1080 display at 60 Hz. No network is configured. A Mach receiver
-discards surface rights, timestamps frame messages and acknowledges the
+1920×1080 display at 60 Hz or 120 Hz (add `--hz 120`). No network is configured. A Mach receiver
+timestamps frame messages and acknowledges the
 newest completed frame at each simulated vsync. It does not involve AppKit,
 WindowServer presentation, physical input or a real display clock.
 
@@ -34,7 +35,8 @@ variant changes one setting relative to `host`.
 | full | 1 | 0 | Whole window |
 
 The daemon's presentation feedback stays enabled even when the kernel
-does not wait for it. After the animation, the harness sends 120 absolute
+does not wait for it. After the animation, the harness waits two seconds for window effects,
+counts idle frames for 1.4 seconds and sends 120 absolute
 pointer reports to the guest at roughly 10 ms intervals, without clicks.
 `planes.txt` lists the visible DRM planes for an atomic client, then
 the result after requesting hotspot support. An errno of 95 means the
@@ -48,6 +50,37 @@ monotonic ns and GDK frame time in µs. The report compares intervals
 within each clock domain, skipping initial client ticks and window
 transitions. Flush to receive includes the Metal copy and Mach delivery.
 Neither measure establishes when pixels were visible on a panel.
+
+`empty_slots` counts scheduled ticks between consecutive acknowledgements
+that had no new frame. A frame can also be replaced before acknowledgement.
+`unacknowledged` counts steady frames whose generation and sequence were
+never reported, including checks outside the steady window. Check `dropped`
+separately. This is
+the change in the VMM surface starvation counter within the steady window.
+The 25 ms counters are retained for older runs. At 120 Hz a single empty
+slot already produces a 16.67 ms interval. `atomic.txt` records KWin messages
+mentioning atomic modesetting, if any.
+
+## Input to a matching frame
+
+Add `--latency --hz 120` to the same command with a fresh output directory.
+This replaces the animation with a fullscreen GTK3 test. Only this test
+maps the disposable guest's IOSurfaces. It reads a single pixel within the
+64×64 marker, away from the pointer. The receiver timestamps each frame
+before reading the marker. Vsync rows append the observed marker color and
+that frame's receipt time. The runner injects a space press, primary click
+and high-resolution wheel step in sequence, waiting for the opposite color
+on an acknowledged frame before proceeding. A timeout fails the run.
+A seeded pause of 41–81 ms between actions varies their phase.
+
+After four warmup cycles the report includes 80 samples per action.
+`receive_ms` runs from the control send to the receipt of the matching
+acknowledged frame. `tick_ms` ends at its scheduled synthetic refresh.
+`handler_to_draw_ms` measures GTK event handling to entry into the draw
+callback on the guest clock. All three arrays give median, p95, p99 and
+maximum in milliseconds. At 80 samples nearest-rank p99 equals the maximum.
+The test excludes capture, AppKit, WindowServer and the panel. It exercises
+discrete inputs, with no simulation of sustained scrolling or momentum.
 
 ## Findings on 15 December 2026
 
