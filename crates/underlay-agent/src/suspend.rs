@@ -5,14 +5,8 @@
 //! stays logind's, and only the sleep itself is replaced: underlay-guest
 //! makes `systemd-suspend.service` run `underlay-agent suspend`, which asks
 //! this agent, over a socket in /run, to tell the host the guest is
-//! suspended, and returns when the host says the Mac woke (it sets the
-//! clock then).
-//!
-//! Both directions end there. `systemctl suspend`, or an idle daemon's,
-//! reaches the host as [`Msg::Suspended`] and the app puts the Mac to
-//! sleep. The Mac going to sleep by itself (the lid, the menu) arrives as
-//! [`Msg::Sleep`]; the agent asks logind to suspend, and the same
-//! [`Msg::Suspended`] lets the Mac go on.
+//! suspended. The helper waits for an explicit resume or loss of the
+//! agent connection. A desktop suspend need not involve Mac sleep.
 
 use std::fs::File;
 use std::io::{Read, Write};
@@ -20,7 +14,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use underlay_proto::agent::Msg;
 
 const SOCKET: &str = "/run/underlay/suspend.sock";
@@ -28,7 +21,7 @@ const SOCKET: &str = "/run/underlay/suspend.sock";
 #[derive(Default)]
 struct Inner {
     host: Option<File>,
-    /// `underlay-agent suspend` processes waiting for the Mac to wake.
+    /// `underlay-agent suspend` processes waiting for resume.
     waiting: Vec<UnixStream>,
 }
 
@@ -69,7 +62,7 @@ impl Suspend {
     fn suspended(&self, caller: UnixStream) {
         let mut inner = self.0.lock().unwrap();
         if tell(&mut inner.host) {
-            eprintln!("suspended; waiting for the Mac to wake");
+            eprintln!("suspended; waiting for resume");
             inner.waiting.push(caller);
         } else {
             eprintln!("no host to sleep; the suspend ends at once");
@@ -80,7 +73,7 @@ impl Suspend {
     pub fn woke(&self) {
         let mut inner = self.0.lock().unwrap();
         if !inner.waiting.is_empty() {
-            eprintln!("the Mac woke; resuming");
+            eprintln!("resuming");
             inner.waiting.clear();
         }
     }
@@ -114,15 +107,12 @@ fn tell(host: &mut Option<File>) -> bool {
     }
 }
 
-/// `underlay-agent suspend`, in place of systemd-sleep: returns when the
-/// Mac has slept and woken, or at once when there is no agent or host. The
-/// guest's clocks stop while the Mac sleeps, so the two minutes are time
-/// awake, waiting for a sleep that did not come.
+/// The agent closes its end on resume, host disconnect or agent exit.
+/// A timeout here would silently resume the desktop behind a paused UI.
 pub fn main() {
     let Ok(mut s) = UnixStream::connect(SOCKET) else {
-        eprintln!("no agent at {SOCKET}; nothing sleeps");
+        eprintln!("no agent to suspend; continuing");
         return;
     };
-    let _ = s.set_read_timeout(Some(Duration::from_secs(120)));
-    let _ = s.read(&mut [0u8; 1]);
+    let _ = s.read_exact(&mut [0u8; 1]);
 }

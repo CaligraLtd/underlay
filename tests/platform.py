@@ -84,6 +84,36 @@ def exercise(vm, conn, work, args, proxy, lan):
               "systemctl daemon-reload; systemd-run --on-active=1 systemctl restart underlay-agent")
         time.sleep(2)
         await_guest('test "$(readlink /proc/$(systemctl show -p MainPID --value underlay-agent)/exe)" = /run/test-agent')
+    if args.suspend:
+        if args.agent:
+            guest("mkdir -p /run/systemd/system/systemd-suspend.service.d; "
+                  "printf '[Service]\nExecStart=\nExecStart=/run/test-agent suspend\n' > "
+                  "/run/systemd/system/systemd-suspend.service.d/test.conf; systemctl daemon-reload")
+        # A quick round trip misses the old two-minute helper timeout.
+        for origin, seconds in (("host", 125), ("guest", 1)):
+            if origin == "host":
+                conn.sendall(frame(12))
+            else:
+                guest("systemctl suspend --no-block")
+            timeout = conn.gettimeout()
+            deadline = time.monotonic() + 15
+            while True:
+                conn.settimeout(max(0.01, deadline - time.monotonic()))
+                size, kind, _ = struct.unpack("<IHH", conn.recv(8, socket.MSG_WAITALL))
+                if size:
+                    conn.recv(size, socket.MSG_WAITALL)
+                if kind == 13:
+                    break
+            conn.settimeout(timeout)
+            print(f"Suspended from {origin} ({seconds}s)", flush=True)
+            time.sleep(seconds)
+            try:
+                guest("test $(systemctl show -p MainPID --value systemd-suspend.service) -gt 0")
+            finally:
+                conn.sendall(frame(6))
+            await_guest("systemctl is-active --quiet underlay-agent && "
+                        "test $(systemctl show -p MainPID --value systemd-suspend.service) = 0")
+            print("Resumed", flush=True)
     if args.check_kit:
         guest("systemctl is-active --quiet underlay-kit.service; "
               "modprobe v4l2loopback; test -e /sys/module/v4l2loopback; "
@@ -231,6 +261,7 @@ if __name__ == "__main__":
     parser.add_argument("--vmm", type=Path, default=BIN / "underlayd")
     parser.add_argument("--kernel", type=Path, help="override cached kernel with the kit’s matching Image")
     parser.add_argument("--check-kit", action="store_true", help="check the installed guest kit and virtual devices")
+    parser.add_argument("--suspend", action="store_true", help="hold Linux suspend past two minutes, resume and repeat")
     parser.add_argument("--gamepads", action="store_true", help="exercise virtual pads on a guest with Python 3")
     parser.add_argument("--agent", type=Path, help="exercise a replacement Linux agent in the temporary guest")
     network = parser.add_mutually_exclusive_group()

@@ -87,13 +87,13 @@ pub enum Kind {
     /// App to VMM: the account to make on a new guest's first boot, an
     /// [`Account`]. The guest makes it only if it has no account yet.
     Account = 11,
-    /// App to VMM: the Mac is about to sleep. The guest suspends as far as
+    /// App to VMM: request a desktop suspend. The guest suspends as far as
     /// its desktop is concerned (lockers lock), and [`Kind::Suspended`]
     /// answers.
     Sleep = 12,
     /// VMM to app: the guest is suspended and waits for [`Kind::Wake`].
     /// After a [`Kind::Sleep`] the Mac may go on to sleep; without one the
-    /// guest suspended by itself, and the app puts the Mac to sleep.
+    /// guest suspended by itself and waits for an explicit resume.
     Suspended = 13,
     /// VMM to app: the GPU driver's shader compiles so far, a [`Stats`],
     /// whenever they changed; for the app's frame statistics.
