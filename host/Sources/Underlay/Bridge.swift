@@ -10,7 +10,10 @@ import UserNotifications
 
 enum Bridge {
     /// Set by the app to the control socket's send.
-    static weak var current: Control?
+    static weak var current: Control? {
+        didSet { if oldValue !== current { pointerLayout = nil } }
+    }
+    private(set) static var pointerLayout: PointerLayout?
     static var send: (Data) -> Void = { _ in }
 
     // A replacement agent can answer on the same VM control socket.
@@ -45,7 +48,9 @@ enum Bridge {
             case "share-live-v1": LiveShares.current?.receive(fields)
             case "shares-v1": ShareMounts.current?.receive(fields)
             case "setup-v1": setupReply?(fields)
+            case "pointer-layout-v1": pointerLayout = PointerLayout(fields)
             case "ready":
+                pointerLayout = nil
                 agentConnection &+= 1
                 Gamepads.shared.ready()
                 Focus.shared.resend()

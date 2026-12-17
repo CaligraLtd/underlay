@@ -182,12 +182,13 @@ final class InputTranslator {
         keyboard([.init(type: Evdev.key, code: code, value: down ? 1 : 0)])
     }
 
-    func move(to p: NSPoint, in rect: NSRect) {
+    func move(to p: NSPoint, in rect: NSRect, layout: PointerLayout? = nil) {
         guard rect.width > 0, rect.height > 0 else { return }
         let fx = min(max((p.x - rect.minX) / rect.width, 0), 1)
         let fy = min(max(1 - (p.y - rect.minY) / rect.height, 0), 1)
-        pointer([.init(type: Evdev.abs, code: 0, value: Int32((fx * Double(Proto.absMax)).rounded())),
-                 .init(type: Evdev.abs, code: 1, value: Int32((fy * Double(Proto.absMax)).rounded()))])
+        let point = layout?.fraction(scanout: scanout, x: fx, y: fy) ?? CGPoint(x: fx, y: fy)
+        pointer([.init(type: Evdev.abs, code: 0, value: Int32((point.x * CGFloat(Proto.absMax)).rounded())),
+                 .init(type: Evdev.abs, code: 1, value: Int32((point.y * CGFloat(Proto.absMax)).rounded()))])
     }
 
     /// The absolute pointer has the three main buttons only (more would

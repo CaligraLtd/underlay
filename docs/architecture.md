@@ -244,6 +244,12 @@ It excludes key values, window titles and notification text.
 In windowed mode macOS keeps the pointer. The guest receives absolute
 coordinates inside each Linux window.
 
+When the Mac's pointer enters a full-screen guest display in a mixed
+Mac/Linux layout, Plasma's KWin interprets the absolute position across the
+whole guest desktop. The guest agent reports KWin's logical output rectangles
+from Wayland so the Mac can place the pointer on the entered scanout. Without
+a complete layout the handoff still uses window-relative coordinates.
+
 In full screen with Linux in front, the guest owns the pointer. The trackpad's
 touches are forwarded as a multitouch touchpad of the same physical size
 (named "Underlay Touchpad"), and the guest's libinput interprets them.
