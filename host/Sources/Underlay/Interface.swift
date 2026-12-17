@@ -158,6 +158,10 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         if vm?.isRunning == true { stop() } else { NSApp.terminate(nil) }
     }
 
+    static func relaunchArguments(windowed: Bool, openArguments: [String]) -> [String] {
+        (windowed ? ["--windowed"] : []) + (openArguments.isEmpty ? ["--library"] : openArguments)
+    }
+
     /// At the app's end: a shell that waits for this process to be gone
     /// and opens the bundle again, which then reads the machine to run.
     func openAgainAfterExit() {
@@ -169,7 +173,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         if let support = ProcessInfo.processInfo.environment["UNDERLAY_SUPPORT"] { open += ["--env", "UNDERLAY_SUPPORT=\(support)"] }
         if let manifest = ProcessInfo.processInfo.environment["UNDERLAY_MANIFEST_URL"] { open += ["--env", "UNDERLAY_MANIFEST_URL=\(manifest)"] }
         open += [Bundle.main.bundlePath]
-        let arguments = (options.windowed ? ["--windowed"] : []) + openArguments
+        let arguments = Self.relaunchArguments(windowed: options.windowed, openArguments: openArguments)
         if !arguments.isEmpty { open += ["--args"] + arguments }
         p.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; exec \"$@\"", "sh"] + open
         try? p.run()

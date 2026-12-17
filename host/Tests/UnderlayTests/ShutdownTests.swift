@@ -118,4 +118,11 @@ final class ShutdownTests: XCTestCase {
         close(fd)
         wait(for: [closed], timeout: 2)
     }
+
+    func testRelaunchArgumentsDefaultToLibrary() {
+        XCTAssertEqual(App.relaunchArguments(windowed: false, openArguments: []), ["--library"])
+        XCTAssertEqual(App.relaunchArguments(windowed: true, openArguments: []), ["--windowed", "--library"])
+        XCTAssertEqual(App.relaunchArguments(windowed: false, openArguments: ["--start"]), ["--start"])
+        XCTAssertEqual(App.relaunchArguments(windowed: true, openArguments: ["--new"]), ["--windowed", "--new"])
+    }
 }
