@@ -382,11 +382,19 @@ final class CursorOverlay {
     /// The view changed size: place the cursor again.
     func relayout() { locked {} }
 
-    /// Where the hot spot is, in the view's coordinates (origin bottom left).
-    func hotSpot() -> CGPoint? {
+    /// The latest cursor position in view coordinates (origin bottom left).
+    /// Even a hidden cursor has a position: focus handoff must not leave the
+    /// Mac's pointer parked merely because Linux hid its cursor image.
+    func pointerPoint() -> CGPoint? { point(requireImage: false) }
+
+    /// Where the visible cursor's hot spot is, in view coordinates.
+    func hotSpot() -> CGPoint? { point(requireImage: true) }
+
+    private func point(requireImage: Bool) -> CGPoint? {
         lock.lock(); defer { lock.unlock() }
-        guard let position, let image, let map = mapping() else { return nil }
-        return map(CGPoint(x: position.x + image.hot.x, y: position.y + image.hot.y))
+        guard let position, let map = mapping(), !requireImage || image != nil else { return nil }
+        let hot = image?.hot ?? .zero
+        return map(CGPoint(x: position.x + hot.x, y: position.y + hot.y))
     }
 
     private func locked(_ f: () -> Void) {

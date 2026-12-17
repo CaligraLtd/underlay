@@ -967,7 +967,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// cursor, the one where it moved last. The guest takes the cursor off
     /// an output it has left, and that too arrives as news of that output.
     func cursorWindow() -> ScreenWindow? {
-        windows.values.filter { $0.view.overlay.hotSpot() != nil }
+        windows.values.filter { $0.view.overlay.pointerPoint() != nil }
             .max { $0.view.overlay.moved < $1.view.overlay.moved }
     }
 
@@ -977,7 +977,7 @@ final class App: NSObject, NSApplicationDelegate {
         edgePush = EdgePush()
         edgePressure = 0
         let point = place ?? cursorWindow().flatMap { w in
-            w.view.overlay.hotSpot().map { globalPoint(w.convertPoint(toScreen: w.view.convert($0, to: nil))) }
+            w.view.overlay.pointerPoint().map { globalPoint(w.convertPoint(toScreen: w.view.convert($0, to: nil))) }
         }
         capture.end(at: point)
         recordDesktop(.release)

@@ -247,8 +247,12 @@ coordinates inside each Linux window.
 When the Mac's pointer enters a full-screen guest display in a mixed
 Mac/Linux layout, Plasma's KWin interprets the absolute position across the
 whole guest desktop. The guest agent reports KWin's logical output rectangles
-from Wayland so the Mac can place the pointer on the entered scanout. Without
-a complete layout the handoff still uses window-relative coordinates.
+from Wayland so the Mac can place the pointer on the entered scanout. All
+scanout-addressed absolute input is routed to one guest-wide pointer device;
+creating a duplicate device per scanout adds no placement information. On
+return to macOS, the guest-reported pointer position is used even if Linux has
+hidden the cursor image. Without a complete layout the handoff still uses
+window-relative coordinates.
 
 In full screen with Linux in front, the guest owns the pointer. The trackpad's
 touches are forwarded as a multitouch touchpad of the same physical size

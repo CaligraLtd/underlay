@@ -16,6 +16,10 @@ import Testing
     overlay.set(scanoutSize: CGSize(width: 400, height: 200))
     saved.restore(on: overlay)
     #expect(overlay.hotSpot() == CGPoint(x: 20, y: 90))
+    #expect(overlay.pointerPoint() == CGPoint(x: 20, y: 90))
+    overlay.set(image: nil)
+    #expect(overlay.hotSpot() == nil)
+    #expect(overlay.pointerPoint() == CGPoint(x: 18, y: 93))
     #expect(overlay.moved == when)
 }
 
