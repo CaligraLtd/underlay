@@ -39,3 +39,17 @@ private let right = ["1", "1440", "0", "960", "1200"]
     input.move(to: point, in: rect)
     #expect(events.filter { $0.type == Evdev.abs }.map(\.value) == [16384, 8192])
 }
+
+@Test @MainActor func repeatedHandoffForcesAnAxisChangeWithoutAnotherReport() {
+    var events: [Proto.Event] = []
+    let input = InputTranslator(scanout: 0) { _, batch in events = batch }
+    let rect = CGRect(x: 0, y: 0, width: 100, height: 80)
+    for x in [0, 100] {
+        let p = CGPoint(x: x, y: 40)
+        input.move(to: p, in: rect, reassert: true)
+        let target = x == 0 ? 0 : Int32(Proto.absMax)
+        #expect(events.map(\.type) == [Evdev.abs, Evdev.abs, Evdev.abs, Evdev.report.type])
+        #expect(events.prefix(3).map(\.code) == [0, 0, 1])
+        #expect(events.prefix(3).map(\.value) == [x == 0 ? 1 : target - 1, target, 16384])
+    }
+}

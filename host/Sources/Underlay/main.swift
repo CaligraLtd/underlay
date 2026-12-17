@@ -886,7 +886,8 @@ final class App: NSObject, NSApplicationDelegate {
         // The guest's cursor to where the Mac's came in, by the absolute
         // pointer; the touchpad carries on from there. Plasma wants the
         // fraction of the whole desktop rather than of this window.
-        w.view.input.move(to: point, in: w.view.tiles.rect(in: w.view.bounds), layout: Bridge.pointerLayout)
+        w.view.input.move(to: point, in: w.view.tiles.rect(in: w.view.bounds),
+                          layout: Bridge.pointerLayout, reassert: true)
         w.makeKey()
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -955,11 +956,10 @@ final class App: NSObject, NSApplicationDelegate {
         // Capture may park the Mac cursor. Seed Linux from its position before that warp.
         let layout = Bridge.pointerLayout
         if windows.count == 1 || layout != nil,
-           let target = windows.values.first(where: { $0.frame.contains(pointer) }),
-           target.view.tiles.pointsPerPixel(in: target.view.bounds) != nil {
+           let target = windows.values.first(where: { $0.frame.contains(pointer) }) {
             let view = target.view
             view.input.move(to: view.convert(target.convertPoint(fromScreen: pointer), from: nil),
-                            in: view.tiles.rect(in: view.bounds), layout: layout)
+                            in: view.tiles.rect(in: view.bounds), layout: layout, reassert: true)
         }
         recordDesktop(.capture)
         windows.values.forEach { $0.view.overlay.show(true); $0.view.refreshCursor() }
