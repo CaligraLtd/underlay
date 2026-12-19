@@ -74,7 +74,7 @@ fn snapshot<'a>(outputs: impl Iterator<Item = &'a Geometry>) -> Option<String> {
             return None;
         }
     }
-    (layout.len() > 1).then(|| layout.into_values().collect::<Vec<_>>().join("\0"))
+    (!layout.is_empty()).then(|| layout.into_values().collect::<Vec<_>>().join("\0"))
 }
 
 fn watch_once(last: &mut String) -> Result<()> {
@@ -196,7 +196,8 @@ mod tests {
         };
         let expected = ["0", "0", "150", "1440", "900", "1", "1440", "0", "960", "1200"].join("\0");
         assert_eq!(snapshot([&right, &left].into_iter()), Some(expected));
-        assert_eq!(snapshot([&left].into_iter()), None);
+        assert_eq!(snapshot([&left].into_iter()), Some(["0", "0", "150", "1440", "900"].join("\0")));
+        assert_eq!(snapshot(std::iter::empty()), None);
         right.done = false;
         assert_eq!(snapshot([&left, &right].into_iter()), None);
         right.done = true;

@@ -249,8 +249,10 @@ When the pointer passes from macOS to full-screen Linux, Underlay uses the
 physical display under the Mac's pointer and the guest's Wayland logical output
 rectangles. Plasma, GNOME and Hyprland apply absolute mouse input across the
 whole guest desktop, through one guest-wide pointer device. Underlay uses
-window-relative coordinates with one display and no layout, but skips placement
-rather than guessing on multiple displays without a matching layout. On return
+the window's fraction with one display, and skips placement rather than guessing
+on multiple displays without a matching layout. Relative mouse motion is scaled
+by the guest output's logical size over the Mac view's point size, so guest
+scale does not change pointer speed. On return
 to macOS, it uses the latest guest cursor hotspot, even if the guest has hidden
 the cursor image; a sprite overlapping a seam keeps its hotspot in desktop
 coordinates. Hyprland positions its DRM cursor by its top-left corner without

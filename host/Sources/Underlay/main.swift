@@ -132,7 +132,9 @@ final class App: NSObject, NSApplicationDelegate {
             TrackpadInput(size: size) { [weak self] in self?.sendInput(Proto.touchpad, $0) }
         }
         let mouse = MouseInput { [weak self] in self?.sendInput(Proto.mouse, $0) }
-        return PointerCapture(trackpad: trackpad, mouse: mouse)
+        let capture = PointerCapture(trackpad: trackpad, mouse: mouse)
+        capture.motionScale = { [weak self] in self?.pointerMotionScale() ?? CGSize(width: 1, height: 1) }
+        return capture
     }()
     var display: DisplayChannel!
     var frames = 0
@@ -992,6 +994,17 @@ final class App: NSObject, NSApplicationDelegate {
         return windows.values.compactMap { w in
             w.view.overlay.pointerSample().map { (window: w, point: $0.point, moved: $0.moved) }
         }.max { $0.moved < $1.moved }
+    }
+
+    /// Guest logical pixels per Mac point on the output under the guest pointer.
+    private func pointerMotionScale() -> CGSize {
+        guard let layout = Bridge.pointerLayout, layout.matches(windows.keys),
+              let sample = guestPointer(),
+              let slot = windows.first(where: { $0.value === sample.window })?.key,
+              let rect = layout.rect(scanout: slot) else { return CGSize(width: 1, height: 1) }
+        let picture = sample.window.view.tiles.rect(in: sample.window.view.bounds)
+        guard picture.width > 0, picture.height > 0 else { return CGSize(width: 1, height: 1) }
+        return CGSize(width: rect.width / picture.width, height: rect.height / picture.height)
     }
 
     func cursorWindow() -> ScreenWindow? { guestPointer()?.window }

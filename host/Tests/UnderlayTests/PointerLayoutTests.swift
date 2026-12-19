@@ -23,8 +23,10 @@ private let right = ["1", "1440", "0", "960", "1200"]
 
 @Test func pointerLayoutRejectsIncompleteOrInvalidSnapshots() {
     #expect(PointerLayout([]) == nil)
-    #expect(PointerLayout(left) == nil)
+    #expect(PointerLayout(left)?.matches([0]) == true)
+    #expect(PointerLayout(left)?.rect(scanout: 0) == CGRect(x: 0, y: 150, width: 1440, height: 900))
     #expect(PointerLayout(left + left) == nil)
+    #expect(PointerLayout(left)?.fraction(scanout: 0, x: 1, y: 0.5) == CGPoint(x: 1, y: 0.5))
     #expect(PointerLayout(left + right.dropLast()) == nil)
     #expect(PointerLayout(left + ["1", "1440", "0", "0", "1200"]) == nil)
 }

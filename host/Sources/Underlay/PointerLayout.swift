@@ -8,7 +8,7 @@ struct PointerLayout {
 
     /// Repeated scanout, x, y, width, height fields; empty clears the layout.
     init?(_ fields: [String]) {
-        guard fields.count >= 10, fields.count % 5 == 0 else { return nil }
+        guard fields.count >= 5, fields.count % 5 == 0 else { return nil }
         var outputs = [Int: CGRect]()
         var bounds = CGRect.null
         for i in stride(from: 0, to: fields.count, by: 5) {
@@ -27,6 +27,9 @@ struct PointerLayout {
         outputs.count == scanouts.count && scanouts.allSatisfy { outputs[$0] != nil }
     }
 
+    /// One output's logical rectangle.
+    func rect(scanout: Int) -> CGRect? { outputs[scanout] }
+
     /// The output containing a logical point, with its local fraction.
     func locate(_ point: CGPoint) -> (scanout: Int, x: CGFloat, y: CGFloat)? {
         for (scanout, rect) in outputs where rect.contains(point) {
@@ -38,9 +41,10 @@ struct PointerLayout {
     /// The fraction on one output becomes the fraction of the entire desktop.
     func fraction(scanout: Int, x: CGFloat, y: CGFloat) -> CGPoint? {
         guard let rect = outputs[scanout] else { return nil }
-        // The far edge belongs to the next output, not to this one.
-        let x = rect.minX + min(x * rect.width, rect.width - 1)
-        let y = rect.minY + min(y * rect.height, rect.height - 1)
+        // With neighbours, the far edge belongs to the next output.
+        let inset: CGFloat = outputs.count > 1 ? 1 : 0
+        let x = rect.minX + min(x * rect.width, rect.width - inset)
+        let y = rect.minY + min(y * rect.height, rect.height - inset)
         return CGPoint(x: (x - bounds.minX) / bounds.width, y: (y - bounds.minY) / bounds.height)
     }
 }
