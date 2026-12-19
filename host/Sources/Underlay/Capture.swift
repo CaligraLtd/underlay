@@ -363,10 +363,11 @@ final class CursorOverlay {
     private let lock = NSLock()
     private var image: (image: CGImage, hot: CGPoint)?
     /// Top left of the cursor image, in the scanout's pixels.
-    private(set) var position: CGPoint?
+    private var position: CGPoint?
+    private var hot = CGPoint.zero
     private var scanout = CGSize.zero
     private var shown = false
-    private(set) var moved = Date.distantPast
+    private var moved = Date.distantPast
 
     init() {
         layer.anchorPoint = .zero
@@ -376,25 +377,31 @@ final class CursorOverlay {
     }
 
     func set(scanoutSize: CGSize) { locked { scanout = scanoutSize } }
-    func set(image: (image: CGImage, hot: CGPoint)?) { locked { self.image = image } }
+    func set(image: (image: CGImage, hot: CGPoint)?) {
+        locked {
+            self.image = image
+            if let image { hot = image.hot }
+        }
+    }
+    func clear() { locked { image = nil; position = nil; hot = .zero } }
     func move(x: Int32, y: Int32, at time: Date = Date()) { locked { position = CGPoint(x: Int(x), y: Int(y)); moved = time } }
     func show(_ on: Bool) { locked { shown = on } }
     /// The view changed size: place the cursor again.
     func relayout() { locked {} }
 
-    /// The latest cursor position in view coordinates (origin bottom left).
-    /// Even a hidden cursor has a position: focus handoff must not leave the
-    /// Mac's pointer parked merely because Linux hid its cursor image.
-    func pointerPoint() -> CGPoint? { point(requireImage: false) }
+    /// The hotspot in view coordinates. A cursor image may overlap the
+    /// neighbouring scanout, so its hotspot can lie outside this one.
+    func pointerSample() -> (point: CGPoint, moved: Date)? {
+        lock.lock(); defer { lock.unlock() }
+        guard let position, let map = mapping() else { return nil }
+        return (map(CGPoint(x: position.x + hot.x, y: position.y + hot.y)), moved)
+    }
 
     /// Where the visible cursor's hot spot is, in view coordinates.
-    func hotSpot() -> CGPoint? { point(requireImage: true) }
-
-    private func point(requireImage: Bool) -> CGPoint? {
+    func hotSpot() -> CGPoint? {
         lock.lock(); defer { lock.unlock() }
-        guard let position, let map = mapping(), !requireImage || image != nil else { return nil }
-        let hot = image?.hot ?? .zero
-        return map(CGPoint(x: position.x + hot.x, y: position.y + hot.y))
+        guard let position, let image, let map = mapping() else { return nil }
+        return map(CGPoint(x: position.x + image.hot.x, y: position.y + image.hot.y))
     }
 
     private func locked(_ f: () -> Void) {

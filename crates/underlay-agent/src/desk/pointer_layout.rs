@@ -1,5 +1,5 @@
-//! KWin applies absolute pointer events across its whole logical desktop.
-//! Report that layout to the Mac for placement at a fullscreen handoff.
+//! Report the Wayland desktop's logical output rectangles to the Mac.
+//! Absolute mouse input on Plasma, GNOME and Hyprland spans this layout.
 
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -81,10 +81,6 @@ fn watch_once(last: &mut String) -> Result<()> {
     let conn = Connection::connect_to_env()?;
     let (globals, mut queue) = registry_queue_init::<State>(&conn)?;
     let all = globals.contents().clone_list();
-    // Do not assume other compositors interpret the absolute devices like KWin.
-    if !all.iter().any(|g| g.interface == "kde_output_management_v2") {
-        return Ok(());
-    }
     let qh = queue.handle();
     // v2 supplies the connector name and its own done event.
     let Ok(manager) = globals.bind(&qh, 2..=2, ()) else {

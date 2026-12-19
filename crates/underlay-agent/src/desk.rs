@@ -23,10 +23,11 @@
 //! app: `notice` (application, summary, body) and `media-cmd` (play, pause,
 //! playpause, next, previous, stop) go up; `media` (state, title, artist,
 //! album, length and position in microseconds, the Mac application's name)
-//! and `focus` (yes, no) come down. On Plasma the helper also reports
+//! and `focus` (yes, no) come down. On Wayland the helper also reports
 //! `pointer-layout-v1`, a snapshot of the active logical output rectangles.
 
 mod pointer_layout;
+mod pointer_position;
 
 use crate::sessions::Login;
 use std::collections::HashMap;
@@ -56,8 +57,9 @@ struct Inner {
     started: Option<Instant>,
     /// The latest of each topic from the Mac, for helpers that start later.
     latest: HashMap<String, Bridge>,
-    /// The active helper's layout, replayed after `ready` on reconnect.
+    /// The active helper's layout and pointer position, replayed on reconnect.
     pointer_layout: Option<Bridge>,
+    pointer_position: Option<Bridge>,
     host: Option<File>,
 }
 
@@ -82,6 +84,9 @@ impl Inner {
         self.helper = None;
         if self.pointer_layout.take().is_some() {
             self.to_host(Bridge::new(pointer_layout::TOPIC, ""));
+        }
+        if self.pointer_position.take().is_some() {
+            self.to_host(Bridge::new(pointer_position::TOPIC, ""));
         }
     }
 
@@ -127,6 +132,9 @@ impl Desks {
             inner.to_host(Bridge::new("ready", Vec::new()));
             if let Some(layout) = inner.pointer_layout.clone() {
                 inner.to_host(layout);
+            }
+            if let Some(position) = inner.pointer_position.clone() {
+                inner.to_host(position);
             }
             drop(inner);
             self.to_host(Bridge::new("mesa", crate::mesa::version()));
@@ -181,6 +189,9 @@ impl Desks {
         }
         if b.topic == pointer_layout::TOPIC {
             inner.pointer_layout = (!b.data.is_empty()).then(|| b.clone());
+        }
+        if b.topic == pointer_position::TOPIC {
+            inner.pointer_position = (!b.data.is_empty()).then(|| b.clone());
         }
         inner.to_host(b);
     }
@@ -268,7 +279,10 @@ impl Desks {
                             buf.drain(..len);
                             // Only what a session may say to the Mac.
                             if let Msg::Bridge(b) = m
-                                && matches!(b.topic.as_str(), "notice" | "media-cmd" | pointer_layout::TOPIC)
+                                && matches!(
+                                    b.topic.as_str(),
+                                    "notice" | "media-cmd" | pointer_layout::TOPIC | pointer_position::TOPIC
+                                )
                             {
                                 me.forward(pid, b);
                             }
@@ -672,6 +686,7 @@ fn player() -> zbus::Result<()> {
 pub fn main() -> ! {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         std::thread::spawn(pointer_layout::watch);
+        std::thread::spawn(pointer_position::watch);
     }
     std::thread::spawn(|| {
         if let Err(e) = notices() {

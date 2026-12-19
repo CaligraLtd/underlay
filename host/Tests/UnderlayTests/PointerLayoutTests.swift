@@ -13,6 +13,12 @@ private let right = ["1", "1440", "0", "960", "1200"]
     let edge = try #require(layout.fraction(scanout: 0, x: 1, y: 0.5))
     #expect(edge.x < 0.6)
     #expect(layout.fraction(scanout: 2, x: 0.5, y: 0.5) == nil)
+    let center = try #require(layout.locate(CGPoint(x: 720, y: 600)))
+    #expect(center.scanout == 0 && center.x == 0.5 && center.y == 0.5)
+    let next = try #require(layout.locate(CGPoint(x: 1920, y: 300)))
+    #expect(next.scanout == 1 && next.x == 0.5 && next.y == 0.25)
+    #expect(layout.locate(CGPoint(x: 1440, y: 600))?.scanout == 1)
+    #expect(layout.locate(CGPoint(x: 2400, y: 600)) == nil)
 }
 
 @Test func pointerLayoutRejectsIncompleteOrInvalidSnapshots() {
@@ -21,7 +27,19 @@ private let right = ["1", "1440", "0", "960", "1200"]
     #expect(PointerLayout(left + left) == nil)
     #expect(PointerLayout(left + right.dropLast()) == nil)
     #expect(PointerLayout(left + ["1", "1440", "0", "0", "1200"]) == nil)
-    #expect(PointerLayout(left + ["1", "-960", "0", "960", "1200"]) == nil)
+}
+
+@Test func pointerLayoutNormalizesNegativeOriginsAndMatchesCurrentScanouts() throws {
+    let layout = try #require(PointerLayout(["1", "-960", "-1200", "960", "1200", "2", "0", "-1050", "1440", "900"]))
+    #expect(layout.matches([2, 1]))
+    #expect(!layout.matches([0, 1]))
+    #expect(!layout.matches([1]))
+    #expect(layout.fraction(scanout: 1, x: 0.5, y: 0.25) == CGPoint(x: 0.2, y: 0.25))
+    #expect(layout.fraction(scanout: 2, x: 0.5, y: 0.5) == CGPoint(x: 0.7, y: 0.5))
+    let one = try #require(layout.locate(CGPoint(x: -480, y: -600)))
+    #expect(one.scanout == 1 && one.x == 0.5 && one.y == 0.5)
+    let two = try #require(layout.locate(CGPoint(x: 720, y: -600)))
+    #expect(two.scanout == 2 && two.x == 0.5 && two.y == 0.5)
 }
 
 @Test @MainActor func pointerHandoffOnlyUsesDesktopCoordinatesWhenSupplied() throws {

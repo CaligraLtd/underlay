@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// KWin's active outputs in logical coordinates, with y down from the top
+/// Wayland's active outputs in logical coordinates, with y down from the top
 /// of the desktop. Each output is named Virtual-(scanout + 1) in Linux.
 struct PointerLayout {
     private let outputs: [Int: CGRect]
@@ -19,10 +19,20 @@ struct PointerLayout {
             outputs[scanout] = rect
             bounds = bounds.union(rect)
         }
-        // KWin scales absolute input by the desktop size from (0, 0).
-        guard bounds.minX == 0, bounds.minY == 0 else { return nil }
         self.outputs = outputs
         self.bounds = bounds
+    }
+
+    func matches(_ scanouts: some Collection<Int>) -> Bool {
+        outputs.count == scanouts.count && scanouts.allSatisfy { outputs[$0] != nil }
+    }
+
+    /// The output containing a logical point, with its local fraction.
+    func locate(_ point: CGPoint) -> (scanout: Int, x: CGFloat, y: CGFloat)? {
+        for (scanout, rect) in outputs where rect.contains(point) {
+            return (scanout, (point.x - rect.minX) / rect.width, (point.y - rect.minY) / rect.height)
+        }
+        return nil
     }
 
     /// The fraction on one output becomes the fraction of the entire desktop.
@@ -31,6 +41,6 @@ struct PointerLayout {
         // The far edge belongs to the next output, not to this one.
         let x = rect.minX + min(x * rect.width, rect.width - 1)
         let y = rect.minY + min(y * rect.height, rect.height - 1)
-        return CGPoint(x: x / bounds.width, y: y / bounds.height)
+        return CGPoint(x: (x - bounds.minX) / bounds.width, y: (y - bounds.minY) / bounds.height)
     }
 }

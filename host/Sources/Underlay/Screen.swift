@@ -57,15 +57,15 @@ final class ScreenView: NSView {
 
     /// Motion while the guest has the pointer, as the event gives it.
     var onCapturedMotion: ((CGFloat, CGFloat, Bool) -> Void)?
-    /// The Mac's pointer came onto the view, at this point of it.
-    var onEntered: ((NSPoint) -> Void)?
+    /// The Mac's pointer came onto the view.
+    var onEntered: (() -> Void)?
 
     // Told also while another app is active (the tracking area below):
     // with a display of macOS's beside this one, the pointer coming over
     // is what makes the app active.
     override func mouseEntered(with e: NSEvent) {
         guard !capture.suspended else { return }
-        onEntered?(convert(e.locationInWindow, from: nil))
+        onEntered?()
     }
 
     override var acceptsFirstResponder: Bool { true }
