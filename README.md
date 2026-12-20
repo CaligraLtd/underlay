@@ -14,11 +14,10 @@ GPU at the panel's refresh rate. macOS keeps running underneath and
 provides the drivers, the GPU and power management, and it is one
 keystroke away.
 
-Before creating or importing a machine, grant Underlay **Accessibility**,
-**Microphone** and **Camera** access in macOS. Camera sharing stays off
-until you enable it for a machine. If you revoke a permission,
-existing machines remain available. Restore access in **Settings → Permissions**
-before creating another machine.
+You can create or import a machine without granting macOS permissions.
+Enable **Accessibility** for system shortcuts and **Microphone** or **Camera**
+as needed in **Settings → Permissions**. Camera sharing stays off until
+you enable it for a machine.
 
 On first run, hold **Control–Option–Command** and press **H**. Release
 the keys to continue. This shortcut switches between Linux and macOS.

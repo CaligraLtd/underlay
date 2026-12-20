@@ -132,11 +132,6 @@ final class LibraryModel: ObservableObject {
         if missingAccess != missing { missingAccess = missing }
     }
 
-    private func canCreate() -> Bool {
-        refreshAccess()
-        return true
-    }
-
     @Published var machines: [Machine] = []
     /// The machine being dragged to a new place in the list.
     @Published var dragging: String?
@@ -431,7 +426,8 @@ final class LibraryModel: ObservableObject {
     func new(_ distro: Distro? = nil, image: URL? = nil) {
         guard provisioning != .configuration else { return }
         settingsMenuOpen = false
-        guard setup == nil, canCreate() else { return }
+        guard setup == nil else { return }
+        refreshAccess()
         // Browsing distributions must leave a running machine alone. Only
         // hand off the chosen source, before collecting any credentials.
         guard distro != nil || image != nil else {
@@ -469,7 +465,8 @@ final class LibraryModel: ObservableObject {
     }
 
     func create(encryption: DiskCreation? = nil, resources: (cpus: Int, memoryMiB: Int)? = nil) {
-        guard practice == nil, provisioning != .distribution, setup == nil, guest == nil, draft.problem == nil, draft.acceptsDiskKey(encryption), canCreate() else { return }
+        guard practice == nil, provisioning != .distribution, setup == nil, guest == nil, draft.problem == nil, draft.acceptsDiskKey(encryption) else { return }
+        refreshAccess()
         let d = draft
         diskCreation = d.image == nil ? encryption : nil
         let m = Machines.create(name: d.image == nil ? d.distro.short : "Linux")
@@ -615,7 +612,8 @@ final class LibraryModel: ObservableObject {
     }
 
     func duplicate() {
-        guard let m = chosen, canCreate() else { return }
+        guard let m = chosen else { return }
+        refreshAccess()
         do { _ = try Machines.duplicate(m.id) } catch { Ask.failed("Couldn’t duplicate \(m.name)", error) }
         reload()
     }

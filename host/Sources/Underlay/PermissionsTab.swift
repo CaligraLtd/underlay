@@ -27,7 +27,6 @@ struct RequiredAccess: Equatable {
 private struct AccessAction: View {
     let item: Permissions.Privacy
     let status: AVAuthorizationStatus
-    var manage = true
     let refresh: () -> Void
     @State private var waiting = false
     @State private var askedForKeys = false
@@ -36,7 +35,7 @@ private struct AccessAction: View {
         switch status {
         case .authorized:
             Text("Allowed").foregroundStyle(.secondary)
-            if manage { Button("Manage…") { Permissions.openPrivacySettings(item) } }
+            Button("Manage…") { Permissions.openPrivacySettings(item) }
         case .restricted:
             Text("Restricted by macOS").foregroundStyle(.secondary)
         case .notDetermined where !askedForKeys:
@@ -70,41 +69,6 @@ extension Permissions.Privacy {
         case .microphone: "Let Linux apps use the Mac’s microphone."
         case .camera: "Camera access stays off until you enable it in Sharing."
         }
-    }
-}
-
-struct AccessSetup: View {
-    @ObservedObject var model: LibraryModel
-    let access: RequiredAccess
-
-    var body: some View {
-        VStack(spacing: 18) {
-            Mark(size: 62)
-            Text("Set up macOS access").accessibilityAddTraits(.isHeader)
-                .font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.text)
-            Text("Allow these permissions if you want system shortcuts, microphone and camera sharing.")
-                .font(.system(size: 14)).foregroundStyle(Theme.text2)
-            Card {
-                ForEach(Permissions.Privacy.allCases, id: \.self) { item in
-                    CardRow(title: item.rawValue, note: item.detail, first: item == .accessibility) {
-                        AccessAction(item: item, status: access.status(item), manage: false) {
-                            model.refreshAccess()
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
-            }
-            if access.camera == .restricted || access.microphone == .restricted {
-                Note("Contact your Mac administrator to remove the restriction.")
-            }
-            if model.asking {
-                Button("Cancel Setup") { model.cancelNew() }
-                    .ubutton(.secondary).keyboardShortcut(.cancelAction)
-            }
-        }
-        .frame(width: 586)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.ink)
     }
 }
 

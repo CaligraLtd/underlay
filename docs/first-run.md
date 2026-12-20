@@ -9,8 +9,8 @@ preserves the machine.
 
 | Stage | Owner | Evidence and recovery |
 | --- | --- | --- |
-| macOS access | `AccessSetup`, `LibraryModel` | Require Accessibility, Microphone and Camera before provisioning. Review Permissions opens the recovery controls for existing machines. |
-| Practice switching | `ShortcutPractice`, `LibraryModel` | On first run with an empty library, practice ⌃⌥⌘H after granting access. Release the modifiers to continue automatically. Completion is saved per macOS user. Existing libraries can replay the exercise in Settings → Shortcuts. |
+| macOS access | `PermissionsTab`, `LibraryModel` | Missing grants are warnings. Use Review Permissions to enable the corresponding features. |
+| Practice switching | `ShortcutPractice`, `LibraryModel` | On first run with an empty library, practice ⌃⌥⌘H. Release the modifiers to continue automatically. Completion is saved per macOS user. Existing libraries can replay the exercise in Settings → Shortcuts. |
 | Choose Linux | `Onboarding.swift`, `LibraryModel.Draft` | First run and New Machine use one picker. The distribution determines available desktops. An import keeps its accounts. |
 | Prepare disk | `Bundled.prepareDisk`, `ImageBuild` | The builder reports progress. Disk errors offer the build log and a retry. Cancellation waits for the worker before discarding the new machine. |
 | Terminal command (optional) | `SetupPage`, `TerminalCommand` | During setup of the first machine, offer to link `underlay` in `/usr/local/bin` if the path is free. Linux setup continues independently. Cancelling the Mac authorization leaves the command available in Settings → General. |
@@ -98,7 +98,7 @@ the user's machines.
 Also verify the following on the release build.
 
 - Deny each grant separately, then restore it in System Settings. Revoke
-  one during setup. Confirm the form survives, provisioning stays blocked
+  one during setup. Confirm the form survives, provisioning can continue
   and existing machines remain accessible. Check that the camera stays
   off until you enable sharing for that machine.
 - Try the switch shortcut with a missing modifier, then with all three.

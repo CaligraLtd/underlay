@@ -597,10 +597,9 @@ base saves the image download. Installing desktop packages still needs a network
 
 ### First-run window
 
-The library checks macOS Accessibility, microphone and camera access
-before creating, importing or duplicating a machine. Each grant requires
-a user action. Revocation leaves existing disks accessible and blocks
-new provisioning. The app checks again before writing the disk.
+The library warns about missing macOS Accessibility, microphone and camera
+access without blocking creation, import or duplication. Each grant requires
+a user action.
 Camera sharing is off by default. Each machine has a separate switch in Sharing.
 
 The user selects a distribution, desktop or console, account, login mode
