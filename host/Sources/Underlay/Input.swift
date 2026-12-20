@@ -91,8 +91,8 @@ enum Evdev {
 struct WheelSteps {
     private var remainder = (x: 0.0, y: 0.0)
 
-    mutating func events(_ e: NSEvent) -> [Proto.Event] {
-        let direction = e.isDirectionInvertedFromDevice ? -1.0 : 1.0
+    mutating func events(_ e: NSEvent, natural: Bool = false) -> [Proto.Event] {
+        let direction = e.isDirectionInvertedFromDevice != natural ? -1.0 : 1.0
         return events(x: e.scrollingDeltaX * direction, y: e.scrollingDeltaY * direction,
                       precise: e.hasPreciseScrollingDeltas)
     }

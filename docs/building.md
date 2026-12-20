@@ -314,13 +314,13 @@ it, then exercises suspend from Linux itself.
 
 ### User defaults
 
-Settings that have no control in the app can be changed with
-`defaults write <bundle id> KEY -bool NO`:
+Pointer settings are in **Settings → General**. These defaults can also be
+changed with `defaults write <bundle id> KEY -bool YES` or `NO`:
 
 | Key | Effect |
 |---|---|
-| `clipboard` | Disables clipboard sharing in both directions |
-| `followTimeZone` | The guest keeps its own time zone |
+| `clipboard` | Disabled: no clipboard sharing in either direction |
+| `followTimeZone` | Disabled: the guest keeps its own time zone |
 | `naturalTrackpad` | Enabled: trackpad content follows the fingers |
 | `naturalMouse` | Enabled: mouse wheel content follows the wheel |
 | `macStylePointers` | Enabled: macOS acceleration and momentum scrolling (Behave like the Mac) |

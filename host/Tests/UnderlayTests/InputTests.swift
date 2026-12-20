@@ -2,6 +2,12 @@ import AppKit
 import Testing
 @testable import Underlay
 
+extension PointerCapture {
+    convenience init(trackpad: TrackpadInput?, mouse: MouseInput) {
+        self.init(trackpad: trackpad, mouse: mouse, mouseMac: MouseInput { _ in Issue.record("Unexpected Mac input") })
+    }
+}
+
 private func contact(_ id: Int, _ x: Double) -> Contact {
     Contact(id: id, x: x, y: 0.5, major: 10, minor: 6)
 }
@@ -34,18 +40,22 @@ private func contact(_ id: Int, _ x: Double) -> Contact {
     #expect(pad.raw && pad.active)
 }
 
-@Test @MainActor func inputRelativeMotionSurvivesSilentTouchFeeds() {
+@Test @MainActor func inputRelativeMotionSurvivesSilentTouchFeeds() throws {
     var time = 0.0
     var events = [Proto.Event]()
     let pad = TrackpadInput(size: (14000, 8000), now: { time }) { _ in }
-    let capture = PointerCapture(trackpad: pad, mouse: MouseInput { events += $0 }, mouseMac: MouseInput { _ in })
+    let capture = PointerCapture(trackpad: pad, mouse: MouseInput { events += $0 })
     pad.enable(true)
     pad.updateRaw([contact(1, 0.4), contact(2, 0.6)])
     capture.moved(dx: 4, dy: 0)
     #expect(events.isEmpty)
     // No lift arrived. A single mouse delta must be enough to recover.
     time = 0.5
-    capture.moved(dx: 5, dy: -2)
+    let move = try #require(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: .zero, mouseButton: .left))
+    move.setIntegerValueField(.mouseEventSubtype, value: Int64(NSEvent.EventSubtype.touch.rawValue))
+    move.setIntegerValueField(.mouseEventDeltaX, value: 5)
+    move.setIntegerValueField(.mouseEventDeltaY, value: -2)
+    capture.moved(try #require(NSEvent(cgEvent: move)))
     #expect(!pad.active && !pad.raw)
     #expect(events.filter { $0.type == Evdev.rel }.map(\.value) == [5, -2])
     events = []
@@ -67,6 +77,14 @@ private func contact(_ id: Int, _ x: Double) -> Contact {
     capture.moved(dx: 1, dy: 0)
     capture.moved(dx: 1, dy: 0)
     #expect(events.filter { $0.type == Evdev.rel }.map(\.value) == [1])
+}
+
+@Test @MainActor func discreteWheelDoesNotInheritTrackpadDirection() throws {
+    let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
+                                     wheel1: 1, wheel2: 0, wheel3: 0))
+    let event = try #require(NSEvent(cgEvent: wheel))
+    #expect(!PointerCapture.trackpadScroll(event, touching: 0, touched: Date()))
+    #expect(!PointerCapture.trackpadScroll(event, touching: 1, touched: Date()))
 }
 
 @Test @MainActor func inputMacStyleMotionUsesItsOwnMouse() {

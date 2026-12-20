@@ -343,25 +343,19 @@ final class MouseInput {
     }
 
     func scroll(_ e: NSEvent, raw: Bool, natural: Bool) {
-        let d = raw ? rawScroll(e) : (e.scrollingDeltaX, e.scrollingDeltaY)
-        var direction = 1.0
-        if !raw {
-            if e.isDirectionInvertedFromDevice { direction *= -1 }
-            if natural { direction *= -1 }
+        let events: [Proto.Event]
+        if raw, let delta = rawScroll(e) {
+            events = wheel.events(x: delta.x, y: delta.y, precise: e.hasPreciseScrollingDeltas)
+        } else {
+            events = wheel.events(e, natural: !raw && natural)
         }
-        let events = wheel.events(x: d.0 * direction, y: d.1 * direction,
-                                  precise: e.hasPreciseScrollingDeltas)
         if !events.isEmpty { send(events + [Evdev.report]) }
     }
 
-    private func rawScroll(_ e: NSEvent) -> (Double, Double) {
-        guard let g = e.cgEvent else { return (e.scrollingDeltaX, e.scrollingDeltaY) }
-        let x = g.getIntegerValueField(CGEventField(rawValue: 177)!)
-        let y = g.getIntegerValueField(CGEventField(rawValue: 178)!)
-        if x == 0 && y == 0 && (e.scrollingDeltaX != 0 || e.scrollingDeltaY != 0) {
-            return (e.scrollingDeltaX, e.scrollingDeltaY)
-        }
-        return (Double(x), Double(y))
+    private func rawScroll(_ e: NSEvent) -> CGPoint? {
+        guard let g = e.cgEvent, let fx = CGEventField(rawValue: 177), let fy = CGEventField(rawValue: 178) else { return nil }
+        let x = g.getIntegerValueField(fx), y = g.getIntegerValueField(fy)
+        return x == 0 && y == 0 ? nil : CGPoint(x: Double(x), y: Double(y))
     }
 
     func releaseAll() {
@@ -467,7 +461,10 @@ final class PointerCapture {
     private(set) var on = false
     var macStyle = false {
         didSet {
-            guard macStyle != oldValue, on else { return }
+            guard macStyle != oldValue else { return }
+            touching = 0
+            touched = .distantPast
+            guard on else { return }
             trackpad?.enable(!macStyle)
             mouse.releaseAll()
             mouseMac.releaseAll()
@@ -509,6 +506,8 @@ final class PointerCapture {
     func end(at point: CGPoint?) {
         guard on else { return }
         on = false
+        touching = 0
+        touched = .distantPast
         // Return the system cursor before waiting for a raw input lock
         // or writing any release events to an unresponsive guest.
         if let point { CGWarpMouseCursorPosition(point) }
@@ -521,7 +520,6 @@ final class PointerCapture {
     }
 
     func moved(_ e: NSEvent) {
-        if !macStyle, trackpad != nil, e.subtype == .touch { return }
         let (dx, dy) = macStyle ? (e.deltaX, e.deltaY) : unaccelerated(e)
         moved(dx: dx, dy: dy)
     }
@@ -564,10 +562,16 @@ final class PointerCapture {
         }
     }
 
+    static func trackpadScroll(_ e: NSEvent, touching: Int, touched: Date) -> Bool {
+        e.hasPreciseScrollingDeltas && (e.subtype == .touch || touching > 0
+            || (!e.momentumPhase.isEmpty && Date().timeIntervalSince(touched) < 3))
+    }
+
     func scroll(_ e: NSEvent) {
-        if !macStyle, let trackpad, trackpad.representsMotion()
-            || (!e.momentumPhase.isEmpty && trackpad.lifted(within: 3)) { return }
-        let fromPad = e.subtype == .touch || touching > 0 || Date().timeIntervalSince(touched) < 3
+        let momentum = !e.momentumPhase.isEmpty
+        if !macStyle, e.hasPreciseScrollingDeltas, let trackpad,
+           trackpad.representsMotion() || (momentum && trackpad.lifted(within: 3)) { return }
+        let fromPad = Self.trackpadScroll(e, touching: touching, touched: touched)
         let natural = fromPad ? naturalTrackpad : naturalMouse
         (macStyle ? mouseMac : mouse).scroll(e, raw: !macStyle, natural: natural)
     }
