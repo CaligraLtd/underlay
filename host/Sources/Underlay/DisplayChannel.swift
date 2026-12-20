@@ -14,12 +14,15 @@ import UniformTypeIdentifiers
 /// Preserve the original move time so restoring an idle output does not
 /// take pointer ownership away from another display.
 struct ScanoutCursor {
-    var shape: (image: CGImage, hot: CGPoint)?
+    var shape: (image: CGImage, hot: CGPoint)? {
+        didSet { if shape == nil, let oldValue { hiddenHot = oldValue.hot } }
+    }
+    var hiddenHot = CGPoint.zero
     var position: (x: Int32, y: Int32, moved: Date)?
 
     func restore(on overlay: CursorOverlay) {
         if let position { overlay.move(x: position.x, y: position.y, at: position.moved) }
-        overlay.set(image: shape)
+        overlay.set(image: shape, hiddenHot: hiddenHot)
     }
 }
 

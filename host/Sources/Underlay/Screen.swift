@@ -9,6 +9,7 @@ final class ScreenView: NSView {
     /// requested rate across ordering out, reattachment and sleep.
     private(set) var preferredRate: CAFrameRateRange = .default
     var onRateChange: (() -> Void)?
+    var pointerLayout: (() -> PointerLayout?)?
 
     func setRefreshRate(_ hz: Int) {
         guard hz > 0, Float(hz) != preferredRate.preferred else { return }
@@ -146,7 +147,7 @@ final class ScreenView: NSView {
             capture.moved(e)
             onCapturedMotion?(e.deltaX, e.deltaY, capture.dragging(e.type, buttons: NSEvent.pressedMouseButtons))
         } else {
-            input.move(to: convert(e.locationInWindow, from: nil), in: tiles.rect(in: bounds))
+            input.move(to: convert(e.locationInWindow, from: nil), in: tiles.rect(in: bounds), layout: pointerLayout?())
         }
     }
 

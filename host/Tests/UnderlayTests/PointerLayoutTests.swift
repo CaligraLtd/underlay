@@ -60,6 +60,21 @@ private let right = ["1", "1440", "0", "960", "1200"]
     #expect(events.filter { $0.type == Evdev.abs }.map(\.value) == [16384, 8192])
 }
 
+@Test @MainActor func windowedMotionUsesTheCurrentLayout() throws {
+    var events: [Proto.Event] = []
+    let input = InputTranslator(scanout: 1) { _, batch in events = batch }
+    let capture = PointerCapture(trackpad: nil, mouse: MouseInput { _ in })
+    let view = ScreenView(frame: CGRect(x: 0, y: 0, width: 100, height: 100), input: input, capture: capture)
+    let move = try #require(NSEvent.mouseEvent(with: .mouseMoved, location: CGPoint(x: 50, y: 75),
+        modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
+    view.pointerLayout = { PointerLayout(left + right) }
+    view.mouseMoved(with: move)
+    #expect(events.filter { $0.type == Evdev.abs }.map(\.value) == [26214, 8192])
+    view.pointerLayout = nil
+    view.mouseMoved(with: move)
+    #expect(events.filter { $0.type == Evdev.abs }.map(\.value) == [16384, 8192])
+}
+
 @Test @MainActor func repeatedHandoffForcesAnAxisChangeWithoutAnotherReport() {
     var events: [Proto.Event] = []
     let input = InputTranslator(scanout: 0) { _, batch in events = batch }

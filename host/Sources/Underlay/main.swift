@@ -949,6 +949,11 @@ final class App: NSObject, NSApplicationDelegate {
         return windows[slot]
     }
 
+    private var pointerLayout: PointerLayout? {
+        guard let layout = Bridge.pointerLayout, layout.matches(windows.keys) else { return nil }
+        return layout
+    }
+
     func takePointer() {
         // Not while the settings show: the pointer is macOS's then, whatever
         // else (a change of screens, the menu bar coming back) asks.
@@ -959,8 +964,8 @@ final class App: NSObject, NSApplicationDelegate {
         capture.begin(park: globalPoint(Screens.cursorParkingPoint(in: screen.frame)))
         guard capture.on else { return }
         // Capture may park the Mac cursor. Seed Linux from its position before that warp.
-        let layout = Bridge.pointerLayout
-        if let target, layout?.matches(windows.keys) ?? (windows.count == 1) {
+        let layout = pointerLayout
+        if let target, layout != nil || (Bridge.pointerLayout == nil && windows.count == 1) {
             let view = target.view
             view.input.move(to: view.convert(target.convertPoint(fromScreen: pointer), from: nil),
                             in: view.tiles.rect(in: view.bounds), layout: layout, reassert: true)
@@ -980,7 +985,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// Some compositors (Hyprland) do not report the cursor hotspot, so use
     /// their Wayland pointer position when it agrees with the current layout.
     private func layoutPointer() -> (window: ScreenWindow, point: CGPoint)? {
-        guard let layout = Bridge.pointerLayout, layout.matches(windows.keys),
+        guard let layout = pointerLayout,
               let p = Bridge.pointerPosition, let at = layout.locate(p),
               let w = windows[at.scanout] else { return nil }
         let picture = w.view.tiles.rect(in: w.view.bounds)
@@ -998,7 +1003,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// Guest logical pixels per Mac point on the output under the guest pointer.
     private func pointerMotionScale() -> CGSize {
-        guard let layout = Bridge.pointerLayout, layout.matches(windows.keys),
+        guard let layout = pointerLayout,
               let sample = guestPointer(),
               let slot = windows.first(where: { $0.value === sample.window })?.key,
               let rect = layout.rect(scanout: slot) else { return CGSize(width: 1, height: 1) }
@@ -1075,6 +1080,7 @@ final class App: NSObject, NSApplicationDelegate {
                 self?.performGuestAction(action)
             }
         }
+        win.view.pointerLayout = { [weak self] in self?.pointerLayout }
         win.view.onCapturedMotion = { [weak self] dx, dy, dragging in
             self?.pointerMoved(dx: dx, dy: dy, dragging: dragging)
         }

@@ -377,10 +377,10 @@ final class CursorOverlay {
     }
 
     func set(scanoutSize: CGSize) { locked { scanout = scanoutSize } }
-    func set(image: (image: CGImage, hot: CGPoint)?) {
+    func set(image: (image: CGImage, hot: CGPoint)?, hiddenHot: CGPoint? = nil) {
         locked {
             self.image = image
-            if let image { hot = image.hot }
+            if let point = image?.hot ?? hiddenHot { hot = point }
         }
     }
     func clear() { locked { image = nil; position = nil; hot = .zero } }

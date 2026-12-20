@@ -8,7 +8,7 @@ import Testing
                                        bytesPerRow: 64, space: CGColorSpaceCreateDeviceRGB(),
                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
     let when = Date(timeIntervalSince1970: 123)
-    let saved = ScanoutCursor(shape: (image, CGPoint(x: 4, y: 6)), position: (36, 14, when))
+    var saved = ScanoutCursor(shape: (image, CGPoint(x: 4, y: 6)), position: (36, 14, when))
     let container = CALayer()
     container.bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
     let overlay = CursorOverlay()
@@ -17,7 +17,10 @@ import Testing
     saved.restore(on: overlay)
     #expect(overlay.hotSpot() == CGPoint(x: 20, y: 90))
     #expect(overlay.pointerSample()?.point == CGPoint(x: 20, y: 90))
-    overlay.set(image: nil)
+    saved.shape = nil
+    saved.shape = nil
+    overlay.clear()
+    saved.restore(on: overlay)
     #expect(overlay.hotSpot() == nil)
     #expect(overlay.pointerSample()?.point == CGPoint(x: 20, y: 90))
     #expect(overlay.pointerSample()?.moved == when)
