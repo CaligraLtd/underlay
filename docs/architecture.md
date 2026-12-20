@@ -276,8 +276,10 @@ mouse.
 With *Behave like the Mac*, the trackpad's touches and the mouse's motion
 come from macOS as pointer events, already accelerated, on "Underlay
 Mouse Follows the Mac"; the guest's own devices are not used, and the
-agent gives that mouse libinput's flat profile in each desktop so the
-guest does not accelerate it a second time. The absolute pointer devices
+agent requests a flat profile so the guest does not accelerate it a
+second time. GNOME has only global mouse controls. The agent saves the
+previous speed and profile and restores them when Mac mode is turned
+off, unless the user has changed them since. The absolute pointer devices
 are named "Underlay Trackpad Follows the Mac".
 
 The Mac's own cursor is hidden and detached from the mouse while the app
