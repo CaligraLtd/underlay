@@ -42,6 +42,7 @@ enum Snapshots {
                 model.snapshots = []
                 model.stage([], selected: nil)
                 model.preferences.setAccess(RequiredAccess(keys: true, microphone: .authorized, camera: .authorized))
+                Updater.shared.stageForPreview(enabled: false)
                 set()
                 if model.setup == nil { model.previews["fedora"] = frame }
                 library.window.orderBack(nil)
@@ -193,6 +194,18 @@ enum Snapshots {
                 model.settingsTab = tab
             })
         }
+        steps.append(shot("settings-updates") {
+            Updater.shared.stageForPreview(enabled: true, canCheck: true, pendingVersion: nil)
+            model.stage(all, selected: "fedora", guest: "fedora", run: .running)
+            model.pane = .settings
+            model.settingsTab = .general
+        })
+        steps.append(shot("settings-updates-pending") {
+            Updater.shared.stageForPreview(enabled: true, canCheck: true, pendingVersion: "0.3.0")
+            model.stage(all, selected: "fedora", guest: "fedora", run: .running)
+            model.pane = .settings
+            model.settingsTab = .general
+        })
         steps.append(shot("small-retry") {
             library.window.setContentSize(NSSize(width: 870, height: 550))
             var setup = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)

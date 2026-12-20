@@ -189,6 +189,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// machine was chosen, or the guest ended with the library showing.
     var openAgain = false
     var openArguments: [String] = []
+    private var replyingToTerminate = false
     var bootedAt = Date()
     var bootedWith: MachineSettings?
     var usr1: DispatchSourceSignal?
@@ -204,6 +205,7 @@ final class App: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         remote = Remote(app: self)
         if let dir = options.snapshots { return Snapshots.run(to: URL(fileURLWithPath: dir)) }
+        configureUpdater()
         // A development run with a guest named on the command line goes
         // straight to it; the bundle opens on the library.
         guard options.bundled || options.onboarding else { return startLinux() }
@@ -1285,14 +1287,55 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func configureUpdater() {
+        let updater = Updater.shared
+        updater.isCoveringGuest = { [weak self] in
+            guard let self else { return false }
+            return self.launched && self.guestVisible && !self.options.windowed
+        }
+        updater.revealForUpdateUI = { [weak self] in
+            self?.showLibrary()
+        }
+        updater.needsShutdownBeforeUpdate = { [weak self] in
+            guard let self else { return false }
+            return self.preparingBoot || self.vm?.isRunning == true || self.library?.model.setup?.writer != nil
+        }
+        updater.beginShutdownForUpdate = { [weak self] ready in
+            guard let self else { return ready() }
+            self.openAgain = false
+            self.quitting = true
+            let stopVM: () -> Void = { [weak self] in
+                guard let self else { return ready() }
+                if self.preparingBoot || self.vm?.isRunning == true {
+                    self.stop()
+                } else {
+                    ready()
+                }
+            }
+            if self.library?.model.cancelWriteBeforeQuit(stopVM) == true { return }
+            stopVM()
+        }
+        updater.onRelaunchPrepared = { [weak self] in
+            self?.openAgain = false
+        }
+        updater.start(options: options)
+    }
+
     /// Each run owns one machine. Power Off reopens the library in a
     /// fresh process. Explicit Quit ends both the guest and the app.
     func vmGone() {
         finishBoot()
         if vm?.isRunning == true { vm?.terminate() }
         if network?.isRunning == true { network?.terminate() }
-        if !quitting, !openAgain, options.bundled, library?.isVisible == true { openAgain = true }
+        if !quitting, !openAgain, !Updater.shared.suppressesOpenAgain,
+           options.bundled, library?.isVisible == true { openAgain = true }
         vm = nil
+        if Updater.shared.completePostponedInstall() { return }
+        if replyingToTerminate {
+            replyingToTerminate = false
+            NSApp.reply(toApplicationShouldTerminate: true)
+            return
+        }
         NSApp.terminate(nil)
     }
 
@@ -1327,6 +1370,36 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Shutdown for a postponed Sparkle update is already driving exit;
+        // do not overwrite cancelWriteBeforeQuit's completion callback.
+        if Updater.shared.hasPendingInstall { return .terminateCancel }
+        // A resumed Sparkle relaunch or install-on-quit calls terminate directly:
+        // reply asynchronously so Sparkle waits cleanly for guest shutdown.
+        if Updater.shared.suppressesOpenAgain {
+            let writing = library?.model.setup?.writer != nil
+            let running = preparingBoot || vm?.isRunning == true
+            if writing || running {
+                openAgain = false
+                quitting = true
+                replyingToTerminate = true
+                let stopVM: () -> Void = { [weak self] in
+                    guard let self else {
+                        NSApp.reply(toApplicationShouldTerminate: true)
+                        return
+                    }
+                    if self.preparingBoot || self.vm?.isRunning == true {
+                        self.stop()
+                    } else if self.replyingToTerminate {
+                        self.replyingToTerminate = false
+                        NSApp.reply(toApplicationShouldTerminate: true)
+                    }
+                }
+                if library?.model.cancelWriteBeforeQuit(stopVM) == true { return .terminateLater }
+                stopVM()
+                return .terminateLater
+            }
+            return .terminateNow
+        }
         if library?.model.cancelWriteBeforeQuit({ NSApp.terminate(nil) }) == true { return .terminateCancel }
         guard preparingBoot || vm?.isRunning == true else { return .terminateNow }
         // Quit can arrive while a menu Power Off is still in progress.

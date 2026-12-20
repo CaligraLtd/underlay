@@ -33,6 +33,11 @@ def verify(app, host_only, release):
         require((libraries / name).is_file(), f"missing {name}")
     for library in libraries.glob("*.dylib"):
         subprocess.run([*check, library], check=True)
+    linked = subprocess.check_output(["otool", "-L", contents / "MacOS" / "Underlay"], text=True)
+    if "Sparkle.framework" in linked:
+        sparkle = libraries / "Sparkle.framework"
+        require(sparkle.is_dir(), "missing Sparkle.framework")
+        subprocess.run([*check, "--deep", sparkle], check=True)
 
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     require(info["CFBundleIdentifier"] == "io.github.seg6.underlay", "wrong application identifier")

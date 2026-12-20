@@ -23,6 +23,20 @@ mkdir -p "$c/MacOS" "$c/Helpers" "$c/Frameworks" "$c/Resources/vulkan"
 cp "$root/host/.build/release/underlay-usb" "$c/Helpers/"
 cp "$root/host/.build/release/Underlay" "$c/MacOS/Underlay"
 cp "$root/target/release/underlayd" "$root/target/release/underlay" "$prefix/bin/gvproxy" "$c/Helpers/"
+sparkle_fw="$root/host/.build/release/Sparkle.framework"
+if [ ! -d "$sparkle_fw" ]; then
+    sparkle_fw="$root/host/.build/artifacts/sparkle/Sparkle/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework"
+fi
+if grep -Fq 'Sparkle.framework' < <(otool -L "$c/MacOS/Underlay"); then
+    [ -d "$sparkle_fw" ] || { echo "Underlay links Sparkle.framework, but it is missing at $sparkle_fw" >&2; exit 1; }
+    cp -R "$sparkle_fw" "$c/Frameworks/Sparkle.framework"
+    while IFS= read -r rp; do
+        case "$rp" in /*) install_name_tool -delete_rpath "$rp" "$c/MacOS/Underlay" ;; esac
+    done < <(otool -l "$c/MacOS/Underlay" | awk '/cmd LC_RPATH/{f=2; next} f&&/path /{sub(/^.*path /, ""); sub(/ \(offset .*\)$/, ""); print; f=0}')
+    if ! grep -Fq '@executable_path/../Frameworks' < <(otool -l "$c/MacOS/Underlay"); then
+        install_name_tool -add_rpath '@executable_path/../Frameworks' "$c/MacOS/Underlay"
+    fi
+fi
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 cat > "$c/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -227,6 +241,14 @@ sign=(-s "${SIGN_IDENTITY:--}" -f)
 for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay" "$c/Helpers/underlay-usb"; do
     codesign "${sign[@]}" "$f"
 done
+if [ -d "$c/Frameworks/Sparkle.framework" ]; then
+    sf="$c/Frameworks/Sparkle.framework/Versions/B"
+    codesign "${sign[@]}" "$sf/XPCServices/Downloader.xpc"
+    codesign "${sign[@]}" "$sf/XPCServices/Installer.xpc"
+    codesign "${sign[@]}" "$sf/Autoupdate"
+    codesign "${sign[@]}" "$sf/Updater.app"
+    codesign "${sign[@]}" "$c/Frameworks/Sparkle.framework"
+fi
 codesign "${sign[@]}" --entitlements "$root/dist/underlayd.entitlements" "$c/Helpers/underlayd"
 codesign "${sign[@]}" "$app"
 if [ -n "$kernel" ]; then

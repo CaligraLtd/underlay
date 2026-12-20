@@ -192,12 +192,28 @@ struct TerminalCommandRow: View {
 struct GeneralTab: View {
     @State private var report: Diagnostics?
     @ObservedObject var model: AppPreferences
+    @ObservedObject private var updater = Updater.shared
 
     var body: some View {
         SettingsPage {
             SettingsGroup("On this Mac") {
                 Toggle("Open \(BrandConfig.current.resolvedAppName) at login", isOn: $model.startAtLogin)
                 Toggle("Show the toolbar in full screen", isOn: $model.edgeBar)
+            }
+            if updater.isEnabled {
+                SettingsGroup("Updates") {
+                    LabeledContent("Version") {
+                        Text(updater.currentVersionDisplay).foregroundStyle(Theme.text2)
+                    }
+                    Toggle("Automatically check for updates", isOn: $updater.automaticallyChecksForUpdates)
+                    Toggle("Include staging updates", isOn: $updater.includeStagingUpdates)
+                    LabeledContent(updater.pendingUpdateVersion.map { "Update \($0) available" } ?? "Software update") {
+                        Button(updater.pendingUpdateVersion != nil ? "Install Update…" : "Check Now") {
+                            updater.checkForUpdates()
+                        }
+                        .disabled(!updater.canCheckForUpdates)
+                    }
+                }
             }
             SettingsGroup("All machines") {
                 Toggle("Use the Mac’s time zone", isOn: $model.followTimeZone)
