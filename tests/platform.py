@@ -45,7 +45,7 @@ def reply(conn, topic, nonce):
 
 
 def exercise(vm, conn, work, args, proxy, lan, baseline):
-    conn.sendall(frame(1, struct.pack("<II", 8, os.getpid())))
+    conn.sendall(frame(1, struct.pack("<II", 10, os.getpid())))
     env = dict(os.environ, UNDERLAY_EXEC=str(work / "exec.sock"))
 
     def guest(command, check=True):

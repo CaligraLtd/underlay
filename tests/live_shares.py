@@ -50,7 +50,7 @@ def run_guest(options, work, reboot):
         vm = subprocess.Popen(cmd)
         try:
             with server.accept()[0] as conn:
-                conn.sendall(frame(1, struct.pack("<II", 8, os.getpid())))
+                conn.sendall(frame(1, struct.pack("<II", 10, os.getpid())))
                 for _ in range(120):
                     if vm.poll() is not None:
                         raise RuntimeError(f"VM exited with {vm.returncode}")

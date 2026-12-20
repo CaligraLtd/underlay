@@ -66,7 +66,7 @@ def unlock_bridge(server, volume, recovery):
 
     try:
         conn.settimeout(25)
-        send(1, struct.pack("<II", 8, os.getpid()))
+        send(1, struct.pack("<II", 10, os.getpid()))
         for attempt, key in enumerate([secrets.token_bytes(64), recovery], start=1):
             while True:
                 size, kind, _ = struct.unpack("<IHH", conn.recv(8, socket.MSG_WAITALL))

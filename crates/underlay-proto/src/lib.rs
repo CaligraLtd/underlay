@@ -30,7 +30,7 @@ pub const WEBCAM_PORT: u32 = 905;
 const _: () = assert!(WEBCAM_PORT < 1024);
 
 /// Bumped on every incompatible change to either channel.
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 10;
 
 /// Control frame header: payload length, kind, and two reserved bytes.
 pub const HEADER_LEN: usize = 8;
