@@ -307,8 +307,9 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     func keepPicture(save: Bool = true) {
         guard Config.previews, launched, options.bundled, vm?.isRunning == true, let display else { return }
         let machine = Machines.current
-        display.picture { [weak self] image in
-            guard let image, Config.previews else { return }
+        let session = PreviewSession.current
+        display.picture(if: { session.active && Config.previews }) { [weak self] image in
+            guard let image, session.active, Config.previews else { return }
             // Small: it is shown at a few hundred points.
             let scale = min(1, 1320 / CGFloat(image.width))
             let size = NSSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
@@ -318,14 +319,13 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
                 return true
             }
             self?.library?.model.previews[machine.id] = small
-            guard save, Config.previews else { return }
+            guard save else { return }
             DispatchQueue.global(qos: .utility).async {
-                guard Config.previews else { return }
+                guard session.active else { return }
                 guard let tiff = small.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
                       let png = rep.representation(using: .png, properties: [:]) else { return }
-                try? png.write(to: machine.preview, options: .atomic)
-                // Off while this was being written: it does not stay.
-                if !Config.previews { try? FileManager.default.removeItem(at: machine.preview) }
+                do { try session.save(png, to: machine.preview) }
+                catch { NSLog("Underlay: saving preview: %@", error.localizedDescription) }
             }
         }
     }

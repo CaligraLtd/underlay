@@ -156,8 +156,9 @@ final class DisplayChannel {
     }
 
     /// The first screen as it shows now, for the library's picture of it.
-    func picture(_ done: @escaping (CGImage?) -> Void) {
+    func picture(if enabled: @escaping () -> Bool, _ done: @escaping (CGImage?) -> Void) {
         queue.async { [self] in
+            guard enabled() else { return }
             var image: CGImage?
             if let scanout = shown.keys.sorted().first {
                 image = layer(scanout)?.tiles.composite()

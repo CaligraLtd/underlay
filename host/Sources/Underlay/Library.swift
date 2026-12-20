@@ -14,6 +14,22 @@ import SwiftUI
 import Combine
 
 /// The questions the app asks in an alert.
+// Invalidate old work even if previews are switched straight back on.
+final class PreviewSession {
+    static var current = PreviewSession()
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var active: Bool { lock.withLock { !cancelled } }
+    func cancel() { lock.withLock { cancelled = true } }
+
+    func save(_ png: Data, to url: URL) throws {
+        try lock.withLock {
+            if !cancelled { try png.write(to: url, options: .atomic) }
+        }
+    }
+}
+
 enum Ask {
     @discardableResult
     static func run(_ alert: NSAlert) -> NSApplication.ModalResponse {
@@ -329,8 +345,16 @@ final class LibraryModel: ObservableObject {
 
     /// Screen previews are off: what was kept in memory and on disk goes.
     func forgetPreviews() {
+        PreviewSession.current.cancel()
+        PreviewSession.current = PreviewSession()
         previews = [:]
-        for m in Machines.all { try? FileManager.default.removeItem(at: m.preview) }
+        var failure: Error?
+        for m in Machines.all {
+            do { try FileManager.default.removeItem(at: m.preview) }
+            catch CocoaError.fileNoSuchFile { continue }
+            catch { failure = error }
+        }
+        if let failure { Ask.failed("Couldn’t remove all screen previews", failure) }
     }
 
     /// A machine dragged in the list goes to `to`; the others close up.
@@ -1198,13 +1222,11 @@ private struct Overview: View {
                 } else {
                     ScreenPreview(image: frame, distro: machine.distro, dimmed: !mine)
                         .aspectRatio(1.6, contentMode: .fit).frame(maxHeight: 340)
-                    if !Config.previews {
-                        Note("Screen previews are off.")
-                    }
                     if let running = model.running {
                         Note("Starting \(machine.name) will shut down \(running.name).")
                     }
                 }
+                if !Config.previews { Note("Screen previews are off.") }
             }
         }
     }

@@ -2,6 +2,19 @@ import AppKit
 import Testing
 @testable import Underlay
 
+@Test func oldCapturesCannotOverwriteANewPreview() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let old = PreviewSession()
+    old.cancel()
+    #expect(!old.active)
+    try old.save(Data([1]), to: url)
+    #expect(!FileManager.default.fileExists(atPath: url.path))
+    try PreviewSession().save(Data([2]), to: url)
+    try old.save(Data([1]), to: url)
+    #expect(try Data(contentsOf: url) == Data([2]))
+}
+
 @Test func scaledExternalDisplay() {
     let source = ScreenMode(width: 6400, height: 3600, hz: 60, widthMM: 940, heightMM: 530)
     let panel = CGSize(width: 3840, height: 2160)
