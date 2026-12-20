@@ -17,6 +17,7 @@ enum Bridge {
     private(set) static var agentConnection: UInt64 = 0
     static var setupReply: (([String]) -> Void)?
     static var onReady: (() -> Void)?
+    static var onSessionReady: (() -> Void)?
 
     static func post(_ topic: String, _ fields: [String]) {
         var p = Data([UInt8(topic.utf8.count)])
@@ -45,6 +46,7 @@ enum Bridge {
             switch topic {
             case "share-live-v1": LiveShares.current?.receive(fields)
             case "shares-v1": ShareMounts.current?.receive(fields)
+            case "session-ready": onSessionReady?()
             case "setup-v1": setupReply?(fields)
             case "ready":
                 agentConnection &+= 1
