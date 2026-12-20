@@ -535,6 +535,9 @@ final class App: NSObject, NSApplicationDelegate {
             guard let live, LiveShares.current === live else { return }
             self?.bootedWith?.shares = live.effective
             settings?.booted = self?.bootedWith
+            if Machines.current.shareOwner == nil, let sock = self?.execSocket, let bootControl = Bridge.current {
+                ShareOwner.probe(execSocket: sock, for: bootControl)
+            }
         }
         live.update(settings.shares)
     }
@@ -547,7 +550,7 @@ final class App: NSObject, NSApplicationDelegate {
         bootControl.serve(peer: pid, onOpen: { [weak self] in
             guard Bridge.current === bootControl, self?.stopping == false, self?.restarting == false else { return }
             self?.agentUp = true
-            if let sock = self?.execSocket { ShareOwner.probe(execSocket: sock) }
+            if let sock = self?.execSocket { ShareOwner.probe(execSocket: sock, for: bootControl) }
             self?.sendNotches()
             self?.power.resend()
             self?.prefs.resend()
@@ -566,8 +569,15 @@ final class App: NSObject, NSApplicationDelegate {
             if kind == Proto.Kind.bridge.rawValue { Bridge.receive(payload, from: bootControl) }
         }) {}
         Bridge.send = { [weak bootControl] data in bootControl?.send(data) }
-        Bridge.onReady = { [weak self] in
-            if let sock = self?.execSocket { ShareOwner.probe(execSocket: sock) }
+        Bridge.onReady = { [weak self, weak bootControl] in
+            if let sock = self?.execSocket, let bootControl {
+                ShareOwner.probe(execSocket: sock, for: bootControl)
+            }
+        }
+        Bridge.onSessionReady = { [weak self, weak bootControl] in
+            if let sock = self?.execSocket, let bootControl {
+                ShareOwner.probe(execSocket: sock, for: bootControl, throttle: 2)
+            }
         }
         connectShares()
     }
@@ -578,6 +588,8 @@ final class App: NSObject, NSApplicationDelegate {
         firstBootWatch?.invalidate()
         firstBootWatch = nil
         Bridge.setupReply = nil
+        Bridge.onReady = nil
+        Bridge.onSessionReady = nil
         clipboard.newBoot(nil)
         LiveShares.current = nil
         library?.model.settings?.liveShares = nil

@@ -448,7 +448,7 @@ fn main() -> Result<()> {
     // guest can cache what it learns of a file, which is most of what
     // makes a shared folder quick.
     let (uid, gid) = args.share_owner;
-    unsafe { k("krun_set_virtiofs_simplified_owner", krun::krun_set_virtiofs_simplified_owner(uid, gid))? };
+    shares::init_owner(uid, gid)?;
     if live {
         anyhow::ensure!(
             !shares.iter().any(|s| s.tag.starts_with("underlay-slot-")),

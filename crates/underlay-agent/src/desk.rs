@@ -98,6 +98,9 @@ impl Desks {
             drop(inner);
             self.to_host(Bridge::new("ready", Vec::new()));
             self.to_host(Bridge::new("mesa", crate::mesa::version()));
+            if self.0.lock().unwrap().helper.is_some() {
+                self.to_host(Bridge::new("session-ready", Vec::new()));
+            }
         }
     }
 
@@ -191,6 +194,8 @@ impl Desks {
                 if h.stdin.write_all(&out).is_ok() {
                     eprintln!("desk: with the session of user {uid}");
                     inner.helper = Some(h);
+                    drop(inner);
+                    self.to_host(Bridge::new("session-ready", Vec::new()));
                 }
             }
             Err(e) => eprintln!("desk of user {uid}: {e}"),
