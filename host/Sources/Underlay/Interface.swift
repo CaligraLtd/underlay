@@ -80,6 +80,11 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
                 _ = add("Review Permissions…", #selector(menuPermissions), "", "exclamationmark.triangle", menu)
             }
             _ = add("Settings…", #selector(menuSettings), launched ? "," : "", "gearshape", menu)
+            if Updater.shared.isEnabled {
+                let title = Updater.shared.pendingUpdateVersion.map { "Install Update (\($0))…" } ?? "Check for Updates…"
+                let symbol = Updater.shared.pendingUpdateVersion != nil ? "arrow.down.circle.fill" : "arrow.triangle.2.circlepath"
+                _ = add(title, #selector(menuCheckForUpdates), "", symbol, menu)
+            }
             _ = add("Show Logs", #selector(menuLogs), "", "doc.text", menu)
         }
         if canChangePresentation {
@@ -117,8 +122,14 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     @objc func menuResources() { performGuestAction(.resources) }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(menuNewMachine) { return library?.model.canOpenPicker == true }
+        if item.action == #selector(menuCheckForUpdates) {
+            item.title = Updater.shared.pendingUpdateVersion.map { "Install Update (\($0))…" } ?? "Check for Updates…"
+            return Updater.shared.canCheckForUpdates
+        }
         return true
     }
+
+    @objc func menuCheckForUpdates() { Updater.shared.checkForUpdates() }
 
     @objc func menuNewMachine() {
         guard let model = library?.model, model.canOpenPicker else { return }
@@ -165,7 +176,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     /// At the app's end: a shell that waits for this process to be gone
     /// and opens the bundle again, which then reads the machine to run.
     func openAgainAfterExit() {
-        guard openAgain, options.bundled, !options.background else { return }
+        guard openAgain, !Updater.shared.suppressesOpenAgain, options.bundled, !options.background else { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         // A run on a folder of its own (a test) opens again on the same.
@@ -199,6 +210,10 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         let appName = BrandConfig.current.resolvedAppName
         let guestLabel = BrandConfig.current.resolvedGuestLabel
         app.addItem(withTitle: "About \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        if Updater.shared.isEnabled {
+            let title = Updater.shared.pendingUpdateVersion.map { "Install Update (\($0))…" } ?? "Check for Updates…"
+            app.addItem(withTitle: title, action: #selector(menuCheckForUpdates), keyEquivalent: "").target = self
+        }
         if guest {
             app.addItem(.separator())
             app.addItem(withTitle: "Settings…", action: #selector(menuSettings), keyEquivalent: ",").target = self
