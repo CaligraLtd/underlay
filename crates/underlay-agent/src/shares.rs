@@ -1,8 +1,8 @@
 //! Paths never cross the guest bridge. Normal unmount in the system
 //! namespace drains users before the VMM changes the backing directory.
 use std::collections::HashSet;
-#[cfg(target_os = "linux")]
 use std::fs;
+use std::path::{Path, PathBuf};
 
 fn valid(name: &str) -> bool {
     !name.is_empty()
@@ -12,11 +12,40 @@ fn valid(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
 }
 
-fn state(name: &str, source: &str, tags: &HashSet<String>, info: &str) -> &'static str {
+fn resolve_mnt_base(mnt: &Path, var_mnt: &Path) -> Option<PathBuf> {
+    let meta = fs::symlink_metadata(mnt).ok()?;
+    if meta.file_type().is_dir() {
+        return Some(mnt.to_path_buf());
+    }
+    if !meta.file_type().is_symlink() {
+        return None;
+    }
+    let target = fs::read_link(mnt).ok()?;
+    if target != Path::new("var/mnt") && target != var_mnt {
+        return None;
+    }
+    let parent = var_mnt.parent()?;
+    if !fs::symlink_metadata(parent).ok()?.file_type().is_dir() {
+        return None;
+    }
+    let var_meta = fs::symlink_metadata(var_mnt).ok()?;
+    var_meta.file_type().is_dir().then(|| var_mnt.to_path_buf())
+}
+
+#[cfg(target_os = "linux")]
+fn mount_base() -> Option<&'static str> {
+    match resolve_mnt_base(Path::new("/mnt"), Path::new("/var/mnt"))?.to_str() {
+        Some("/mnt") => Some("/mnt"),
+        Some("/var/mnt") => Some("/var/mnt"),
+        _ => None,
+    }
+}
+
+fn state(base: &str, name: &str, source: &str, tags: &HashSet<String>, info: &str) -> &'static str {
     if !tags.contains(source) {
         return "absent";
     }
-    let destination = format!("/mnt/mac/{name}");
+    let destination = format!("{base}/mac/{name}");
     let mut matched = false;
     for line in info.lines() {
         let Some((before, after)) = line.split_once(" - ") else {
@@ -48,14 +77,19 @@ fn tags() -> std::io::Result<HashSet<String>> {
 fn report(id: &str, names: &[&str]) -> std::io::Result<String> {
     let info = fs::read_to_string("/proc/self/mountinfo")?;
     let tags = tags()?;
+    let base = mount_base();
     let mut data = id.to_owned();
     for name in names {
         data.push('\0');
+        let Some(base) = base else {
+            data.push_str("conflict");
+            continue;
+        };
         let tag = tags
             .iter()
             .find(|t| t.starts_with("underlay-slot-") && slot_name(t).as_deref() == Some(*name));
         let boot = format!("mac-{name}");
-        data.push_str(state(name, tag.unwrap_or(&boot), &tags, &info));
+        data.push_str(state(base, name, tag.unwrap_or(&boot), &tags, &info));
     }
     Ok(data)
 }
@@ -171,14 +205,17 @@ pub fn change(args: &[String]) -> &'static str {
 #[cfg(target_os = "linux")]
 fn apply(action: &str, name: &str, tag: &str) -> std::io::Result<&'static str> {
     use std::ffi::CString;
-    use std::path::Path;
-    let mount = format!("/mnt/mac/{name}");
+    let Some(base) = mount_base() else {
+        return Ok("conflict");
+    };
+    let mac = format!("{base}/mac");
+    let mount = format!("{mac}/{name}");
     let target = CString::new(mount.as_str()).unwrap();
-    if ["/mnt", "/mnt/mac", &mount].iter().any(|p| Path::new(p).is_symlink()) {
+    if [mac.as_str(), mount.as_str()].iter().any(|p| Path::new(p).is_symlink()) {
         return Ok("conflict");
     }
     let info = fs::read_to_string("/proc/self/mountinfo")?;
-    let current = state(name, tag, &tags()?, &info);
+    let current = state(base, name, tag, &tags()?, &info);
     if !matches!(current, "mounted" | "missing") {
         return Ok("conflict");
     }
@@ -253,16 +290,16 @@ mod tests {
     fn exact_tag_and_destination_required() {
         let tags = HashSet::from(["mac-read".to_owned(), "mac-write".to_owned()]);
         let info = "39 22 0:80 / /mnt/mac/read rw - virtiofs mac-read rw\n";
-        assert_eq!(state("read", "mac-read", &tags, info), "mounted");
-        assert_eq!(state("write", "mac-write", &tags, info), "missing");
-        assert_eq!(state("other", "mac-other", &tags, info), "absent");
+        assert_eq!(state("/mnt", "read", "mac-read", &tags, info), "mounted");
+        assert_eq!(state("/mnt", "write", "mac-write", &tags, info), "missing");
+        assert_eq!(state("/mnt", "other", "mac-other", &tags, info), "absent");
         for bad in [
             info.replace("mac-read", "mac-write"),
             info.replace("virtiofs", "tmpfs"),
             info.replace(" / ", " /sub "),
             info.repeat(2),
         ] {
-            assert_eq!(state("read", "mac-read", &tags, &bad), "conflict");
+            assert_eq!(state("/mnt", "read", "mac-read", &tags, &bad), "conflict");
         }
         assert!(valid_change("drain", "read", "mac-read"));
         assert!(valid_change("ro", "read", "underlay-slot-2"));
@@ -273,5 +310,72 @@ mod tests {
         assert!(valid("Data_2-b"));
         assert!(!valid("../data"));
         assert!(!valid(""));
+    }
+
+    #[test]
+    fn ostree_var_mnt_mountinfo_is_detected() {
+        let tags = HashSet::from(["mac-sharing".to_owned()]);
+        let info = "39 22 0:80 / /var/mnt/mac/sharing rw - virtiofs mac-sharing rw\n";
+        assert_eq!(state("/var/mnt", "sharing", "mac-sharing", &tags, info), "mounted");
+        assert_eq!(state("/mnt", "sharing", "mac-sharing", &tags, info), "missing");
+        assert_eq!(
+            state("/var/mnt", "sharing", "mac-sharing", &tags, &info.replace("virtiofs", "tmpfs")),
+            "conflict"
+        );
+    }
+
+    #[test]
+    fn resolve_mnt_base_accepts_dir_and_ostree_symlink_only() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("underlay-shares-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("real/mnt")).unwrap();
+        assert_eq!(
+            resolve_mnt_base(&root.join("real/mnt"), &root.join("real/var/mnt")),
+            Some(root.join("real/mnt"))
+        );
+
+        fs::create_dir_all(root.join("ostree-rel/var/mnt")).unwrap();
+        symlink("var/mnt", root.join("ostree-rel/mnt")).unwrap();
+        assert_eq!(
+            resolve_mnt_base(&root.join("ostree-rel/mnt"), &root.join("ostree-rel/var/mnt")),
+            Some(root.join("ostree-rel/var/mnt"))
+        );
+
+        let abs_var_mnt = root.join("ostree-abs/var/mnt");
+        fs::create_dir_all(&abs_var_mnt).unwrap();
+        symlink(&abs_var_mnt, root.join("ostree-abs/mnt")).unwrap();
+        assert_eq!(
+            resolve_mnt_base(&root.join("ostree-abs/mnt"), &abs_var_mnt),
+            Some(abs_var_mnt)
+        );
+
+        fs::create_dir_all(root.join("evil/other")).unwrap();
+        symlink(root.join("evil/other"), root.join("evil/mnt")).unwrap();
+        assert_eq!(resolve_mnt_base(&root.join("evil/mnt"), &root.join("evil/var/mnt")), None);
+
+        fs::create_dir_all(root.join("sym-var-mnt/var")).unwrap();
+        fs::create_dir_all(root.join("sym-var-mnt/other")).unwrap();
+        symlink(root.join("sym-var-mnt/other"), root.join("sym-var-mnt/var/mnt")).unwrap();
+        symlink("var/mnt", root.join("sym-var-mnt/mnt")).unwrap();
+        assert_eq!(
+            resolve_mnt_base(&root.join("sym-var-mnt/mnt"), &root.join("sym-var-mnt/var/mnt")),
+            None
+        );
+
+        fs::create_dir_all(root.join("sym-var/real-var/mnt")).unwrap();
+        symlink(root.join("sym-var/real-var"), root.join("sym-var/var")).unwrap();
+        symlink("var/mnt", root.join("sym-var/mnt")).unwrap();
+        assert_eq!(
+            resolve_mnt_base(&root.join("sym-var/mnt"), &root.join("sym-var/var/mnt")),
+            None
+        );
+
+        fs::create_dir_all(root.join("file")).unwrap();
+        fs::write(root.join("file/mnt"), b"").unwrap();
+        assert_eq!(resolve_mnt_base(&root.join("file/mnt"), &root.join("file/var/mnt")), None);
+        assert_eq!(resolve_mnt_base(&root.join("missing/mnt"), &root.join("missing/var/mnt")), None);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
