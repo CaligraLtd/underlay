@@ -1,6 +1,16 @@
 import Testing
 @testable import Underlay
 
+@Test @MainActor func nestedPassphraseKeepsInputSuspendedUntilBothPromptsClose() {
+    let app = App(options: Options())
+    app.beginDialog(system: true)
+    app.beginDialog(system: false)
+    app.endDialog()
+    #expect(app.capture.suspended && app.askingSystem == 1)
+    app.endDialog()
+    #expect(!app.capture.suspended && app.askingSystem == 0)
+}
+
 @Test func failedDesktopReturnFallsBackOnceThenReleases() {
     var restore = DesktopReturn()
     let id = restore.begin()

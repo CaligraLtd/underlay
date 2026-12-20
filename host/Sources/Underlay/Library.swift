@@ -15,6 +15,26 @@ import Combine
 
 /// The questions the app asks in an alert.
 enum Ask {
+    @discardableResult
+    static func run(_ alert: NSAlert) -> NSApplication.ModalResponse {
+        guard let app = NSApp.delegate as? App else { return alert.runModal() }
+        app.beginDialog(system: false)
+        defer { app.endDialog() }
+        NSApp.activate(ignoringOtherApps: true)
+        guard app.guestVisible, !app.options.windowed, let guest = app.windows.values.map(\.level).max()
+        else { return alert.runModal() }
+        let level = NSWindow.Level(rawValue: max(guest.rawValue + 1, NSWindow.Level.mainMenu.rawValue + 2))
+        alert.window.level = level
+        alert.window.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .stationary]
+        // AppKit can lower the window as it enters the modal run loop.
+        let keep = Timer(timeInterval: 0.05, repeats: true) { _ in
+            if alert.window.level != level { alert.window.level = level }
+        }
+        RunLoop.main.add(keep, forMode: .common)
+        defer { keep.invalidate() }
+        return alert.runModal()
+    }
+
     static func text(_ title: String, _ text: String, field: String? = nil, button: String, destructive: Bool = false) -> String? {
         let alert = NSAlert()
         alert.messageText = title
@@ -27,8 +47,7 @@ enum Ask {
             alert.accessoryView = input
             alert.window.initialFirstResponder = input
         }
-        (NSApp.delegate as? App)?.alertAboveGuest(alert)
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        guard run(alert) == .alertFirstButtonReturn else { return nil }
         return input.stringValue
     }
 
@@ -37,8 +56,7 @@ enum Ask {
         alert.alertStyle = .warning
         alert.messageText = what
         alert.informativeText = error.localizedDescription
-        (NSApp.delegate as? App)?.alertAboveGuest(alert)
-        alert.runModal()
+        run(alert)
     }
 }
 
