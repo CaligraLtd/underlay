@@ -186,16 +186,13 @@ fn set_timezone(tz: &str) {
 
 /// Each running Hyprland's request socket, `/run/user/UID/hypr/SIG/`.
 fn hyprland_sockets() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for user in read_dir("/run/user") {
-        for inst in read_dir(user.join("hypr")) {
-            let sock = inst.join(".socket.sock");
-            if sock.exists() {
-                out.push(sock);
-            }
-        }
-    }
-    out
+    read_dir("/run/user").into_iter().flat_map(hyprland_instances).collect()
+}
+
+pub(crate) fn hyprland_instances(runtime: PathBuf) -> impl Iterator<Item = PathBuf> {
+    read_dir(runtime.join("hypr")).into_iter()
+        .map(|dir| dir.join(".socket.sock"))
+        .filter(|sock| sock.exists())
 }
 
 /// Each running sway's IPC socket, `/run/user/UID/sway-ipc.UID.PID.sock`.
@@ -265,8 +262,13 @@ fn read_dir(dir: impl AsRef<Path>) -> Vec<PathBuf> {
 
 /// One request on a Hyprland socket, which answers and closes.
 fn hyprland(sock: &Path, req: &str) -> Option<String> {
+    hyprland_request(sock, req, Duration::from_secs(1))
+}
+
+pub(crate) fn hyprland_request(sock: &Path, req: &str, timeout: Duration) -> Option<String> {
     let mut s = UnixStream::connect(sock).ok()?;
-    s.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
+    s.set_read_timeout(Some(timeout)).ok()?;
+    s.set_write_timeout(Some(timeout)).ok()?;
     s.write_all(req.as_bytes()).ok()?;
     let mut out = String::new();
     s.read_to_string(&mut out).ok()?;
