@@ -143,3 +143,24 @@ private func contact(_ id: Int, _ x: Double) -> Contact {
     #expect(KeyTap.action(trusted: true, installed: true, enabled: false) == .install)
     #expect(KeyTap.action(trusted: false, installed: true, enabled: true) == .remove)
 }
+
+@Test func scrollingPreservesTheExistingMachinePreference() throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    #expect(Config.ScrollSource.read(defaults) == .mac)
+    defaults.set(false, forKey: "followScrolling")
+    #expect(Config.ScrollSource.read(defaults) == .linux)
+    defaults.set("custom", forKey: "scrollSource")
+    #expect(Config.ScrollSource.read(defaults) == .custom)
+}
+
+@Test @MainActor func macMotionScalesAcrossDisplaysWithoutMovingTheRawMouse() {
+    var mac = [Proto.Event]()
+    let capture = PointerCapture(trackpad: nil, mouse: MouseInput { _ in Issue.record("raw motion") },
+                                 mouseMac: MouseInput { mac += $0 })
+    capture.macStyle = true
+    capture.motionScale = { CGSize(width: 0.5, height: 2) }
+    capture.moved(dx: 4, dy: -3)
+    #expect(mac.filter { $0.type == Evdev.rel }.map(\.value) == [2, -6])
+}

@@ -135,8 +135,6 @@ final class App: NSObject, NSApplicationDelegate {
         let mouseMac = MouseInput { [weak self] in self?.sendInput(Proto.mouseMac, $0) }
         let capture = PointerCapture(trackpad: trackpad, mouse: mouse, mouseMac: mouseMac)
         capture.macStyle = Config.macStylePointers
-        capture.naturalTrackpad = Config.naturalTrackpad
-        capture.naturalMouse = Config.naturalMouse
         capture.motionScale = { [weak self] in self?.pointerMotionScale() ?? CGSize(width: 1, height: 1) }
         return capture
     }()
@@ -1035,11 +1033,13 @@ final class App: NSObject, NSApplicationDelegate {
     /// AppKit's screen coordinates (origin bottom left of the first screen)
     /// to Quartz's (origin top left).
     /// Where the Mac's hidden cursor waits while the guest has the pointer.
-    /// With Behave like the Mac it stays where the guest's cursor is placed:
+    /// With Use Mac pointer acceleration it stays where the guest's cursor is placed:
     /// moving it away would add that distance to the next motion event.
     private func pointerParkingPlace(on screen: NSScreen, at pointer: CGPoint) -> CGPoint {
         guard capture.macStyle,
-              let w = windows.values.first(where: { $0.frame.contains(pointer) }) else {
+              let w = windows.values.first(where: { $0.frame.contains(pointer) }),
+              let display = w.screen,
+              pointer.y < display.frame.maxY - display.safeAreaInsets.top else {
             return globalPoint(Screens.cursorParkingPoint(in: screen.frame))
         }
         let picture = w.view.tiles.rect(in: w.view.bounds)

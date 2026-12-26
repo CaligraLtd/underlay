@@ -321,6 +321,7 @@ changed with `defaults write <bundle id> KEY -bool YES` or `NO`:
 |---|---|
 | `clipboard` | Disabled: no clipboard sharing in either direction |
 | `followTimeZone` | Disabled: the guest keeps its own time zone |
+| `scrollSource` | `mac` follows macOS, `linux` leaves scrolling to the desktop, and `custom` uses separate settings below. Existing `followScrolling` choices carry over. |
 | `naturalTrackpad` | Enabled: trackpad content follows the fingers |
 | `naturalMouse` | Enabled: mouse wheel content follows the wheel |
-| `macStylePointers` | Enabled: macOS acceleration and momentum scrolling (Behave like the Mac) |
+| `macStylePointers` | Enabled: macOS acceleration and momentum scrolling (Use Mac pointer acceleration) |

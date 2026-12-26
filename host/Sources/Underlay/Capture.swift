@@ -454,8 +454,6 @@ final class PointerCapture {
     /// Guest logical pixels per Mac point on the output under the pointer.
     var motionScale: () -> CGSize = { CGSize(width: 1, height: 1) }
     let mouseMac: MouseInput
-    var naturalTrackpad = true
-    var naturalMouse = false
     private var touching = 0
     private var touched = Date.distantPast
     private(set) var on = false
@@ -532,8 +530,9 @@ final class PointerCapture {
 
     private func unaccelerated(_ e: NSEvent) -> (Double, Double) {
         guard let g = e.cgEvent else { return (e.deltaX, e.deltaY) }
-        let x = g.getIntegerValueField(CGEventField(rawValue: 170)!)
-        let y = g.getIntegerValueField(CGEventField(rawValue: 171)!)
+        guard let fx = CGEventField(rawValue: 170), let fy = CGEventField(rawValue: 171) else { return (e.deltaX, e.deltaY) }
+        let x = g.getIntegerValueField(fx)
+        let y = g.getIntegerValueField(fy)
         return (x == 0 && y == 0 && (e.deltaX != 0 || e.deltaY != 0)) ? (e.deltaX, e.deltaY) : (Double(x), Double(y))
     }
 
@@ -572,7 +571,8 @@ final class PointerCapture {
         if !macStyle, e.hasPreciseScrollingDeltas, let trackpad,
            trackpad.representsMotion() || (momentum && trackpad.lifted(within: 3)) { return }
         let fromPad = Self.trackpadScroll(e, touching: touching, touched: touched)
-        let natural = fromPad ? naturalTrackpad : naturalMouse
+        let directions = Config.directions
+        let natural = Config.scrollSource != .linux && (fromPad ? directions.trackpad : directions.mouse)
         (macStyle ? mouseMac : mouse).scroll(e, raw: !macStyle, natural: natural)
     }
 

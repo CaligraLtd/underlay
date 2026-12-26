@@ -232,8 +232,6 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             preferences.onPreviews = { [weak self] in self?.library?.model.forgetPreviews() }
             preferences.onPrefs = { [weak self] in
                 guard let self else { return }
-                self.capture.naturalTrackpad = Config.naturalTrackpad
-                self.capture.naturalMouse = Config.naturalMouse
                 self.prefs.resend()
                 Bridge.postScrollDirection()
             }

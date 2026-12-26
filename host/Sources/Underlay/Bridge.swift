@@ -35,8 +35,12 @@ enum Bridge {
     }
 
     static func postScrollDirection() {
-        post("scroll-direction", [Config.naturalTrackpad ? "on" : "off",
-                                  Config.naturalMouse ? "on" : "off"])
+        guard Config.scrollSource != .linux else {
+            post("scroll-direction", ["guest"])
+            return
+        }
+        let directions = Config.directions
+        post("scroll-direction", [directions.trackpad ? "on" : "off", directions.mouse ? "on" : "off"])
     }
 
     /// A bridge frame's payload, on the control socket's thread.

@@ -95,7 +95,12 @@ impl Follow {
     /// scrolling of the trackpad and of the mouse, or whether the desktop's
     /// own acceleration is left off the Mac's pointers.
     pub fn from_mac(&self, b: &Bridge) -> bool {
-        if let Some(directions) = Self::scroll_direction(b) {
+        if b.topic == "scroll-direction" && b.fields().as_slice() == ["guest"] {
+            let mut inner = self.0.lock().unwrap();
+            inner.directions = None;
+            inner.buses.clear();
+            inner.sway.clear();
+        } else if let Some(directions) = Self::scroll_direction(b) {
             let mut inner = self.0.lock().unwrap();
             inner.directions = Some(directions);
             self.scroll_settings(&mut inner);

@@ -230,7 +230,7 @@ extension GuestSpaceWindow {
     }
 }
 
-/// The captured pointer parks in the notch. Forward strip clicks and
+/// Forward clicks in the strip above a cropped guest and
 /// trackpad presses to Linux even though its view stops below the strip.
 private final class BelowNotch: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? {

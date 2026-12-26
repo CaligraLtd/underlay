@@ -393,7 +393,7 @@ trackpad's single button. The guest's libinput does the rest.
   millisecond.
 - The pointer lives in the guest, so the Mac's cursor is detached from
   the mouse and hidden while the app is in front.
-- *Behave like the Mac* uses separate macOS-style devices, so the guest's
+- *Use Mac pointer acceleration* uses separate macOS-style devices, so the guest's
   own trackpad and mouse settings survive. Natural scrolling is set per
   device.
 

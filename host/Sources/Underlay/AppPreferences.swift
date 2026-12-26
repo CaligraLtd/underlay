@@ -22,6 +22,9 @@ final class AppPreferences: ObservableObject {
     @Published var commandStatus = Bundled.terminal.status
     @Published var commandFailure: String?
     @Published var followTimeZone: Bool { didSet { d.set(followTimeZone, forKey: "followTimeZone"); onPrefs() } }
+    @Published var scrollSource = Config.scrollSource {
+        didSet { Config.scrollSource = scrollSource; onPrefs() }
+    }
     @Published var naturalTrackpad: Bool {
         didSet {
             guard naturalTrackpad != Config.naturalTrackpad else { return }
@@ -240,19 +243,20 @@ struct GeneralTab: View {
                     Text("Show screen previews in the library")
                     Text("Turning this off removes saved previews for all machines.")
                 }
-                Toggle(isOn: $model.naturalTrackpad) {
-                    Text("Trackpad: natural scrolling")
-                    Text("Trackpad content follows your fingers.")
-                }
-                Toggle(isOn: $model.naturalMouse) {
-                    Text("Mouse: natural scrolling")
-                    Text("Wheel content follows the wheel. Off is standard scrolling.")
-                }
             }
-            SettingsGroup("Trackpad & Mice", note: "When Behave like the Mac is off, raw input is passed to Linux.") {
+            SettingsGroup("Mouse and trackpad") {
                 Toggle(isOn: $model.macStylePointers) {
-                    Text("Behave like the Mac")
-                    Text("Acceleration and momentum scrolling come from macOS. KDE Plasma only.")
+                    Text("Use Mac pointer acceleration")
+                    Text("Use macOS motion and momentum scrolling in full screen. Works best with KDE Plasma.")
+                }
+                Picker("Scroll direction", selection: $model.scrollSource) {
+                    Text("Match the Mac").tag(Config.ScrollSource.mac)
+                    Text("Set in Linux").tag(Config.ScrollSource.linux)
+                    Text("Customize").tag(Config.ScrollSource.custom)
+                }
+                if model.scrollSource == .custom {
+                    Toggle("Natural scrolling on the trackpad", isOn: $model.naturalTrackpad)
+                    Toggle("Natural scrolling with a mouse", isOn: $model.naturalMouse)
                 }
             }
             if Bundled.isBundle {

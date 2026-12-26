@@ -16,7 +16,12 @@ final class MacPrefs {
                                                            object: nil, queue: .main) { [weak self] _ in
             self?.resend()
         }
-        observers = [local]
+        let scroll = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("SwipeScrollDirectionDidChangeNotification"),
+            object: nil, queue: .main) { _ in
+            if Config.scrollSource == .mac { Bridge.postScrollDirection() }
+        }
+        observers = [local, scroll]
     }
 
     func resend() {
