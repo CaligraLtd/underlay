@@ -168,6 +168,9 @@ def exercise(vm, conn, work, args, proxy, lan, baseline):
         if stage not in ("booting", "account", "ready", "starting"):
             raise RuntimeError(stage)
 
+    if args.pointers:
+        from pointers import check_pointers
+        check_pointers(conn, guest, frame)
     if args.gamepads:
         from gamepads import check_gamepads
         check_gamepads(conn, guest, bridge)
@@ -335,6 +338,7 @@ if __name__ == "__main__":
     parser.add_argument("--upgrade-kernel", type=Path, help="kernel for the previous kit if different")
     parser.add_argument("--check-kit", action="store_true", help="check the installed guest kit and virtual devices")
     parser.add_argument("--suspend", action="store_true", help="hold Linux suspend past two minutes, resume and repeat")
+    parser.add_argument("--pointers", action="store_true", help="check pointer and DRM state on a guest with Python 3")
     parser.add_argument("--gamepads", action="store_true", help="exercise virtual pads on a guest with Python 3")
     parser.add_argument("--agent", type=Path, help="exercise a replacement Linux agent in the temporary guest")
     network = parser.add_mutually_exclusive_group()
