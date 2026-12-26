@@ -891,7 +891,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// The guest takes the pointer while Underlay is in front (not in a
     /// window, where the pointer has to be able to leave). The Mac's cursor
-    /// waits out of sight (parkingPlace).
+    /// waits at the edge of the display.
     /// Off the main thread: a picture is many frames, and the socket
     /// writes wait for the guest to take them.
     private let clipboardQueue = DispatchQueue(label: "clipboard")
@@ -925,7 +925,7 @@ final class App: NSObject, NSApplicationDelegate {
         // else (a change of screens, the menu bar coming back) asks.
         guard !options.windowed, !options.background, !capture.on, edgeBar == nil,
               let screen = inputWindow?.screen else { return }
-        capture.begin(park: globalPoint(parkingPlace(on: screen)))
+        capture.begin(park: globalPoint(Screens.cursorParkingPoint(in: screen.frame)))
         guard capture.on else { return }
         recordDesktop(.capture)
         windows.values.forEach { $0.view.overlay.show(true); $0.view.refreshCursor() }
@@ -962,22 +962,6 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// AppKit's screen coordinates (origin bottom left of the first screen)
     /// to Quartz's (origin top left).
-    /// Where the Mac's cursor waits while the guest has the pointer: behind
-    /// the notch, where the panel has no pixels, so it cannot be seen even
-    /// when macOS shows it again (hiding it is a count macOS also changes,
-    /// and a cursor set while the app comes to the front can be dropped).
-    /// Without a notch, on the right edge, the arrow pointing off screen.
-    func parkingPlace(on screen: NSScreen) -> CGPoint {
-        let f = screen.frame
-        // From the areas' widths, as Screens.notch: their origins are not
-        // reliably in screen coordinates.
-        if screen.safeAreaInsets.top > 0, let left = screen.auxiliaryTopLeftArea,
-           let right = screen.auxiliaryTopRightArea, f.width - left.width - right.width > 0 {
-            return CGPoint(x: f.minX + left.width + (f.width - left.width - right.width) / 2, y: f.maxY - 1)
-        }
-        return CGPoint(x: f.maxX - 1, y: f.midY)
-    }
-
     func globalPoint(_ p: CGPoint) -> CGPoint {
         CGPoint(x: p.x, y: (NSScreen.screens.first?.frame.height ?? 0) - p.y)
     }

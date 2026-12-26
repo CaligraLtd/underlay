@@ -89,6 +89,13 @@ enum Screens {
     static let builtInFallback = ScreenMode(width: 3024, height: 1964, hz: 120, widthMM: 0, heightMM: 0)
     static let externalFallback = ScreenMode(width: 2560, height: 1440, hz: 120, widthMM: 0, heightMM: 0)
 
+    /// Live Activities around a camera cutout can take clicks even when
+    /// the Mac pointer is hidden. Keep its hotspot just inside the right
+    /// edge of the captured display, away from the menu bar and corners.
+    static func cursorParkingPoint(in frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.maxX - 1, y: frame.midY)
+    }
+
     static func id(_ screen: NSScreen) -> CGDirectDisplayID {
         (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0
     }

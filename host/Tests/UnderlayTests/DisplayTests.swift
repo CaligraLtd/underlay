@@ -130,3 +130,15 @@ import Testing
     view.setCursor(nil)
     #expect(view.cursor == nil)
 }
+
+@Test func hiddenPointerAvoidsCameraCutoutAndAdjacentDisplays() {
+    let builtIn = CGRect(x: 0, y: 0, width: 1800, height: 1169)
+    let cutout = CGRect(x: 865, y: 1121, width: 70, height: 48)
+    let point = Screens.cursorParkingPoint(in: builtIn)
+    #expect(builtIn.contains(point))
+    #expect(!cutout.contains(point))
+    let left = CGRect(x: -1440, y: -300, width: 1440, height: 900)
+    let other = Screens.cursorParkingPoint(in: left)
+    #expect(left.contains(other))
+    #expect(other == CGPoint(x: -1, y: 150))
+}
