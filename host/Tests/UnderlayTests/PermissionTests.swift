@@ -18,6 +18,7 @@ private let allowed = RequiredAccess(keys: true, microphone: .authorized, camera
         model.new(.debian)
         #expect(model.asking)
         #expect(model.missingAccess == missing)
+        #expect(model.needsShortcutAccess == !missing.keys)
         model.cancelNew()
         let image = URL(fileURLWithPath: "/tmp/example.img")
         model.new(image: image)

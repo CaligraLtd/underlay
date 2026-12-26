@@ -9,7 +9,7 @@ preserves the machine.
 
 | Stage | Owner | Evidence and recovery |
 | --- | --- | --- |
-| macOS access | `PermissionsTab`, `LibraryModel` | Missing grants are warnings. Use Review Permissions to enable the corresponding features. |
+| macOS access | `PermissionsTab`, `LibraryModel` | Only missing Accessibility access shows a shortcut warning. Camera and microphone access are optional. |
 | Practice switching | `ShortcutPractice`, `LibraryModel` | On first run with an empty library, practice ⌃⌥⌘H. Release the modifiers to continue automatically. Completion is saved per macOS user. Existing libraries can replay the exercise in Settings → Shortcuts. |
 | Choose Linux | `Onboarding.swift`, `LibraryModel.Draft` | First run and New Machine use one picker. The distribution determines available desktops. An import keeps its accounts. |
 | Prepare disk | `Bundled.prepareDisk`, `ImageBuild` | The builder reports progress. Disk errors offer the build log and a retry. Cancellation waits for the worker before discarding the new machine. |

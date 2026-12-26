@@ -119,11 +119,12 @@ final class LibraryModel: ObservableObject {
         }
     }
 
-    // macOS grants are optional for provisioning: missing ones are surfaced
-    // as a warning in Settings and the sidebar, but never block creating or
-    // importing a machine.
+    // Only missing shortcut access warrants a warning. A user may
+    // intentionally leave the camera and microphone off.
     var readAccess: () -> RequiredAccess? = RequiredAccess.current
     @Published private(set) var missingAccess: RequiredAccess?
+
+    var needsShortcutAccess: Bool { missingAccess?.keys == false }
 
     func refreshAccess() {
         let now = readAccess()
@@ -830,9 +831,9 @@ private struct Sidebar: View {
                     Image(systemName: "gearshape").font(.system(size: 15))
                     Text("Settings").font(.system(size: 13, weight: .medium))
                     Spacer()
-                    if model.missingAccess != nil {
+                    if model.needsShortcutAccess {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                            .help("Review Permissions")
+                            .help("Allow Accessibility for system shortcuts")
                     }
                     Image(systemName: model.settingsMenuOpen ? "chevron.down" : "chevron.up")
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text3)
@@ -867,7 +868,7 @@ private struct SettingsMenu: View {
                         Image(systemName: tab.symbol).frame(width: 17)
                         Text(tab.title)
                         Spacer()
-                        if tab == .permissions, model.missingAccess != nil {
+                        if tab == .permissions, model.needsShortcutAccess {
                             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                         }
                     }

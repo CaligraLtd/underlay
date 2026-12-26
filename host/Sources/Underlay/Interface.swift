@@ -75,7 +75,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         if options.bundled {
             if !all.isEmpty { menu.addItem(.separator()) }
             _ = add(GuestAction.library.label, #selector(menuLibrary), "", GuestAction.library.symbol, menu)
-            if !all.isEmpty, !RequiredAccess.current().granted {
+            if !all.isEmpty, !Permissions.keys {
                 _ = add("Review Permissions…", #selector(menuPermissions), "", "exclamationmark.triangle", menu)
             }
             _ = add("Settings…", #selector(menuSettings), launched ? "," : "", "gearshape", menu)

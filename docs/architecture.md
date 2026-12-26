@@ -597,8 +597,8 @@ base saves the image download. Installing desktop packages still needs a network
 
 ### First-run window
 
-The library warns about missing macOS Accessibility, microphone and camera
-access without blocking creation, import or duplication. Each grant requires
+The library warns about missing Accessibility access for shortcuts. Camera
+and microphone grants are optional. No grant blocks creation, import or duplication. Each grant requires
 a user action.
 Camera sharing is off by default. Each machine has a separate switch in Sharing.
 

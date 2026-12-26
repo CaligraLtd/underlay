@@ -81,7 +81,7 @@ struct PermissionsTab: View {
     var body: some View {
         SettingsPage {
             SettingsGroup("macOS access", note: model.access.granted ? nil :
-                "These permissions are optional for creating or importing a machine; allow them when you want the related features.") {
+                "You can create and import machines without granting access. Allow the features you want to use.") {
                 ForEach(Permissions.Privacy.allCases, id: \.self) { item in
                     LabeledContent {
                         AccessAction(item: item, status: model.access.status(item), refresh: model.refreshPermissions)
