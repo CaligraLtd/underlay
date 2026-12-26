@@ -10,7 +10,7 @@ import SwiftUI
 struct MachineSettings: Equatable {
     var cpus = Bundled.cpus
     var memoryMiB = Bundled.memoryMiB
-    var diskBytes = Bundled.diskBytes
+    var diskBytes = UInt64(Machines.current.diskCapacity.size) << 30
     var nested = Machines.current.startNested
     var bridgeInterface = Machines.current.bridgeInterface
     var shares = Machines.current.shares
@@ -117,11 +117,9 @@ final class SettingsModel: ObservableObject {
         diskUsed = target.diskUsedBytes
         cpus = Double(target.effectiveCPUs)
         memoryGB = Double(max(1, target.effectiveMemoryMiB / 1024))
-        let disk = target.effectiveDiskGB
-        let size = (try? FileManager.default.attributesOfItem(atPath: target.disk.path)[.size] as? NSNumber)?.intValue ?? 0
-        // The disk only grows: never offer less than it is.
-        minDiskGB = max(16, (size + (1 << 30) - 1) >> 30)
-        diskGB = max(disk, minDiskGB)
+        let capacity = target.diskCapacity
+        minDiskGB = capacity.minimum
+        diskGB = capacity.size
         bridgeInterface = target.bridgeInterface
         nested = target.startNested
         shares = target.shares
@@ -226,7 +224,7 @@ struct MachineTab: View {
                     Text("\(model.maxMemoryGB) GB installed on this Mac")
                 }
                 LabeledContent {
-                    Stepper("\(model.diskGB) GB", value: $model.diskGB, in: model.minDiskGB...4096, step: 16)
+                    Stepper("\(model.diskGB) GB", value: $model.diskGB, in: model.minDiskGB...max(4096, model.minDiskGB), step: 4)
                 } label: {
                     Text("Disk capacity")
                     Text("\(Config.gigabytes(model.diskUsed)) used on this Mac")

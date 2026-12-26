@@ -30,7 +30,19 @@ struct Machine: Codable, Equatable, Identifiable {
     var diskGiB = 0
     var effectiveCPUs: Int { cpus > 0 ? cpus : max(2, ProcessInfo.processInfo.activeProcessorCount - 2) }
     var effectiveMemoryMiB: Int { memoryMiB > 0 ? memoryMiB : Int(ProcessInfo.processInfo.physicalMemory / 2 / (1 << 20)) }
-    var effectiveDiskGB: Int { diskGiB > 0 ? diskGiB : 128 }
+    static let defaultDiskGB = 128
+    var effectiveDiskGB: Int { diskGiB > 0 ? diskGiB : Self.defaultDiskGB }
+
+    // Settings and the boot snapshot must agree even after a disk was enlarged elsewhere.
+    var diskCapacity: (minimum: Int, size: Int) {
+        let bytes = (try? disk.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        return diskCapacity(existingBytes: bytes)
+    }
+
+    func diskCapacity(existingBytes: Int) -> (minimum: Int, size: Int) {
+        let minimum = max(16, ((max(1, existingBytes) - 1) >> 30) + 1)
+        return (minimum, max(effectiveDiskGB, minimum))
+    }
     var shares: [SharedFolder] = []
     var created = Date()
     /// Which distribution, as Distro names them or as the system on an
