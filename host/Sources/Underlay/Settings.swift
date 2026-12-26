@@ -250,13 +250,7 @@ final class SettingsModel: ObservableObject {
             guard r == .OK, let self, let url = panel.url else { return }
             do {
                 if FileManager.default.fileExists(atPath: url.path) {
-                    // The panel asked before replacing; never a disk in use.
-                    if let conflict = self.diskConflict(url) ?? Machines.all.first(where: { m in
-                        m.attachedDisks.contains { $0.url.standardizedFileURL == url.standardizedFileURL }
-                    }).map({ "It is attached to \($0.name)." }) {
-                        throw DiskError(conflict)
-                    }
-                    try FileManager.default.removeItem(at: url)
+                    throw DiskError("Choose a new file name to keep the existing image intact.")
                 }
                 try DiskImage.createQcow2(at: url, bytes: UInt64(options.gigabytes) << 30)
                 self.attach(url, format: .qcow2)
@@ -438,7 +432,7 @@ private struct AttachedDisks: View {
 
     var body: some View {
         SettingsGroup("Additional disks", note: model.disks.isEmpty ? nil :
-            "Linux sees these after its own disk. Partition and mount them in Linux.") {
+            "Mount these disks in Linux. Snapshots and system disk restores exclude them.") {
             ForEach($model.disks) { row($0) }
             HStack {
                 if model.disks.isEmpty {

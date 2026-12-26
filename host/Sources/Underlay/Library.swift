@@ -695,7 +695,7 @@ final class LibraryModel: ObservableObject {
     }
 
     func restore(_ s: DiskSnapshot) {
-        guard let m = chosen, Ask.text("Restore \(s.name)?", "This replaces the disk for \(m.name). Changes made since this snapshot will be lost.",
+        guard let m = chosen, Ask.text("Restore \(s.name)?", "This replaces the disk for \(m.name). Changes to the system disk since this snapshot will be lost. Additional disks stay current.",
                                        button: "Restore", destructive: true) != nil else { return }
         do { try m.restore(s) } catch { Ask.failed("Couldn’t restore \(m.name)", error) }
     }
@@ -1344,7 +1344,7 @@ private struct SnapshotsPage: View {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Snapshots").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                    Note(mine ? "Power off \(machine.name) to take or restore a snapshot." : "Snapshots include the disk and exclude shared Mac folders.")
+                    Note(mine ? "Power off \(machine.name) to take or restore a snapshot." : "Snapshots include only the system disk. Additional disks and shared folders stay current.")
                 }
                 Spacer()
                 Button { model.takeSnapshot() } label: { Label("Take Snapshot", systemImage: "plus") }

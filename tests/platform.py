@@ -67,6 +67,14 @@ def exercise(vm, conn, work, args, proxy, lan, baseline):
 
     await_guest("test -r /mnt/mac/read/input && mountpoint -q /mnt/mac/write")
     guest("test ! -d /sys/firmware/efi")
+    if args.data_disks:
+        await_guest("test -b /dev/disk/by-id/virtio-work && test -b /dev/disk/by-id/virtio-reference")
+        guest("cd /dev/disk/by-id; test $(blockdev --getro virtio-reference) = 1; "
+              "test $(blockdev --getro virtio-work) = 0; "
+              "test $(head -c 9 virtio-reference) = reference; "
+              "printf underlay | dd of=virtio-work conv=fsync; "
+              "test $(head -c 8 virtio-work) = underlay")
+        print("Writable qcow2 and read-only raw disks passed", flush=True)
     actual = guest('. /etc/os-release; echo "$ID"').stdout.strip()
     if actual != args.distro and not (args.distro == "arch" and actual == "archarm"):
         raise RuntimeError(f"Expected {args.distro}, booted {actual}")
@@ -242,6 +250,15 @@ def boot(args, reclaim, disk, cmdline, baseline):
                "--share", f"mac-write={work}/write"]
         if args.agent or args.check_kit:
             cmd += ["--usb", work / "usb.sock"]
+        if args.data_disks:
+            # Generate both images here. Never use a caller's disk for write tests.
+            source = (ROOT / "host/Sources/Underlay/Disks.swift").read_text()
+            script = work / "create.swift"
+            script.write_text(source + '\ntry DiskImage.createQcow2(at: URL(fileURLWithPath: CommandLine.arguments[1]), bytes: 1 << 30)\n')
+            subprocess.run(["swift", script, work / "work.qcow2"], check=True)
+            (work / "reference.raw").write_bytes(b"reference".ljust(1 << 20, b"\0"))
+            cmd += ["--data-disk", f"work=qcow2:{work}/work.qcow2",
+                    "--data-disk-ro", f"reference=raw:{work}/reference.raw"]
         if args.kvm_probe:
             shutil.copyfile(args.kvm_probe, work / "read/kvm-probe")
         lan = None
@@ -297,6 +314,7 @@ if __name__ == "__main__":
     network = parser.add_mutually_exclusive_group()
     network.add_argument("--bridge", action="store_true", help="test DHCP, DNS, restart and localhost isolation over a private Unix socket")
     network.add_argument("--network", action="store_true", help="restart a temporary gvproxy and test port replay")
+    parser.add_argument("--data-disks", action="store_true", help="attach and verify two disposable data disks")
     parser.add_argument("--nested", action="store_true", help="start Linux at EL2 and verify KVM")
     parser.add_argument("--kvm-probe", type=Path, help="run a Linux arm64 KVM test executable inside the nested guest")
     parser.add_argument("--memory", action="store_true", help="compare physical footprint with and without reclamation")
