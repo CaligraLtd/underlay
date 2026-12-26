@@ -280,6 +280,9 @@ final class SettingsModel: ObservableObject {
         let create = { [weak self] (r: NSApplication.ModalResponse) in
             guard r == .OK, let self, let url = panel.url else { return }
             do {
+                guard (1...16384).contains(options.gigabytes) else {
+                    throw DiskError("Choose a disk size between 1 and 16,384 GB.")
+                }
                 if FileManager.default.fileExists(atPath: url.path) {
                     throw DiskError("Choose a new file name to keep the existing image intact.")
                 }
@@ -431,21 +434,23 @@ private struct AttachedDisks: View {
 
     private func row(_ disk: Binding<AttachedDisk>) -> some View {
         let d = disk.wrappedValue
-        let info = d.exists ? try? DiskImage.inspect(d.url) : nil
+        let size = try? d.checkedSize()
         return HStack {
             Button {
                 NSWorkspace.shared.activateFileViewerSelecting([d.url])
             } label: { Image(systemName: "externaldrive").foregroundStyle(Theme.accent) }
             .buttonStyle(.plain).help("Show in Finder").disabled(!d.exists)
             VStack(alignment: .leading) {
-                Text((d.path as NSString).abbreviatingWithTildeInPath)
+                Text(verbatim: d.url.lastPathComponent)
                     .lineLimit(1).truncationMode(.middle).help(d.path)
                 Text(d.guestPath).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
                 Group {
                     if !d.exists {
                         Text("Missing. Linux starts without it.")
-                    } else if let info {
-                        Text("\(d.format.rawValue) · \(Config.gigabytes(info.bytes))")
+                    } else if let size {
+                        Text("\(d.format.rawValue) · \(Config.gigabytes(size))")
+                    } else {
+                        Text("Unreadable image. Detach it before starting Linux.")
                     }
                 }.font(.callout).foregroundStyle(.secondary)
             }
@@ -463,7 +468,7 @@ private struct AttachedDisks: View {
 
     var body: some View {
         SettingsGroup("Additional disks", note: model.disks.isEmpty ? nil :
-            "Mount these disks in Linux. Snapshots and system disk restores exclude them.") {
+            "Mount these disks in Linux. Restoring a snapshot leaves them unchanged.") {
             ForEach($model.disks) { row($0) }
             HStack {
                 if model.disks.isEmpty {

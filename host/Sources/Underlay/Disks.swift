@@ -6,7 +6,7 @@
 // there.
 //
 // The format is settled once, when the image is made or chosen, and never
-// probed again: a guest can write anything into a raw image, a qcow2
+// changed at boot: a guest can write anything into a raw image, a qcow2
 // header naming one of the Mac's files included (see krun_add_disk2's
 // security note). For the same reason a qcow2 image that names another
 // file (a backing file, an external data file) is refused.
@@ -51,6 +51,19 @@ struct AttachedDisk: Codable, Equatable, Identifiable {
             n += 1
         }
         return name
+    }
+
+    /// Recheck a replaced file without ever promoting raw bytes to qcow2.
+    func checkedSize() throws -> UInt64 {
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard values.isRegularFile == true else { throw DiskImage.Problem.unreadable }
+        if format == .raw {
+            guard let size = values.fileSize, size > 0, size % 512 == 0 else { throw DiskImage.Problem.unreadable }
+            return UInt64(size)
+        }
+        let info = try DiskImage.inspect(url)
+        guard info.format == .qcow2, info.bytes > 0 else { throw DiskImage.Problem.unreadable }
+        return info.bytes
     }
 
     /// underlayd's argument for it.

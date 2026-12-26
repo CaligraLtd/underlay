@@ -24,6 +24,7 @@ enum Snapshots {
         backdrop.backgroundColor = .darkGray
         keep = [library, backdrop]
 
+        var temporaryDisks: [URL] = []
         var fedora = Machine(id: "fedora", name: "Fedora")
         fedora.distro = "fedora"; fedora.system = "Fedora Linux 45"; fedora.desktop = env["UNDERLAY_PREVIEW_FRAME"] == nil ? "gnome" : "plasma"
         fedora.shares = [SharedFolder(path: NSHomeDirectory() + "/Projects", name: "Projects", readOnly: false)]
@@ -144,8 +145,8 @@ enum Snapshots {
             },
             shot("disks") {
                 // One image that is there and one that has gone.
-                let made = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("underlay-snapshot-data.qcow2")
-                try? FileManager.default.removeItem(at: made)
+                let made = dir.appendingPathComponent("data-\(UUID().uuidString).qcow2")
+                temporaryDisks.append(made)
                 try? DiskImage.createQcow2(at: made, bytes: 64 << 30)
                 var disks = fedora
                 disks.attachedDisks = [
@@ -239,7 +240,10 @@ enum Snapshots {
         }
 
         func take(_ i: Int) {
-            guard i < steps.count else { exit(0) }
+            guard i < steps.count else {
+                for file in temporaryDisks { try? FileManager.default.removeItem(at: file) }
+                exit(0)
+            }
             let window = steps[i].1()
             // Off every screen: nothing shows while the pictures are taken.
             NSApp.windows.forEach { $0.setFrameOrigin(NSPoint(x: -20000, y: -20000)) }

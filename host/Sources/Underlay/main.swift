@@ -488,6 +488,10 @@ final class App: NSObject, NSApplicationDelegate {
             let bootControl = control!
             DispatchQueue.global(qos: .userInitiated).async { [self] in
                 do {
+                    for disk in Machines.current.attachedDisks where disk.exists {
+                        do { _ = try disk.checkedSize() }
+                        catch { throw DiskError("Couldn’t attach \(disk.url.lastPathComponent). \(error.localizedDescription)") }
+                    }
                     try Bundled.prepareDisk()
                     if let previousNetwork {
                         for _ in 0..<400 where previousNetwork.isRunning { usleep(100_000) }

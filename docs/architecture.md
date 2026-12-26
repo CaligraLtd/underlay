@@ -113,12 +113,11 @@ grows the last partition if necessary and extends the root filesystem.
 to a machine. **New Disk…** writes an empty qcow2 image (version 3, 64 KiB
 clusters) in the machine's `disks` folder or wherever the user saves
 it. **Add Existing…** takes a qcow2 or raw image already on the Mac.
-The app checks the image once, when it is attached. It refuses a qcow2
+The app checks the image when it is attached. It refuses a qcow2
 image that refers to another file (a backing file or an external data
 file) or is encrypted. It stores the image's format in `machine.json`
 and passes it to `underlayd` explicitly at each boot
-(`--data-disk NAME=FORMAT:PATH`, or `--data-disk-ro`). The image is never
-probed again. A guest could rewrite a raw image as a qcow2 header that
+(`--data-disk NAME=FORMAT:PATH`, or `--data-disk-ro`). The host rechecks qcow2 headers at boot and keeps raw images raw. A guest could rewrite a raw image as a qcow2 header that
 names a file on the Mac, so libkrun is never asked to guess
 (see `krun_add_disk2`).
 

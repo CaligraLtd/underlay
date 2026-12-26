@@ -135,3 +135,17 @@ func newQcow2ImagesAreSmallAndReadBack(bytes: UInt64) throws {
     model.booted = started
     #expect(model.pendingSections == [LibraryModel.Tab.resources.title])
 }
+
+@Test func existingImageKeepsItsFormatAcrossBoots() throws {
+    let dir = try scratch()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("work.img")
+    var disk = AttachedDisk(path: file.path, name: "work", format: .qcow2, readOnly: true)
+    try DiskImage.createQcow2(at: file, bytes: 1 << 30)
+    #expect(try disk.checkedSize() == 1 << 30)
+    try Data(count: 512).write(to: file)
+    #expect(throws: DiskImage.Problem.self) { try disk.checkedSize() }
+    disk.format = .raw
+    try (Data(DiskImage.qcow2Magic) + Data(count: 508)).write(to: file)
+    #expect(try disk.checkedSize() == 512)
+}
