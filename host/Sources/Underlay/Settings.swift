@@ -512,7 +512,7 @@ private struct DisplayAssignment: View {
                         .disabled(following)
                     } label: {
                         Text(d.name)
-                        let m = Screens.mode(d.screen)
+                        let m = Screens.mode(d.screen, hideNotch: d.hideNotch)
                         Text(verbatim: "\(m.width) × \(m.height)")
                     }
                 }
@@ -520,7 +520,7 @@ private struct DisplayAssignment: View {
                     Toggle(isOn: Binding(get: { d.hideNotch }, set: { hideNotch(d.id, $0) })) {
                         Text("Hide the notch on \(d.name)")
                         let m = Screens.mode(d.screen, hideNotch: true)
-                        Text(verbatim: "Keep Linux below the camera notch in full screen, at \(m.width) × \(m.height). Applies the next time Linux starts.")
+                        Text(verbatim: "Full-screen resolution for all machines: \(m.width) × \(m.height). Takes effect the next time Linux starts.")
                     }
                 }
             }
