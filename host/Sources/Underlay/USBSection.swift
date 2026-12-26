@@ -86,7 +86,7 @@ struct USBSection: View {
 
     var body: some View {
         SettingsGroup("USB devices (Experimental)", note: socket == nil ? nil :
-            "Eject mounted volumes first. Run the command as an administrator in Terminal. Linux has exclusive access until you press Control-C. USB audio and video aren’t supported.") {
+            "Unmount Mac volumes first. Review and run the command in Terminal. Eject Linux volumes before pressing Control-C to release the device. USB audio and video aren’t supported.") {
             if let socket {
                 if let failure {
                     Text(failure).foregroundStyle(.secondary)

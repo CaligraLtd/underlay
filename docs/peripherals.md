@@ -30,7 +30,7 @@ still need separate verification.
 
 ## USB device handoff (experimental)
 
-Start the machine with the updated host and guest agent. Open **Sharing** and
+Start the machine and open **USB Devices** in the Mac menu, or open **Sharing** and
 select **Find USB Devices**. Identify the external device by name, vendor,
 product and port. Eject any mounted volumes on the Mac before handing over a
 drive. Avoid the keyboard or mouse you need to control the Mac. Give a trusted
@@ -40,7 +40,7 @@ Select **Copy Attach Command** and inspect the command before running it in
 Mac Terminal. The command uses `sudo` to capture that one device. The helper
 stays in the foreground. In Linux, check `lsusb` or `journalctl -k` for
 enumeration. Eject any guest volumes, then press Control-C in Mac Terminal to
-return the device to macOS. Unplugging or stopping the VM also ends the
+return the device to macOS. You can also select a checked device in the menu after ejecting its volumes in Linux. Unplugging or stopping the VM also ends the
 connection. Refresh the device list and copy a fresh command after
 reconnecting a device or starting another session.
 

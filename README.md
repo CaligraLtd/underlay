@@ -84,7 +84,7 @@ on **Resources → Nested virtualization** and restart the machine.
 
 ### Known limitations
 
-- [USB sharing](docs/peripherals.md) requires an explicit Terminal command. USB audio and video transfers are unsupported.
+- [USB sharing](docs/peripherals.md) is available through the USB Devices menu and a Terminal command. USB audio and video transfers are unsupported.
 - Video decoding is not hardware accelerated.
 - Machines made with the old Arch EFI boot path require their original version of Underlay.
 
