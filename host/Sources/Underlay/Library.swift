@@ -781,7 +781,7 @@ private struct LibraryView: View {
         GeometryReader { area in
             let width = max(Layout.minimum.width, area.size.width)
             let height = max(Layout.minimum.height, area.size.height)
-            ScrollView([.horizontal, .vertical]) {
+            AppScrollView([.horizontal, .vertical]) {
                 contents.frame(width: width, height: height, alignment: .top)
             }
         }
@@ -873,7 +873,7 @@ private struct Sidebar: View {
                 Spacer()
             } else {
                 ScrollViewReader { scroller in
-                    ScrollView {
+                    AppScrollView {
                         MachineRows(model: model).padding(.bottom, 6)
                     }
                     .onChange(of: model.selected) { _, id in
@@ -1164,11 +1164,11 @@ private struct MachinePage: View {
                         Button("Suspend Linux") { model.onSuspend() }
                         Divider()
                     }
-                    Button("Rename…") { model.rename() }
+                    Button("Rename") { model.rename() }
                     Button("Duplicate") { model.duplicate() }.disabled(mine || model.setup != nil)
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([machine.disk]) }
                     Divider()
-                    Button("Delete…", role: .destructive) { model.delete() }.disabled(mine)
+                    Button("Delete", role: .destructive) { model.delete() }.disabled(mine)
                 } label: {
                     Image(systemName: "ellipsis")
                 }
@@ -1212,7 +1212,7 @@ private struct Overview: View {
     private var frame: NSImage? { model.previews[machine.id] }
 
     var body: some View {
-        ScrollView {
+        AppScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 if let mesa = machine.oldMesa {
                     let version = Machine.oldestMesa.map(String.init).joined(separator: ".")
@@ -1362,12 +1362,12 @@ private struct SnapshotsPage: View {
                     .frame(maxWidth: .infinity).padding(.vertical, 40)
                 }
             } else {
-                ScrollView {
+                AppScrollView {
                     Card {
                         ForEach(Array(model.snapshots.enumerated()), id: \.element.id) { i, s in
                             CardRow(symbol: "clock.arrow.circlepath", title: s.name, note: s.date.formatted(date: .abbreviated, time: .shortened), first: i == 0) {
-                                Button("Restore…") { model.restore(s) }.ubutton(.secondary, .small).disabled(mine)
-                                Button("Delete…") { model.delete(s) }.ubutton(.careful, .small)
+                                Button("Restore") { model.restore(s) }.ubutton(.secondary, .small).disabled(mine)
+                                Button("Delete") { model.delete(s) }.ubutton(.careful, .small)
                             }
                         }
                     }

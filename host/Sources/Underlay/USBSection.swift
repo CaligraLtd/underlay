@@ -105,7 +105,7 @@ struct USBSection: View {
                         }.disabled(scanning)
                     }
                 }
-                Button(scanning ? "Looking for Devices…" : choices == nil ? "Find USB Devices" : "Refresh Devices") {
+                Button(scanning ? "Looking for Devices" : choices == nil ? "Find USB Devices" : "Refresh Devices") {
                     refresh(socket)
                 }.disabled(scanning)
             } else {

@@ -121,7 +121,7 @@ struct DiagnosticPreview: View {
             Text("Diagnostic Report").font(.title2.weight(.semibold))
             Text("Review the details before sharing. Underlay sends nothing automatically.")
                 .foregroundStyle(.secondary)
-            ScrollView {
+            AppScrollView {
                 Text(report.text).font(.system(.callout, design: .monospaced))
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(12)
             }
@@ -130,7 +130,7 @@ struct DiagnosticPreview: View {
             HStack {
                 Spacer()
                 Button("Close") { dismiss() }.ubutton(.secondary).keyboardShortcut(.cancelAction)
-                Button("Save…") { exporting = true }.ubutton(.primary).keyboardShortcut(.defaultAction)
+                Button("Save") { exporting = true }.ubutton(.primary).keyboardShortcut(.defaultAction)
             }
         }
         .padding(24).frame(width: 560, height: 480)

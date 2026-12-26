@@ -350,7 +350,7 @@ struct RestartNote: View {
                     Text("Restart \(machineName) to apply changes in \(sections.formatted(.list(type: .and))).")
                         .font(.system(size: 13)).lineLimit(2)
                     Spacer()
-                    Button("Restart…") {
+                    Button("Restart") {
                         if Ask.text("Restart \(machineName)?", "Save your work in \(machineName) first.", button: "Restart") != nil {
                             model.onRestart()
                         }
@@ -475,8 +475,8 @@ private struct AttachedDisks: View {
                     Text("No additional disks").foregroundStyle(Theme.text2)
                 }
                 Spacer()
-                Button("New Disk…") { model.newDisk(in: NSApp.keyWindow) }.disabled(!model.canAddDisk)
-                Button("Add Existing…") { model.addDisk(in: NSApp.keyWindow) }.disabled(!model.canAddDisk)
+                Button("New Disk") { model.newDisk(in: NSApp.keyWindow) }.disabled(!model.canAddDisk)
+                Button("Add Existing") { model.addDisk(in: NSApp.keyWindow) }.disabled(!model.canAddDisk)
             }
         }
     }
@@ -494,7 +494,7 @@ private struct DiskAccess: View {
                     Text(saved ? "Touch ID or passphrase" : "Passphrase")
                         .foregroundStyle(.secondary)
                     if saved {
-                        Button("Forget Saved Key…") { confirming = true }
+                        Button("Forget Saved Key") { confirming = true }
                             .confirmationDialog("Forget the key for this disk and its copies?", isPresented: $confirming) {
                                 Button("Forget Key", role: .destructive) {
                                     do {
@@ -599,7 +599,7 @@ struct SharingTab: View {
                         Text("No shared folders").foregroundStyle(Theme.text2)
                         Spacer()
                     }
-                    Button("Add Folder…") { model.addFolder(in: NSApp.keyWindow) }
+                    Button("Add Folder") { model.addFolder(in: NSApp.keyWindow) }
                     if mounts.retrying {
                         ProgressView().controlSize(.small)
                         Text("Mounting…")

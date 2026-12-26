@@ -42,7 +42,7 @@ struct Welcome: View {
             }
             .padding(.top, 34)
             HStack(spacing: 24) {
-                Button("Import Disk Image…") { model.chooseImage(in: window) }
+                Button("Import Disk Image") { model.chooseImage(in: window) }
                 if model.asking {
                     Button("Cancel") { model.cancelNew() }.keyboardShortcut(.cancelAction)
                 } else {
@@ -164,7 +164,7 @@ struct NewLinux: View {
                 Spacer(minLength: 0)
                 Button("Cancel") { model.cancelNew() }
                     .ubutton(.secondary).keyboardShortcut(.cancelAction)
-                Button(d.image != nil ? "Import Disk" : d.encrypt ? "Set Passphrase…" : "Create Machine") {
+                Button(d.image != nil ? "Import Disk" : d.encrypt ? "Set Passphrase" : "Create Machine") {
                     if d.encrypt && d.image == nil { choosingPassphrase = true }
                     else { model.create() }
                 }
@@ -309,7 +309,7 @@ struct SetupPage: View {
                      badge: setup.needsAttention ? ("Needs attention", .off) : ("Setting up", .busy)) {
                 if first {
                     if setup.boot == .installing || setup.boot == .interrupted {
-                        Button(model.run == .stopping ? "Stopping…" : "Finish Later") {
+                        Button(model.run == .stopping ? "Stopping" : "Finish Later") {
                             guard Ask.text("Finish setting up later?", "\(name) will power off. Start it again to resume installation on this disk.", button: "Power Off") != nil else { return }
                             if model.setup?.machine == setup.machine { model.powerOff() }
                         }.ubutton(.secondary).disabled(model.run == .stopping)
@@ -345,7 +345,7 @@ struct SetupPage: View {
                         if setup.boot == .interrupted, let log = setup.installLog {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("Last messages from Linux").font(.headline).foregroundStyle(Theme.text)
-                                ScrollView {
+                                AppScrollView {
                                     Text(verbatim: log).font(.system(size: 12, design: .monospaced))
                                         .foregroundStyle(Theme.text2).textSelection(.enabled)
                                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -391,7 +391,7 @@ struct SetupPage: View {
                             .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 460)
                         ViewThatFits(in: .vertical) {
                             reason
-                            ScrollView { reason }
+                            AppScrollView { reason }
                         }
                         .frame(maxWidth: 480, maxHeight: 144)
                         HStack(spacing: 10) {

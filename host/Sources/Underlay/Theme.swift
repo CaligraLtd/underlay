@@ -60,6 +60,7 @@ struct UButton: ButtonStyle {
             .font(.system(size: size == .large ? 14 : size == .regular ? 13 : 12, weight: .semibold))
             .foregroundStyle(ink)
             .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, pad)
             .frame(height: height)
             .background(shape.fill(fill))
@@ -238,17 +239,53 @@ struct Note: View {
     }
 }
 
+/// Keep native momentum and scroll indicators, but stop at the content edges.
+struct AppScrollView<Content: View>: View {
+    private let axes: Axis.Set
+    private let content: Content
+
+    init(_ axes: Axis.Set = .vertical, @ViewBuilder content: () -> Content) {
+        self.axes = axes
+        self.content = content()
+    }
+
+    var body: some View {
+        ScrollView(axes) {
+            content.background(ScrollBounds().allowsHitTesting(false))
+        }
+    }
+}
+
+// SwiftUI's basedOnSize still bounces when the document is larger than
+// the viewport. Configure only the enclosing scroll view of this content.
+private struct ScrollBounds: NSViewRepresentable {
+    final class Marker: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            constrain()
+        }
+
+        func constrain() {
+            guard let scroll = enclosingScrollView else { return }
+            scroll.horizontalScrollElasticity = .none
+            scroll.verticalScrollElasticity = .none
+        }
+    }
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) { view.constrain() }
+}
+
 /// Shared by the library's machine tabs and app preferences. Keep titles
 /// outside the cards and let the content decide which rows are visible.
 struct SettingsPage<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        ScrollView {
+        AppScrollView {
             VStack(alignment: .leading, spacing: 20) { content }
                 .padding(.bottom, 12)
         }
-        .scrollBounceBehavior(.basedOnSize)
         .scrollIndicatorsFlash(onAppear: true)
         .contentMargins(.trailing, -16, for: .scrollIndicators)
         .font(.system(size: 13))

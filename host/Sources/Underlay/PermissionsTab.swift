@@ -35,11 +35,11 @@ private struct AccessAction: View {
         switch status {
         case .authorized:
             Text("Allowed").foregroundStyle(.secondary)
-            Button("Manage…") { Permissions.openPrivacySettings(item) }
+            Button("Manage") { Permissions.openPrivacySettings(item) }
         case .restricted:
             Text("Restricted by macOS").foregroundStyle(.secondary)
         case .notDetermined where !askedForKeys:
-            Button("Allow…") {
+            Button("Allow") {
                 if item == .accessibility {
                     askedForKeys = true
                     Permissions.askKeys()
@@ -56,7 +56,7 @@ private struct AccessAction: View {
             .disabled(waiting)
             .accessibilityLabel("Allow \(item.rawValue)")
         default:
-            Button("Open System Settings…") { Permissions.openPrivacySettings(item) }
+            Button("Open System Settings") { Permissions.openPrivacySettings(item) }
                 .accessibilityLabel("Open \(item.rawValue) in System Settings")
         }
     }

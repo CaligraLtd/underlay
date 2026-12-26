@@ -173,7 +173,7 @@ struct IntegrationsTab: View {
                         }
                     }
                     LabeledContent("Show Mac apps in the Linux launcher") {
-                        Button("Add App…") { model.addApp(in: NSApp.keyWindow) }
+                        Button("Add App") { model.addApp(in: NSApp.keyWindow) }
                     }
                 }
             }
@@ -212,7 +212,7 @@ struct TerminalCommandRow: View {
             Spacer(minLength: 4)
             switch model.commandStatus {
             case .available:
-                Button("Install…", action: model.installCommand).ubutton(.secondary, .small)
+                Button("Install", action: model.installCommand).ubutton(.secondary, .small)
             case .installed:
                 Text("Installed").font(.callout).foregroundStyle(Theme.text2)
             case .occupied:
@@ -267,7 +267,7 @@ struct GeneralTab: View {
             SettingsGroup("Diagnostics") {
                 Toggle("Show frame statistics", isOn: $model.hud)
                 LabeledContent("Diagnostic report") {
-                    Button("Review…") { report = model.diagnostics() }
+                    Button("Review") { report = model.diagnostics() }
                 }
                 LabeledContent("Logs") {
                     Button("Show in Finder") { model.onLogs() }
