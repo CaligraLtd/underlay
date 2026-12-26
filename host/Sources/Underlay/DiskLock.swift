@@ -198,7 +198,7 @@ final class DiskLock {
         guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return done(.recover) }
         self.context = context
         let app = NSApp.delegate as? App
-        app?.beginDialog(system: true)
+        app?.beginDialog()
         NSApp.activate(ignoringOtherApps: true)
         context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "unlock the Linux disk") { [weak self] ok, error in
             DispatchQueue.main.async {

@@ -3,8 +3,8 @@ import Testing
 
 @Test @MainActor func nestedPassphraseKeepsInputSuspendedUntilBothPromptsClose() {
     let app = App(options: Options())
-    app.beginDialog(system: true)
-    app.beginDialog(system: false)
+    app.beginDialog()
+    app.beginDialog()
     app.endDialog()
     #expect(app.capture.suspended && app.askingSystem == 1)
     app.endDialog()

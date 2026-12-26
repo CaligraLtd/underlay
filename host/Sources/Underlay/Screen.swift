@@ -273,8 +273,13 @@ final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
         view.refreshCursor()
     }
 
+    func setDialogActive(_ active: Bool) {
+        guard !styleMask.contains(.titled) else { return }
+        level = active ? .normal : NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+    }
+
     private func configureCovering() {
-        level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+        setDialogActive(false)
         // GuestSpace.restore orders each off-Space scanout back in.
         collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary, .moveToActiveSpace]
         hasShadow = false

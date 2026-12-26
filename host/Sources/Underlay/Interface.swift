@@ -513,19 +513,19 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         else { NSApp.activate(ignoringOtherApps: true) }
     }
 
-    // A system prompt cannot be raised like our own alert. Leave Linux
-    // parked until explicitly requested, even after a nested passphrase alert.
-    func beginDialog(system: Bool) {
+    // macOS owns the Touch ID window. Lower the guest in place so both
+    // system prompts and our alerts can use their native modal levels.
+    // Keep it there through a nested fallback to the disk passphrase.
+    func beginDialog() {
         askingSystem += 1
         capture.suspended = true
         guard launched else { return }
-        if system || NSApp.isHidden {
+        if NSApp.isHidden {
             if !parked { parkGuest() }
-            if NSApp.isHidden {
-                NSApp.unhideWithoutActivation()
-                windows.values.forEach { $0.orderOut(nil) }
-            }
+            NSApp.unhideWithoutActivation()
+            windows.values.forEach { $0.orderOut(nil) }
         } else if askingSystem == 1 {
+            windows.values.forEach { $0.setDialogActive(true) }
             hideEscape()
             hideEdgeBar()
             releasePointer()
@@ -538,6 +538,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         guard askingSystem > 0 else { return }
         askingSystem -= 1
         guard askingSystem == 0 else { return }
+        windows.values.forEach { $0.setDialogActive(false) }
         capture.suspended = false
         guard launched, !stopping, !restarting, !options.background,
               guestVisible, library?.isVisible != true, NSApp.isActive, !NSApp.isHidden else { return }

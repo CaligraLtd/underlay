@@ -426,7 +426,7 @@ final class Touch: ObservableObject {
         guard !service.isEmpty, !user.isEmpty else { return no() }
         current = (id, context)
         let app = NSApp.delegate as? App
-        app?.beginDialog(system: true)
+        app?.beginDialog()
         context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
                                localizedReason: f.count > 4 ? "unlock Linux for \(user)" : "approve \(service) for \(user) in Linux") { [weak self] ok, _ in
             DispatchQueue.main.async {

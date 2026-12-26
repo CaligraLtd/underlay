@@ -31,39 +31,22 @@ final class PreviewSession {
 
 /// The questions the app asks in an alert.
 enum Ask {
-    // AppKit can reset an alert's level during runModal. For disk unlock,
-    // take every covering screen out of the window stack before giving the
-    // secure field focus. endDialog restores them only if still in Linux.
-    static func prepareUnlock(_ alert: NSAlert, field: NSSecureTextField, screens: [NSWindow]) {
-        for screen in screens where !screen.styleMask.contains(.titled) {
-            screen.orderOut(nil)
-        }
+    static func prepare(_ alert: NSAlert) {
         alert.layout()
         alert.window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
-        alert.window.initialFirstResponder = field
+        alert.window.level = .modalPanel
+        if let field = alert.accessoryView as? NSSecureTextField {
+            alert.window.initialFirstResponder = field
+        }
     }
 
     @discardableResult
     static func run(_ alert: NSAlert) -> NSApplication.ModalResponse {
         guard let app = NSApp.delegate as? App else { return alert.runModal() }
-        app.beginDialog(system: false)
+        app.beginDialog()
         defer { app.endDialog() }
         NSApp.activate(ignoringOtherApps: true)
-        if let field = alert.accessoryView as? NSSecureTextField {
-            prepareUnlock(alert, field: field, screens: Array(app.windows.values))
-            return alert.runModal()
-        }
-        guard app.guestVisible, !app.options.windowed, let guest = app.windows.values.map(\.level).max()
-        else { return alert.runModal() }
-        let level = NSWindow.Level(rawValue: max(guest.rawValue + 1, NSWindow.Level.mainMenu.rawValue + 2))
-        alert.window.level = level
-        alert.window.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .stationary]
-        // AppKit can lower the window as it enters the modal run loop.
-        let keep = Timer(timeInterval: 0.05, repeats: true) { _ in
-            if alert.window.level != level { alert.window.level = level }
-        }
-        RunLoop.main.add(keep, forMode: .common)
-        defer { keep.invalidate() }
+        prepare(alert)
         return alert.runModal()
     }
 
