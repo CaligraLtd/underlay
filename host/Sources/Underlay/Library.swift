@@ -31,12 +31,28 @@ final class PreviewSession {
 
 /// The questions the app asks in an alert.
 enum Ask {
+    // AppKit can reset an alert's level during runModal. For disk unlock,
+    // take every covering screen out of the window stack before giving the
+    // secure field focus. endDialog restores them only if still in Linux.
+    static func prepareUnlock(_ alert: NSAlert, field: NSSecureTextField, screens: [NSWindow]) {
+        for screen in screens where !screen.styleMask.contains(.titled) {
+            screen.orderOut(nil)
+        }
+        alert.layout()
+        alert.window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        alert.window.initialFirstResponder = field
+    }
+
     @discardableResult
     static func run(_ alert: NSAlert) -> NSApplication.ModalResponse {
         guard let app = NSApp.delegate as? App else { return alert.runModal() }
         app.beginDialog(system: false)
         defer { app.endDialog() }
         NSApp.activate(ignoringOtherApps: true)
+        if let field = alert.accessoryView as? NSSecureTextField {
+            prepareUnlock(alert, field: field, screens: Array(app.windows.values))
+            return alert.runModal()
+        }
         guard app.guestVisible, !app.options.windowed, let guest = app.windows.values.map(\.level).max()
         else { return alert.runModal() }
         let level = NSWindow.Level(rawValue: max(guest.rawValue + 1, NSWindow.Level.mainMenu.rawValue + 2))
