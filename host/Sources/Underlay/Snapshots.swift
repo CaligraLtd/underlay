@@ -36,7 +36,7 @@ enum Snapshots {
 
         func shot(_ name: String, _ set: @escaping () -> Void) -> (String, () -> Int) {
             (name, {
-                library.window.setContentSize(NSSize(width: 1040, height: 680))
+                library.window.setContentSize(NSSize(width: 902, height: 580))
                 model.previews.removeAll()
                 model.tab = .overview
                 model.preferences.commandStatus = .available
@@ -45,6 +45,7 @@ enum Snapshots {
                 model.preferences.setAccess(RequiredAccess(keys: true, microphone: .authorized, camera: .authorized))
                 set()
                 if model.setup == nil { model.previews["fedora"] = frame }
+                if model.machines.isEmpty { library.window.setContentSize(NSSize(width: 680, height: 580)) }
                 library.window.orderBack(nil)
                 return library.window.windowNumber
             })
@@ -81,8 +82,7 @@ enum Snapshots {
                 model.draft.name = "alex"
                 model.draft.encrypt = true
             },
-            shot("setup-terminal-installed") {
-                model.preferences.commandStatus = .installed
+            shot("setup-arch") {
                 var s = LibraryModel.Setup(machine: "arch", source: "Arch Linux", desktop: .hyprland, imported: false)
                 s.progress = 0.31; s.status = "Downloading Arch Linux, 212 of 678 MB"
                 model.stage([arch], selected: "arch", setup: s)
@@ -102,7 +102,7 @@ enum Snapshots {
                 s.phase = .firstBoot; s.progress = 1; s.boot = .installing
                 model.stage([fedora], selected: "fedora", guest: "fedora", run: .starting, setup: s)
             },
-            shot("setup-terminal-small") {
+            shot("setup-small") {
                 library.window.setContentSize(NSSize(width: 870, height: 550))
                 var s = LibraryModel.Setup(machine: "fedora", source: "Fedora 45", desktop: .gnome, imported: false)
                 s.phase = .firstBoot; s.boot = .installing
@@ -117,15 +117,20 @@ enum Snapshots {
                 model.stage(all, selected: "fedora", guest: "fedora", run: .running)
                 model.tab = .overview
             },
-            shot("menu") {
-                model.stage(all, selected: "fedora", guest: "fedora", run: .running)
-                model.settingsMenuOpen = true
+            shot("single") {
+                model.stage([fedora], selected: "fedora", guest: "fedora", run: .running)
+                library.window.setContentSize(NSSize(width: 680, height: 580))
             },
-            shot("menu-access") {
+            shot("settings-single") {
+                library.window.setContentSize(NSSize(width: 680, height: 580))
+                model.stage([fedora], selected: "fedora", guest: "fedora", run: .running)
+                model.showSettings()
+            },
+            shot("sharing-denied") {
                 model.stage(all, selected: "fedora")
-                model.readAccess = { RequiredAccess(keys: true, microphone: .denied, camera: .authorized) }
+                model.readAccess = { RequiredAccess(keys: true, microphone: .denied, camera: .denied) }
                 model.refreshAccess()
-                model.settingsMenuOpen = true
+                model.showMachine(.sharing)
             },
             shot("suspended") {
                 model.stage(all, selected: "fedora", guest: "fedora", run: .suspended)
@@ -154,7 +159,7 @@ enum Snapshots {
                     AttachedDisk(path: "/Volumes/Archive/photos.img", name: "photos", format: .raw, readOnly: true),
                 ]
                 model.stage([disks, arch, work], selected: "fedora")
-                model.tab = .resources
+                model.tab = .storage
             },
             shot("second") {
                 model.stage(all, selected: "fedora", guest: "fedora", run: .running)
@@ -192,7 +197,7 @@ enum Snapshots {
                 model.stage(many, selected: many[0].id, guest: many[0].id, run: .running)
             },
         ]
-        for tab in [LibraryModel.Tab.sharing, .resources, .displays, .snapshots] {
+        for tab in [LibraryModel.Tab.sharing, .resources, .storage, .displays, .snapshots] {
             steps.append(shot("tab-\(tab.title.lowercased())") {
                 if tab == .sharing { model.stage(all, selected: "fedora") }
                 else { model.stage(all, selected: "fedora", guest: "fedora", run: .running) }
@@ -203,8 +208,7 @@ enum Snapshots {
             let name = tab.title.lowercased().replacingOccurrences(of: " ", with: "-")
             steps.append(shot("settings-\(name)") {
                 model.stage(all, selected: "fedora", guest: "fedora", run: .running)
-                model.pane = .settings
-                model.settingsTab = tab
+                model.showSettings(tab)
             })
         }
         steps.append(shot("small-retry") {

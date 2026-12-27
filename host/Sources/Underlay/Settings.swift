@@ -82,12 +82,6 @@ final class SettingsModel: ObservableObject {
         onDisplays()
     }
 
-    /// The notch choice belongs to the display, not the machine.
-    func hideNotch(_ display: String, _ on: Bool) {
-        Screens.setHideNotch(on, of: display)
-        displays = Screens.connected(machine: target)
-    }
-
     /// A cable in or out while the page shows.
     func refreshDisplays() {
         let now = Screens.connected(machine: booted != nil && target.id == Machines.current.id ? Machines.current : target)
@@ -147,10 +141,14 @@ final class SettingsModel: ObservableObject {
         guard let running = booted else { return [] }
         let next = machine
         var sections = [String]()
-        if running.cpus != next.cpus || running.memoryMiB != next.memoryMiB || running.diskBytes != next.diskBytes
-            || running.nested != next.nested || running.bridgeInterface != next.bridgeInterface
-            || running.nativeBridgeInterface != next.nativeBridgeInterface || running.disks != next.disks {
+        if running.cpus != next.cpus || running.memoryMiB != next.memoryMiB || running.nested != next.nested {
             sections.append(LibraryModel.Tab.resources.title)
+        }
+        if running.diskBytes != next.diskBytes || running.disks != next.disks {
+            sections.append(LibraryModel.Tab.storage.title)
+        }
+        if running.bridgeInterface != next.bridgeInterface || running.nativeBridgeInterface != next.nativeBridgeInterface {
+            sections.append("Network")
         }
         if running.shares != next.shares, liveShares?.pending == nil {
             sections.append(LibraryModel.Tab.sharing.title)
@@ -364,66 +362,93 @@ struct RestartNote: View {
 struct MachineTab: View {
     @ObservedObject var model: SettingsModel
 
+    @Binding var destination: LibraryModel.Tab
+    let running: Bool
+
+    private func link(_ tab: LibraryModel.Tab, _ symbol: String, _ detail: String) -> some View {
+        Button { destination = tab } label: {
+            HStack(spacing: 12) {
+                Image(systemName: symbol).frame(width: 26, height: 26)
+                    .foregroundStyle(.white).background(Theme.accent, in: RoundedRectangle(cornerRadius: 7))
+                Text(tab.title)
+                Spacer()
+                Text(detail).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
     var body: some View {
         SettingsPage {
-            SettingsGroup("Hardware") {
-                LabeledContent {
-                    Slider(value: $model.cpus, in: 1...Double(model.maxCPUs), step: 1).frame(width: 190)
-                    Text("\(Int(model.cpus))").monospacedDigit().frame(width: 44, alignment: .trailing)
-                } label: {
-                    Text("Processors")
-                }
-                LabeledContent {
-                    Slider(value: $model.memoryGB, in: 2...Double(max(4, model.maxMemoryGB - 2)), step: 1).frame(width: 190)
-                    Text("\(Int(model.memoryGB)) GB").monospacedDigit().frame(width: 44, alignment: .trailing)
-                } label: {
-                    Text("Memory")
-                    Text("\(model.maxMemoryGB) GB installed on this Mac")
-                }
-                LabeledContent {
-                    Stepper("\(model.diskGB) GB", value: $model.diskGB, in: model.minDiskGB...max(4096, model.minDiskGB), step: 4)
-                } label: {
-                    Text("Disk capacity")
-                    Text("\(Config.gigabytes(model.diskUsed)) used on this Mac")
-                }
-                if SettingsModel.canNest || model.nested {
-                    Toggle(isOn: $model.nested) {
-                        Text("Nested virtualization")
-                        Text(SettingsModel.canNest
-                             ? "Run virtual machines with KVM in Linux. This may reduce performance."
-                             : "Turn this off to start Linux on this Mac.")
+            switch destination {
+            case .storage:
+                SettingsGroup("System disk", note: "Increasing capacity is permanent. Space is used as needed.") {
+                    LabeledContent {
+                        Stepper("\(model.diskGB) GB", value: $model.diskGB, in: model.minDiskGB...max(4096, model.minDiskGB), step: 4)
+                    } label: {
+                        Text("Disk capacity")
+                        Text("\(Config.gigabytes(model.diskUsed)) used on this Mac")
                     }
                 }
+                AttachedDisks(model: model)
+                if let volume = model.target.encryptedVolume {
+                    DiskAccess(volume: volume).id(volume)
+                } else if model.target.desktop != nil {
+                    SettingsGroup("Disk encryption") {
+                        LabeledContent("Encryption", value: "Off")
+                    }
+                }
+            default:
+                SettingsGroup("Hardware") {
+                    LabeledContent {
+                        Slider(value: $model.cpus, in: 1...Double(model.maxCPUs), step: 1).frame(width: 190)
+                        Text("\(Int(model.cpus))").monospacedDigit().frame(width: 44, alignment: .trailing)
+                    } label: {
+                        Text("Processors")
+                    }
+                    LabeledContent {
+                        Slider(value: $model.memoryGB, in: 2...Double(max(4, model.maxMemoryGB - 2)), step: 1).frame(width: 190)
+                        Text("\(Int(model.memoryGB)) GB").monospacedDigit().frame(width: 44, alignment: .trailing)
+                    } label: {
+                        Text("Memory")
+                        Text("\(model.maxMemoryGB) GB installed on this Mac")
+                    }
+                    if SettingsModel.canNest || model.nested {
+                        Toggle(isOn: $model.nested) {
+                            Text("Nested virtualization")
+                            Text(SettingsModel.canNest
+                                 ? "Run virtual machines with KVM in Linux. This may reduce performance."
+                                 : "Turn this off to start Linux on this Mac.")
+                        }
+                    }
+                    Picker("Network", selection: Binding(get: { model.networkChoice }, set: model.selectNetwork)) {
+                        Text("Shared with macOS").tag("shared")
+                        ForEach(model.hostInterfaces, id: \.self) { nic in
+                            Text("Bridged via \(LAN.label(for: nic, names: model.interfaceNames))").tag("native:\(nic)")
+                        }
+                        ForEach(model.bridges.keys.sorted(), id: \.self) { nic in
+                            Text("External bridge via \(LAN.label(for: nic, names: model.interfaceNames))").tag("external:\(nic)")
+                        }
+                        if let nic = model.nativeBridgeInterface, !model.hostInterfaces.contains(nic) {
+                            Text("\(LAN.label(for: nic, names: model.interfaceNames)) unavailable").tag("native:\(nic)")
+                        }
+                        if let nic = model.bridgeInterface, model.bridges[nic] == nil {
+                            Text("External bridge \(LAN.label(for: nic, names: model.interfaceNames)) unavailable").tag("external:\(nic)")
+                        }
+                    }
+                    if model.nativeBridgeInterface != nil || model.bridgeInterface != nil {
+                        Text("Linux is visible on the local network. Port forwarding is off.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                SettingsGroup {
+                    link(.storage, "internaldrive", "\(model.diskGB) GB system disk")
+                    link(.sharing, "folder", "Folders and devices")
+                    link(.displays, "display", model.ownDisplays ? "Custom" : "Use defaults")
+                }
+                PlatformChoice(machine: model.target).id(model.target.id).disabled(running)
             }
-            AttachedDisks(model: model)
-            SettingsGroup("Network") {
-                Picker("Connection", selection: Binding(get: { model.networkChoice }, set: model.selectNetwork)) {
-                    Text("Shared with macOS").tag("shared")
-                    ForEach(model.hostInterfaces, id: \.self) { nic in
-                        Text("Bridged via \(LAN.label(for: nic, names: model.interfaceNames))").tag("native:\(nic)")
-                    }
-                    ForEach(model.bridges.keys.sorted(), id: \.self) { nic in
-                        Text("External bridge via \(LAN.label(for: nic, names: model.interfaceNames))").tag("external:\(nic)")
-                    }
-                    if let nic = model.nativeBridgeInterface, !model.hostInterfaces.contains(nic) {
-                        Text("\(LAN.label(for: nic, names: model.interfaceNames)) unavailable").tag("native:\(nic)")
-                    }
-                    if let nic = model.bridgeInterface, model.bridges[nic] == nil {
-                        Text("External bridge \(LAN.label(for: nic, names: model.interfaceNames)) unavailable").tag("external:\(nic)")
-                    }
-                }
-                if model.nativeBridgeInterface != nil || model.bridgeInterface != nil {
-                    Text("Linux is visible on the local network. Port forwarding is off.")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-            }
-            if let volume = model.target.encryptedVolume {
-                DiskAccess(volume: volume).id(volume)
-            } else if model.target.desktop != nil {
-                SettingsGroup("Disk encryption") {
-                    LabeledContent("Encryption", value: "Off")
-                }
-            }
+
         }
     }
 }
@@ -448,7 +473,7 @@ private struct AttachedDisks: View {
                     if !d.exists {
                         Text("Missing. Linux starts without it.")
                     } else if let size {
-                        Text("\(d.format.rawValue) · \(Config.gigabytes(size))")
+                        Text("\(d.format.rawValue), \(Config.gigabytes(size))")
                     } else {
                         Text("Unreadable image. Detach it before starting Linux.")
                     }
@@ -517,7 +542,6 @@ private struct DiskAccess: View {
 
 struct SharingTab: View {
     @ObservedObject var preferences: AppPreferences
-    let openPermissions: () -> Void
     @StateObject private var mounts = ShareMounts()
     @ObservedObject var model: SettingsModel
 
@@ -576,10 +600,14 @@ struct SharingTab: View {
 
     var body: some View {
         SettingsPage {
-            SettingsGroup("Camera and microphone", link: "Permissions", action: openPermissions) {
-                CameraControl(machine: model.target, allowed: preferences.access.camera == .authorized)
-                LabeledContent("Microphone", value: preferences.access.microphone == .authorized
-                    ? "Allowed for all machines" : "No access")
+            SettingsGroup("Camera and microphone") {
+                CameraControl(machine: model.target, preferences: preferences).id(model.target.id)
+                LabeledContent {
+                    AccessAction(item: .microphone, status: preferences.access.microphone, refresh: preferences.refreshPermissions)
+                } label: {
+                    Text("Microphone")
+                    Text("Applies to all machines.")
+                }
             }
             SettingsGroup("Shared folders", note: model.shares.isEmpty ? nil :
                 "Close open files in Linux before changing access.") {
@@ -622,14 +650,16 @@ struct DisplaysTab: View {
 
     var body: some View {
         SettingsPage {
-            SettingsGroup("Layout", link: model.ownDisplays ? nil : "Edit Display Defaults", action: openDefaults) {
-                Toggle(isOn: Binding(get: { !model.ownDisplays }, set: { model.setOwnDisplays(!$0) })) {
-                    Text("Use display defaults")
-                    Text(model.ownDisplays ? "Only new displays follow the defaults." : "Turn this off to customize the layout for this machine.")
+            SettingsGroup {
+                Toggle("Custom display layout", isOn: Binding(get: { model.ownDisplays }, set: model.setOwnDisplays))
+                if !model.ownDisplays {
+                    DisplayDiagram(displays: model.displays, give: nil)
+                    Button("Edit Display Defaults", action: openDefaults)
                 }
             }
-            DisplayAssignment(displays: model.displays, following: !model.ownDisplays,
-                              give: model.give, hideNotch: model.hideNotch)
+            if model.ownDisplays {
+                DisplayAssignment(displays: model.displays, give: model.give, hideNotch: nil)
+            }
         }
     }
 }
@@ -639,9 +669,9 @@ struct DefaultDisplaysTab: View {
 
     var body: some View {
         SettingsPage {
-            DisplayAssignment(displays: model.defaultDisplays, following: false,
+            DisplayAssignment(displays: model.defaultDisplays,
                               give: model.give, hideNotch: model.hideNotch)
-            SettingsGroup("New displays") {
+            SettingsGroup {
                 Picker("Assign new displays to", selection: $model.newDisplayOwner) {
                     Text("Linux").tag(Owner.linux)
                     Text("macOS").tag(Owner.mac)
@@ -652,11 +682,16 @@ struct DefaultDisplaysTab: View {
     }
 }
 
-private struct DisplayAssignment: View {
+private struct DisplayDiagram: View {
     let displays: [ConnectedDisplay]
-    let following: Bool
-    let give: (String, Owner) -> Void
-    let hideNotch: (String, Bool) -> Void
+    let give: ((String, Owner) -> Void)?
+
+    var body: some View {
+        if !displays.isEmpty {
+            GeometryReader { g in arrangement(in: g.size) }
+                .frame(height: 170)
+        }
+    }
 
     private func arrangement(in size: CGSize) -> some View {
         let frames = displays.map(\.screen.frame)
@@ -668,10 +703,7 @@ private struct DisplayAssignment: View {
             ForEach(displays) { d in
                 let f = d.screen.frame
                 let linux = d.owner == .linux
-                Button {
-                    give(d.id, d.owner.other)
-                } label: {
-                    VStack(spacing: 2) {
+                let tile = VStack(spacing: 2) {
                         Text(d.name).font(.system(size: 11, weight: .medium)).lineLimit(1)
                         Text(linux ? "Linux" : "macOS").font(.system(size: 10))
                     }
@@ -683,17 +715,28 @@ private struct DisplayAssignment: View {
                     .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
                         .strokeBorder(linux ? Brand.accent : Color.primary.opacity(0.3), lineWidth: 1.5))
                     .contentShape(Rectangle())
+                Group {
+                    if let give, displays.count > 1 {
+                        Button { give(d.id, d.owner.other) } label: { tile }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Gives the display to the other system")
+                    } else {
+                        tile.accessibilityElement(children: .combine)
+                    }
                 }
-                .buttonStyle(.plain)
-                .disabled(!choice || following)
                 .accessibilityLabel("\(d.name), \(linux ? "Linux" : "macOS")")
-                .accessibilityHint("Gives the display to the other system")
                 // AppKit's y grows upwards from the main screen's bottom.
                 .offset(x: ox + (f.minX - all.minX) * k + 2, y: oy + (all.maxY - f.maxY) * k + 2)
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
+}
+
+private struct DisplayAssignment: View {
+    let displays: [ConnectedDisplay]
+    let give: (String, Owner) -> Void
+    let hideNotch: ((String, Bool) -> Void)?
 
     private func owner(_ d: ConnectedDisplay) -> Binding<Owner> {
         Binding(get: { d.owner }, set: { give(d.id, $0) })
@@ -705,9 +748,8 @@ private struct DisplayAssignment: View {
     var body: some View {
         SettingsGroup("Connected displays", note: choice
             ? "Arrange displays in macOS System Settings."
-            : "Connect another display to use Linux and macOS side by side.") {
-            GeometryReader { g in arrangement(in: g.size) }
-                .frame(height: 170)
+            : nil) {
+            DisplayDiagram(displays: displays, give: give)
 
             // Each display's own row, then its notch choice. A lone notched
             // panel has the choice too, without the owner row.
@@ -719,14 +761,13 @@ private struct DisplayAssignment: View {
                             Text("macOS").tag(Owner.mac)
                         }
                         .labelsHidden().pickerStyle(.segmented).frame(width: 174)
-                        .disabled(following)
                     } label: {
                         Text(d.name)
                         let m = Screens.mode(d.screen, hideNotch: d.hideNotch)
                         Text(verbatim: "\(m.width) × \(m.height)")
                     }
                 }
-                if Screens.notchInset(d.screen) > 0 {
+                if let hideNotch, Screens.notchInset(d.screen) > 0 {
                     Toggle(isOn: Binding(get: { d.hideNotch }, set: { hideNotch(d.id, $0) })) {
                         Text("Hide the notch on \(d.name)")
                         let m = Screens.mode(d.screen, hideNotch: true)

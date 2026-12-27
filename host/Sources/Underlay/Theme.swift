@@ -47,8 +47,7 @@ struct UButton: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let height: CGFloat = size == .large ? 40 : size == .regular ? 32 : 26
         let pad: CGFloat = size == .large ? 20 : size == .regular ? 14 : 10
-        let radius: CGFloat = size == .small ? 6 : 8
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let shape = Capsule()
         let fill: Color, ink: Color, stroke: Color
         switch kind {
         case .primary: (fill, ink, stroke) = (Theme.primary, .white, .clear)
@@ -303,7 +302,7 @@ struct SettingsGroup<Content: View>: View {
     let action: (() -> Void)?
     let content: Content
 
-    init(_ title: String, note: String? = nil, link: String? = nil, action: (() -> Void)? = nil,
+    init(_ title: String = "", note: String? = nil, link: String? = nil, action: (() -> Void)? = nil,
          @ViewBuilder content: () -> Content) {
         self.title = title
         self.note = note
@@ -314,16 +313,18 @@ struct SettingsGroup<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(title).font(.system(size: 14, weight: .semibold))
-                if let link, let action {
-                    Spacer()
-                    Button(action: action) {
-                        HStack(spacing: 4) {
-                            Text(link)
-                            Image(systemName: "chevron.right").font(.caption)
-                        }
-                    }.buttonStyle(.plain).foregroundStyle(Theme.accent)
+            if !title.isEmpty {
+                HStack {
+                    Text(title).font(.system(size: 14, weight: .semibold))
+                    if let link, let action {
+                        Spacer()
+                        Button(action: action) {
+                            HStack(spacing: 4) {
+                                Text(link)
+                                Image(systemName: "chevron.right").font(.caption)
+                            }
+                        }.buttonStyle(.plain).foregroundStyle(Theme.accent)
+                    }
                 }
             }
             Card {

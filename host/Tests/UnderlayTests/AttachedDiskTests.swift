@@ -133,7 +133,7 @@ func newQcow2ImagesAreSmallAndReadBack(bytes: UInt64) throws {
     #expect(!model.needsRestart)
     started.disks.append(AttachedDisk(path: "/tmp/data.qcow2", name: "data", format: .qcow2, readOnly: false))
     model.booted = started
-    #expect(model.pendingSections == [LibraryModel.Tab.resources.title])
+    #expect(model.pendingSections == [LibraryModel.Tab.storage.title])
 }
 
 @Test func existingImageKeepsItsFormatAcrossBoots() throws {

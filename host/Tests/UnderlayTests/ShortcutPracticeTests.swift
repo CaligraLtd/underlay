@@ -26,35 +26,20 @@ private let h = UInt16(kVK_ANSI_H)
     #expect(state.released)
 }
 
-@Test @MainActor func onboardingRunsOnceWithoutRequiringAccess() throws {
-    let suite = "underlay-practice-\(UUID().uuidString)"
-    let defaults = try #require(UserDefaults(suiteName: suite))
-    defer { defaults.removePersistentDomain(forName: suite) }
+@Test @MainActor func firstRunCanChooseLinuxWithoutShortcutPractice() {
     let model = LibraryModel()
+    model.stage([], selected: nil)
     model.readAccess = { RequiredAccess(keys: false, microphone: .notDetermined, camera: .notDetermined) }
     model.refreshAccess()
-    model.beginOnboarding(defaults: defaults)
-    let session = try #require(model.practice)
-    model.showSettings(.general)
-    #expect(model.pane == .machine && !model.canOpenPicker)
-    model.finishPractice(session, success: false, defaults: defaults)
-    #expect(model.practice === session)
-    session.state.update(ShortcutPractice.modifiers, key: h)
-    model.finishPractice(session, success: true, defaults: defaults)
-    #expect(model.practice === session)
-    session.state.update([])
-    model.finishPractice(session, success: true, defaults: defaults)
+    model.new(.fedora)
     #expect(model.practice == nil)
-    let reopened = LibraryModel()
-    reopened.beginOnboarding(defaults: defaults)
-    #expect(reopened.practice == nil)
+    #expect(model.provisioning == .configuration && model.draft.distro == .fedora)
 }
 
 @Test @MainActor func replayPreservesTheRunningMachineAndReturnsToShortcuts() throws {
     let model = LibraryModel()
     let machine = Machine(id: "test-active", name: "Arch")
     model.stage([machine], selected: machine.id, guest: machine.id, run: .running)
-    model.beginOnboarding()
     #expect(model.practice == nil)
     model.showSettings(.shortcuts)
     model.replayShortcut()

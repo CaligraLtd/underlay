@@ -59,9 +59,18 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
                 _ = add(run == .suspended ? "Resume Linux" : "Open Linux", #selector(menuGoToLinux),
                         "h", run == .suspended ? "play" : "arrow.up.right", menu)
             }
-            if options.bundled, run == .running {
+            if canChangePresentation {
+                let mode = GuestAction.presentation(windowed: options.windowed)
+                _ = add(mode.label, #selector(toggleGuestPresentation), GuestShortcut.window.rawValue.lowercased(), mode.symbol, menu)
+            }
+            if options.bundled, run == .running, library?.model.setup == nil {
+                menu.addItem(.separator())
                 _ = add(GuestAction.sharing.label, #selector(menuSharing), "", GuestAction.sharing.symbol, menu)
-                _ = add(GuestAction.resources.label, #selector(menuResources), "", GuestAction.resources.symbol, menu)
+                let usb = menu.addItem(withTitle: "USB Devices", action: nil, keyEquivalent: "")
+                usb.image = NSImage(systemSymbolName: "cable.connector", accessibilityDescription: nil)
+                usb.submenu = NSMenu()
+                usb.submenu?.delegate = self
+                menu.addItem(.separator())
             }
             if run == .running, library?.model.setup == nil {
                 _ = add("Suspend Linux", #selector(menuSuspend), "s", "pause", menu)
@@ -72,26 +81,22 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             }
             menu.addItem(.separator())
         }
-        for m in all where m.id != guest || run == .off {
-            add("Start \(m.name)", #selector(menuOpenMachine(_:)), "", "play", menu).representedObject = m.id
+        let others = all.filter { $0.id != guest || run == .off }
+        let startMenu: NSMenu
+        if others.count > 1 {
+            let item = menu.addItem(withTitle: "Machines", action: nil, keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: "desktopcomputer", accessibilityDescription: nil)
+            startMenu = NSMenu(title: "Machines")
+            item.submenu = startMenu
+        } else {
+            startMenu = menu
+        }
+        for machine in others {
+            add("Start \(machine.name)", #selector(menuOpenMachine(_:)), "", "play", startMenu).representedObject = machine.id
         }
         if options.bundled {
-            let usb = menu.addItem(withTitle: "USB Devices", action: nil, keyEquivalent: "")
-            usb.image = NSImage(systemSymbolName: "cable.connector", accessibilityDescription: nil)
-            usb.submenu = NSMenu()
-            usb.submenu?.delegate = self
-
-            if !all.isEmpty { menu.addItem(.separator()) }
             _ = add(GuestAction.library.label, #selector(menuLibrary), "", GuestAction.library.symbol, menu)
-            if !all.isEmpty, !Permissions.keys {
-                _ = add("Review Permissions", #selector(menuPermissions), "", "exclamationmark.triangle", menu)
-            }
             _ = add("Settings", #selector(menuSettings), launched ? "," : "", "gearshape", menu)
-            _ = add("Show Logs", #selector(menuLogs), "", "doc.text", menu)
-        }
-        if canChangePresentation {
-            let mode = GuestAction.presentation(windowed: options.windowed)
-            _ = add(mode.label, #selector(toggleGuestPresentation), GuestShortcut.window.rawValue.lowercased(), mode.symbol, menu)
         }
         if launched {
             _ = add(UserDefaults.standard.bool(forKey: "hud") ? "Hide Frame Statistics" : "Show Frame Statistics",
@@ -117,7 +122,6 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     }
     @objc func menuLibrary() { performGuestAction(.library) }
     @objc func menuSharing() { performGuestAction(.sharing) }
-    @objc func menuResources() { performGuestAction(.resources) }
 
     private func updateUSBMenu(_ menu: NSMenu) {
         menu.removeAllItems()
@@ -191,7 +195,11 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     }
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(menuNewMachine) { return library?.model.canOpenPicker == true }
+        if item.action == #selector(menuNewMachine) { return library?.model.canOpenPicker == true && library?.hasSheet != true }
+        if item.action == #selector(menuMachineSection(_:)) {
+            guard let library else { return false }
+            return library.model.editable && !library.model.asking && library.model.practice == nil && !library.hasSheet
+        }
         if item.action == #selector(menuToggleDevice(_:)) {
             return !USBAttachments.shared.busy && (item.state == .on || guestState.run == .running)
         }
@@ -199,15 +207,22 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         return true
     }
 
+    @objc func menuMachineSection(_ item: NSMenuItem) {
+        guard let tab = LibraryModel.Tab(rawValue: item.tag), validateMenuItem(item) else { return }
+        library?.model.showMachine(tab)
+        library?.show()
+    }
+
+    @objc func menuShortcuts() {
+        showLibrary(settings: true)
+        library?.model.showSettings(.shortcuts)
+    }
+
     @objc func menuNewMachine() {
         guard let model = library?.model, model.canOpenPicker else { return }
         model.new()
     }
     @objc func menuSettings() { showLibrary(settings: true) }
-    @objc func menuPermissions() {
-        showLibrary(settings: true)
-        library?.model.showSettings(.permissions)
-    }
     @objc func menuOpenMachine(_ item: NSMenuItem) {
         guard let id = item.representedObject as? String, let m = Machines.all.first(where: { $0.id == id }) else { return }
         guard launched else {
@@ -253,7 +268,6 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         p.arguments = ["-c", "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; exec \"$@\"", "sh"] + open
         try? p.run()
     }
-    @objc func menuLogs() { showLogs() }
     @objc func menuHUD() { toggleHUD() }
 
     func toggleHUD() {
@@ -294,10 +308,24 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         main.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
+        if guest {
+            let machine = NSMenu(title: "Machine")
+            for tab in [LibraryModel.Tab.overview, .resources, .sharing, .storage, .displays, .snapshots] {
+                let item = machine.addItem(withTitle: tab.title, action: #selector(menuMachineSection(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = tab.rawValue
+            }
+            main.addItem(withTitle: "Machine", action: nil, keyEquivalent: "").submenu = machine
+        }
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         main.addItem(withTitle: "Window", action: nil, keyEquivalent: "").submenu = window
+        if guest {
+            let help = NSMenu(title: "Help")
+            help.addItem(withTitle: "Keyboard Shortcuts", action: #selector(menuShortcuts), keyEquivalent: "").target = self
+            main.addItem(withTitle: "Help", action: nil, keyEquivalent: "").submenu = help
+        }
         NSApp.mainMenu = main
     }
 
@@ -310,7 +338,6 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             l.model.state = { [weak self] in self?.guestState ?? (nil, .off) }
             let preferences = l.model.preferences
             preferences.onPrefs = { [weak self] in self?.prefs.resend() }
-            preferences.onHUD = { [weak self] in self.map { app in app.windows.keys.forEach { app.showHUD($0) } } }
             preferences.diagnostics = { [weak self] in self?.diagnostics() }
             preferences.onLogs = { [weak self] in self?.showLogs() }
             preferences.onDisplays = { [weak self] in
@@ -346,7 +373,6 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
                 l.model.readAccess = { nil }
             }
             l.model.load()
-            if !options.background { l.model.beginOnboarding() }
             library = l
         }
         guard let library else { return }
@@ -456,7 +482,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     /// Only an explicit return to Linux releases a guest pause.
     func goToLinux() {
         guard launched, !options.background, !stopping, askingSystem == 0,
-              NSApp.modalWindow == nil, library?.window.attachedSheet == nil else { return }
+              NSApp.modalWindow == nil, library?.hasSheet != true else { return }
         // Sample before syncScreens or unhide can start capture, hide
         // the cursor or park it at the edge of a display.
         if !options.windowed, !capture.on, !sleep.paused {
@@ -552,6 +578,22 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         takePointer()
         Gamepads.shared.focusChanged()
         sendClipboard()
+        showSwitchHint()
+    }
+
+    /// Keep the first hint passive so it never takes Linux keyboard or pointer focus.
+    private func showSwitchHint() {
+        guard options.bundled, !options.background, !options.windowed, !stopping,
+              !UserDefaults.standard.bool(forKey: ShortcutPractice.preference),
+              let window = NSApp.keyWindow as? ScreenWindow, NSApp.modalWindow == nil else { return }
+        UserDefaults.standard.set(true, forKey: ShortcutPractice.preference)
+        let hint = EscapeOverlay(over: window, stopping: false, hint: true)
+        switchHint = hint
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self, weak hint] in
+            guard let self, let hint, self.switchHint === hint else { return }
+            hint.close()
+            self.switchHint = nil
+        }
     }
 
     /// Suspends the guest as closing a lid would, the Mac staying awake,
@@ -599,6 +641,8 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     }
 
     func hideEscape() {
+        switchHint?.close()
+        switchHint = nil
         escapeTimer?.invalidate()
         escapeTimer = nil
         escape?.close()
@@ -611,12 +655,20 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
 final class EscapeOverlay {
     private let panel: NSPanel
 
-    init(over window: NSWindow, stopping: Bool) {
-        let host = NSHostingView(rootView: EscapeView(stopping: stopping, compact: window.frame.width < 660,
+    init(over window: NSWindow, stopping: Bool, hint: Bool = false) {
+        let host: NSView
+        if hint {
+            host = NSHostingView(rootView: Text("Press ⌃⌥⌘H to switch between Linux and macOS")
+                .font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
+                .padding(.horizontal, 20).padding(.vertical, 12)
+                .background(.black.opacity(0.82), in: Capsule()))
+        } else {
+            host = NSHostingView(rootView: EscapeView(stopping: stopping, compact: window.frame.width < 660,
                                                       mode: .presentation(windowed: window.styleMask.contains(.titled))))
+        }
         let size = host.fittingSize
         let f = window.frame
-        panel = NSPanel(contentRect: NSRect(x: f.midX - size.width / 2, y: f.midY - size.height / 2,
+        panel = NSPanel(contentRect: NSRect(x: f.midX - size.width / 2, y: hint ? f.minY + 68 : f.midY - size.height / 2,
                                             width: size.width, height: size.height),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.appearance = window.appearance

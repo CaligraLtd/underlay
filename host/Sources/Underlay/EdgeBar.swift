@@ -1,9 +1,7 @@
 // A bar at the top of the guest's screen: pushed against the middle of
 // the top edge, the pointer brings it down, and with it the Mac's own
 // cursor, which can click it. It names the Linux and has the way to the
-// library, sharing, resources and macOS. The pointer leaving it
-// puts it away and gives the pointer back to Linux. ("edgeBar" in the
-// defaults turns it off; the chords work whether it shows or not.)
+// library, sharing and macOS. Leaving the bar returns the pointer to Linux.
 import AppKit
 import SwiftUI
 
@@ -110,12 +108,12 @@ struct EdgeBarView: View {
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                 .padding(.leading, 5).padding(.trailing, 10)
             Divider().frame(height: 22).padding(.horizontal, 4)
-            ForEach([GuestAction.library, .sharing, .resources, .exitFullScreen], id: \.self) { item in
+            ForEach([GuestAction.library, .sharing, .exitFullScreen], id: \.self) { item in
                 Button { action(item) } label: {
-                    if compact, item != .exitFullScreen {
+                    if compact || item == .sharing {
                         Label(item.label, systemImage: item.symbol).labelStyle(.iconOnly)
                     } else {
-                        Label(item.label, systemImage: item.symbol)
+                        Label(item == .exitFullScreen ? "Window" : item.label, systemImage: item.symbol)
                     }
                 }
                 .ubutton(.quiet, .small)
@@ -130,8 +128,8 @@ struct EdgeBarView: View {
         }
         .fixedSize()
         .padding(.leading, 12).padding(.trailing, 7).frame(height: 46)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Theme.edge))
+        .background(.ultraThickMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.edge))
         .shadow(color: .black.opacity(0.24), radius: 12, y: 6)
         .padding(.horizontal, 30).padding(.bottom, 30)
     }
@@ -141,7 +139,7 @@ extension App {
     /// The pointer, the guest's, pushed up against the middle of the top
     /// edge of a screen: enough of that brings the bar. True when it did.
     func pushedAtTop(dx: CGFloat, dy: CGFloat) -> Bool {
-        guard edgeBar == nil, UserDefaults.standard.object(forKey: "edgeBar") as? Bool ?? true,
+        guard edgeBar == nil,
               let w = cursorWindow(), let hot = w.view.overlay.hotSpot() else { return false }
         let picture = w.view.tiles.rect(in: w.view.bounds)
         // The view's y grows upwards; an event's dy grows downwards. The

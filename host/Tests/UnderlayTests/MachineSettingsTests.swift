@@ -134,7 +134,7 @@ import Testing
     model.showMachine()
     #expect(model.editor?.target.id == other.id)
     #expect(model.tab == .displays)
-    model.showSettings(.permissions)
+    model.showSettings(.general)
     model.showMachine(.sharing)
     #expect(model.editor?.target.id == other.id)
     #expect(model.tab == .sharing)
@@ -163,35 +163,88 @@ import Testing
     model.booted?.cpus += 1
     model.booted?.memoryMiB += 1024
     model.booted?.openOnMac.toggle()
-    #expect(model.pendingSections == ["Resources", "Integrations"])
+    #expect(model.pendingSections == ["Configure", "Integrations"])
     model.booted?.shares.append(SharedFolder(path: "/tmp/example", name: "example", readOnly: true))
-    #expect(model.pendingSections == ["Resources", "Sharing", "Integrations"])
+    #expect(model.pendingSections == ["Configure", "Sharing", "Integrations"])
     model.booted?.hiddenNotches.insert("display-a")
-    #expect(model.pendingSections == ["Resources", "Sharing", "Integrations", "Displays"])
+    #expect(model.pendingSections == ["Configure", "Sharing", "Integrations", "Displays"])
     model.booted = model.machine
     #expect(model.pendingSections.isEmpty)
 }
 
-@MainActor @Test func settingsMenuClosesWithoutLosingTheInspectedMachine() {
+@MainActor @Test func inlineSettingsReturnToTheInspectedMachine() {
     let model = LibraryModel()
     let machine = Machine(id: "test-inspected", name: "Debian")
     model.stage([machine], selected: machine.id)
     model.showMachine(.sharing)
     for section in LibraryModel.SettingsTab.allCases {
-        model.settingsMenuOpen = true
         model.showSettings(section)
-        #expect(!model.settingsMenuOpen && model.settingsTab == section)
+        #expect(model.pane == .settings && model.settingsTab == section)
         model.showMachine()
         #expect(model.selected == machine.id && model.tab == .sharing)
     }
-    model.settingsMenuOpen = true
+    #expect(model.pane == .machine)
     #expect(model.canOpenPicker)
     model.new()
-    #expect(!model.settingsMenuOpen && !model.canOpenPicker)
+    #expect(model.pane == .machine && !model.canOpenPicker)
     model.new(.debian)
     model.draft.name = "alice"
     model.new()
     #expect(model.provisioning == .configuration && model.draft.name == "alice")
     model.cancelNew()
     #expect(model.canOpenPicker)
+}
+
+@MainActor @Test func switchingMachinesReturnsToPreviewAndKeepsTheGuest() {
+    let model = LibraryModel()
+    let machines = ["A", "B"].map { Machine(id: $0, name: $0) }
+    model.stage(machines, selected: "A", guest: "A", run: .running)
+    #expect(model.sidebarVisible)
+    model.tab = .storage
+    model.select("B")
+    #expect(model.tab == .overview && model.selected == "B")
+    #expect(model.guest == "A" && model.run == .running)
+    model.stage([machines[0]], selected: "A")
+    #expect(!model.sidebarVisible)
+}
+
+@MainActor @Test func customHardwareIsLocalToTheNewMachineDraft() {
+    let model = LibraryModel()
+    model.stage([], selected: nil)
+    model.new(.fedora)
+    model.draft.hardware = .init(cpus: 3, memoryGB: 6, diskGB: 192)
+    model.cancelNew()
+    model.new(.arch)
+    #expect(model.draft.hardware == nil)
+    #expect(LibraryModel.Draft.Hardware().diskGB == Machine.defaultDiskGB)
+}
+
+@MainActor @Test func distributionBackPreservesAccountAndHardwareUntilCancellation() {
+    let model = LibraryModel()
+    model.stage([], selected: nil)
+    model.new(.arch)
+    model.draft.name = "alex"
+    model.draft.desktop = .hyprland
+    model.draft.encrypt = true
+    model.draft.hardware = .init(cpus: 3, memoryGB: 6, diskGB: 192)
+    model.backToDistributions()
+    #expect(model.provisioning == .distribution)
+    model.new(.arch)
+    #expect(model.draft.desktop == .hyprland)
+    model.backToDistributions()
+    model.new(.fedora)
+    #expect(model.draft.desktop == .gnome)
+    #expect(model.draft.name == "alex" && model.draft.hardware?.diskGB == 192 && model.draft.encrypt)
+    model.backToDistributions()
+    model.cancelNew()
+    #expect(!model.asking && model.draft.hardware == nil && !model.draft.encrypt)
+}
+
+@MainActor @Test func shortcutsDoNotBecomeTheDefaultSettingsPage() {
+    let model = LibraryModel()
+    model.stage([], selected: nil)
+    model.showSettings(.shortcuts)
+    model.showMachine()
+    model.showSettings()
+    #expect(model.settingsTab == .general)
 }

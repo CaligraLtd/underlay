@@ -30,7 +30,10 @@ enum GuestAction: String {
         switch self {
         case .enterFullScreen: "arrow.up.left.and.arrow.down.right"
         case .exitFullScreen: "arrow.down.right.and.arrow.up.left"
-        default: tab?.symbol ?? "gauge.with.dots.needle.67percent"
+        case .library: "rectangle.grid.2x2"
+        case .sharing: "folder"
+        case .resources: "slider.horizontal.3"
+        case .performance: "gauge.with.dots.needle.67percent"
         }
     }
 

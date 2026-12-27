@@ -77,7 +77,7 @@ final class CameraSharing: ObservableObject {
         webcam.useEndpoint(nil, onProblem: nil)
     }
 
-    // Setup owns permission prompts. Never prompt in the background or
+    // Sharing owns permission prompts. Never prompt in the background or
     // reopen the relay after a detected revocation without a new opt-in.
     private func reconcile() {
         guard let machine, let endpoint else { return }
@@ -109,19 +109,40 @@ final class CameraSharing: ObservableObject {
 
 struct CameraControl: View {
     let machine: Machine
-    let allowed: Bool
+    @ObservedObject var preferences: AppPreferences
     @ObservedObject private var camera = CameraSharing.shared
+    @State private var waiting = false
+
+    private func share(_ enabled: Bool) {
+        guard enabled, preferences.access.camera == .notDetermined else {
+            camera.setSharing(enabled, for: machine)
+            return
+        }
+        waiting = true
+        let target = machine
+        AVCaptureDevice.requestAccess(for: .video) { granted in
+            DispatchQueue.main.async {
+                waiting = false
+                preferences.refreshPermissions()
+                if granted, Machines.all.contains(where: { $0.id == target.id && Int($0.created.timeIntervalSince1970) == Int(target.created.timeIntervalSince1970) }) {
+                    camera.setSharing(true, for: target)
+                }
+            }
+        }
+    }
 
     var body: some View {
-        Toggle(isOn: Binding(
-            get: { camera.shares(machine) },
-            set: { camera.setSharing($0, for: machine) }
-        )) {
-            Text("Share the built-in camera")
-            Text(allowed ? "Linux apps can use the camera whenever this machine runs."
-                         : "Allow camera access in Permissions.")
+        let status = preferences.access.camera
+        if (status == .denied || status == .restricted) && !camera.shares(machine) {
+            LabeledContent {
+                AccessAction(item: .camera, status: status, refresh: preferences.refreshPermissions)
+            } label: { Text("Built-in camera") }
+        } else {
+            Toggle(isOn: Binding(get: { camera.shares(machine) }, set: share)) {
+                Text("Share the built-in camera")
+                Text("Linux apps can use the camera whenever this machine runs.")
+            }.disabled(waiting)
         }
-        .disabled(!allowed && !camera.shares(machine))
         if camera.machine?.id == machine.id, let problem = camera.problem {
             Text(problem).foregroundStyle(.secondary)
         }

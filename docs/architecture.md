@@ -109,7 +109,7 @@ grows the last partition if necessary and extends the root filesystem.
 
 ### Additional disks
 
-**Resources → Additional disks** attaches up to eight more disk images
+**Configure → Storage → Additional disks** attaches up to eight more disk images
 to a machine. **New Disk…** writes an empty qcow2 image (version 3, 64 KiB
 clusters) in the machine's `disks` folder or wherever the user saves
 it. **Add Existing…** takes a qcow2 or raw image already on the Mac.
@@ -429,7 +429,7 @@ opens relays. When gvproxy restarts, the VMM replays its last snapshot
 on a separate worker. The agent sends a datagram to the private gateway
 to register an otherwise idle guest.
 
-In Resources, select **Bridged via** a host interface to connect Linux
+In Configure → Network, select **Bridged via** a host interface to connect Linux
 directly to that LAN without sudo. Interfaces show their macOS names and
 BSD identifiers, such as **Wi-Fi (en0)**. Underlay's `underlay-netd` helper,
 inspired by [HanaLima](https://github.com/izawa/HanaLima), is signed with
@@ -443,7 +443,7 @@ for bridge disconnections or guest queue saturation.
 
 When an administrator has configured a [socket_vmnet bridge](https://github.com/lima-vm/socket_vmnet)
 named `socket_vmnet.bridged.en0` or similar in `/var/run`, the Homebrew
-run directory or `/usr/local/var/run`, Resources also offers that external bridge.
+run directory or `/usr/local/var/run`, Network also offers that external bridge.
 Bridging bypasses gvproxy. Linux gets its own LAN address, services
 listening on that interface are reachable from the LAN and localhost
 forwarding is off. The VMM waits for agent protocol 10 before connecting
@@ -588,8 +588,10 @@ and `machine.json`, which stores the name, the distribution, the desktop,
 the kernel arguments of a machine that boots directly, processor count,
 memory, disk size and shared folders. The library, the app's window,
 lists the machines and creates, starts, renames, duplicates and deletes
-them. Each machine has Overview, Sharing, Resources, Displays and Snapshots
-tabs. A Settings menu at the foot of the sidebar opens app preferences.
+them. The selected machine opens on a desktop preview. Configure leads to
+hardware, storage, networking, sharing, displays and platform versions.
+Snapshots manages disk restore points. App preferences replace the detail
+pane until you return to the machine.
 
 `LibraryModel` owns one `AppPreferences` instance even with an empty library.
 It keeps the running `SettingsModel` wired to the guest when a different
@@ -630,7 +632,7 @@ off. Older installations with previews disabled resume saving on the next run.
 | `encryptedVolume` | LUKS UUID, present only for encrypted disks. |
 | `nested` | Off. Exposes KVM on supported Macs. |
 
-These values are read when the guest starts. The Resources tab
+These values are read when the guest starts. Configure
 indicates when a change requires a restart.
 
 The balloon reports free 2 MiB blocks. The VMM asks libkrun to replace
@@ -639,7 +641,7 @@ their backing pages, returning memory to macOS. For diagnostic comparisons
 
 Nested virtualization starts Linux at EL2 for KVM. The app checks support
 through Hypervisor.framework. A machine moved to an unsupported Mac can
-have nesting disabled in Resources.
+have nesting disabled in Configure.
 
 ### Building the disk
 

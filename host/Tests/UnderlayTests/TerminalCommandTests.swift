@@ -36,20 +36,3 @@ private func withCommand(_ run: (TerminalCommand) throws -> Void) throws {
         #expect(other == "elsewhere")
     }
 }
-
-@Test func terminalOfferIsOnlyForAnUnoccupiedPathDuringFirstMachineSetup() {
-    var setup = LibraryModel.Setup(machine: "linux", source: "Arch", desktop: .plasma, imported: false)
-    #expect(setup.offersTerminal(machineCount: 1, status: .available))
-    #expect(!setup.offersTerminal(machineCount: 1, status: .installed))
-    #expect(!setup.offersTerminal(machineCount: 1, status: .occupied))
-    #expect(!setup.offersTerminal(machineCount: 2, status: .available))
-    setup.phase = .firstBoot
-    setup.boot = .installing
-    #expect(setup.offersTerminal(machineCount: 1, status: .available))
-    setup.boot = .interrupted
-    #expect(!setup.offersTerminal(machineCount: 1, status: .available))
-    setup.phase = .failed("download")
-    #expect(!setup.offersTerminal(machineCount: 1, status: .available))
-    setup.phase = .cancelling
-    #expect(!setup.offersTerminal(machineCount: 1, status: .available))
-}

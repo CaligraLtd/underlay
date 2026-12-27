@@ -9,11 +9,11 @@ preserves the machine.
 
 | Stage | Owner | Evidence and recovery |
 | --- | --- | --- |
-| macOS access | `PermissionsTab`, `LibraryModel` | Only missing Accessibility access shows a shortcut warning. Camera and microphone access are optional. |
-| Practice switching | `ShortcutPractice`, `LibraryModel` | On first run with an empty library, practice ⌃⌥⌘H. Release the modifiers to continue automatically. Completion is saved per macOS user. Existing libraries can replay the exercise in Settings → Shortcuts. |
+| macOS access | `ShortcutAccess`, `CameraControl`, `LibraryModel` | Only missing Accessibility access shows a shortcut warning. Camera and microphone access are optional. |
+| Switching | `ShortcutPractice`, `LibraryModel` | Teach ⌃⌥⌘H during installation and on first entry. The optional exercise is in Help → Keyboard Shortcuts. |
 | Choose Linux | `Onboarding.swift`, `LibraryModel.Draft` | First run and New Machine use one picker. The distribution determines available desktops. An import keeps its accounts. |
 | Prepare disk | `Bundled.prepareDisk`, `ImageBuild` | The builder reports progress. Disk errors offer the build log and a retry. Cancellation waits for the worker before discarding the new machine. |
-| Terminal command (optional) | `SetupPage`, `TerminalCommand` | During setup of the first machine, offer to link `underlay` in `/usr/local/bin` if the path is free. Linux setup continues independently. Cancelling the Mac authorization leaves the command available in Settings → General. |
+| Terminal command (optional) | `GeneralTab`, `TerminalCommand` | Install the `underlay` link in `/usr/local/bin` from Settings → General. Leave existing files untouched. |
 | Encrypt disk (optional) | `DiskCreation`, `ImageBuild.provision` | New installs only. Confirm a recovery passphrase and optionally save a key for Touch ID. Verify the encrypted copy before creating the account. |
 | Create account | `account.rs`, `firstboot` | The service either consumes the account or prompts on tty1. The Mac stores the pending login preference without saving the password. |
 | Install desktop | `setup-desktop` | Package and configuration failures leave a pending desktop. Restart and Retry reboots that machine and reuses the existing account. Save any open work first. |
@@ -102,8 +102,8 @@ Also verify the following on the release build.
   and existing machines remain accessible. Check that the camera stays
   off until you enable sharing for that machine.
 - Try the switch shortcut with a missing modifier, then with all three.
-  Verify that the picker appears after release and stays available on
-  relaunch. During practice from Shortcuts, verify that a mistyped power
+  Verify the picker is available immediately on a fresh install and on
+  relaunch. During optional shortcut practice, verify that a mistyped power
   shortcut leaves the guest running.
 - Use only the keyboard, then VoiceOver. Verify machine name, state,
   selection, reorder actions and the return from Settings. Check long
@@ -117,7 +117,7 @@ Also verify the following on the release build.
   reconnect and switch full screen. Measure each output and idle CPU.
   Test a lid cycle, mouse handoff, Bluetooth routing and [USB device
   release](peripherals.md) with two identical devices. On an isolated
-  Mac and test LAN, select **Bridged via** an interface in Resources,
+  Mac and test LAN, select **Bridged via** an interface in Configure → Network,
   restart Linux and verify its LAN DHCP address, DNS, access to the host
   and router, and localhost isolation. Restart the guest and verify the
   Mac retains its address. Also check the shared network and any configured

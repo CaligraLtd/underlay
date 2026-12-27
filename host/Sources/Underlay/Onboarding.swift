@@ -8,50 +8,39 @@ struct Welcome: View {
     @State private var hover: Distro?
 
     var body: some View {
-        VStack(spacing: 0) {
-            Mark(size: 62)
-            Text("Choose a distribution").accessibilityAddTraits(.isHeader).font(.system(size: 28, weight: .bold)).foregroundStyle(Theme.text).padding(.top, 12)
-            Text("Choose a Linux system to install or import an existing disk.")
-                .font(.system(size: 14)).foregroundStyle(Theme.text2).padding(.top, 8)
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(356), spacing: 14), count: model.offered.count == 1 ? 1 : 2), spacing: 14) {
-                ForEach(model.offered) { d in
-                    Button { model.new(d) } label: {
-                        HStack(spacing: 16) {
-                            DistroMark(distro: d.rawValue, size: 46)
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                    Text(d.title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
-                                    Text(d.release).font(.system(size: 13)).foregroundStyle(Theme.text2)
-                                }
-                                Text(d.line).font(.system(size: 13)).foregroundStyle(Theme.text2)
-                                    .multilineTextAlignment(.leading).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text3)
-                        }
-                        .padding(.horizontal, 20).frame(height: 106)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(hover == d ? Theme.raised : Theme.surface))
-                        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(hover == d ? Theme.accent : Theme.edge))
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Choose your Linux distribution").font(.system(size: 26, weight: .bold)).accessibilityAddTraits(.isHeader)
+                Note("You’ll choose a desktop and create your account next.")
+            }
+            Card {
+                ForEach(model.offered) { distro in
+                    if distro != model.offered.first { Divider() }
+                    Button { model.new(distro) } label: {
+                        HStack(spacing: 15) {
+                            DistroMark(distro: distro.rawValue, size: 36)
+                            Text(distro.source).font(.system(size: 15, weight: .semibold))
+                            Spacer()
+                            Text(distro.desktops[0].title).foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                        }.padding(.horizontal, 18).frame(height: 64)
+                        .background(hover == distro ? Theme.accentSoft : .clear)
                         .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(d.title) \(d.release)")
-                    .accessibilityHint(d.line)
-                    .onHover { inside in hover = inside ? d : nil }
+                    }.buttonStyle(.plain).onHover { hover = $0 ? distro : nil }
                 }
             }
-            .padding(.top, 34)
-            HStack(spacing: 24) {
-                Button("Import Disk Image") { model.chooseImage(in: window) }
+            HStack {
+                Button { model.chooseImage(in: window) } label: { Label("Import Disk", systemImage: "square.and.arrow.down") }
+                Spacer()
                 if model.asking {
                     Button("Cancel") { model.cancelNew() }.keyboardShortcut(.cancelAction)
                 } else {
                     Button("Settings") { model.showSettings() }
                 }
-            }
-            .buttonStyle(.plain).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.accent).padding(.top, 22)
+            }.buttonStyle(.borderless)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: 488).frame(maxWidth: .infinity, maxHeight: .infinity)
+
     }
 }
 
@@ -74,6 +63,7 @@ struct NewLinux: View {
     @ObservedObject var model: LibraryModel
     @FocusState private var focus: Int?
     @State private var choosingPassphrase = false
+    @State private var customizing = false
 
     private func label(_ text: String) -> some View {
         Text(text).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.text2)
@@ -82,7 +72,7 @@ struct NewLinux: View {
     var body: some View {
         let d = model.draft
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 12) {
                 if let image = d.image {
                     Text("Import a Linux disk").font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.text)
                     Text((image.path as NSString).abbreviatingWithTildeInPath)
@@ -90,19 +80,13 @@ struct NewLinux: View {
                     Note("Underlay copies the disk and keeps its accounts and desktop. The original stays unchanged.")
                 } else {
                     HStack(spacing: 14) {
+                        if model.offered.count > 1 {
+                            Button { model.backToDistributions() } label: { Image(systemName: "chevron.left") }
+                                .buttonStyle(.borderless).accessibilityLabel("Back to distributions")
+                        }
                         DistroMark(distro: d.distro.rawValue, size: 46)
                         Text("Set up \(d.distro.title) \(d.distro.release)").font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.text)
                         Spacer()
-                        if model.offered.count > 1 {
-                            Menu("Change Distribution") {
-                                ForEach(model.offered) { k in
-                                    Button("\(k.title) \(k.release)") {
-                                        model.draft.distro = k
-                                        model.draft.desktop = k.desktops[0]
-                                    }
-                                }
-                            }.fixedSize()
-                        }
                     }
                     VStack(alignment: .leading, spacing: 6) {
                         label("Desktop")
@@ -135,23 +119,11 @@ struct NewLinux: View {
                     Toggle("Log in automatically", isOn: $model.draft.autologin).toggleStyle(.switch).controlSize(.small)
                         .help("Administrator requests still require your Linux password.")
                     Divider()
-                    HStack(spacing: 16) {
-                        Image(systemName: d.encrypt ? "lock.fill" : "lock.open")
-                            .foregroundStyle(d.encrypt ? Theme.accent : Theme.text2)
-                            .frame(width: 20).accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Disk encryption").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                            Note(d.encrypt
-                                 ? "Set a separate disk passphrase in the next step."
-                                 : "The Linux account password does not encrypt the disk.")
-                        }
-                        Spacer(minLength: 0)
-                        Picker("Disk encryption", selection: $model.draft.encrypt) {
-                            Text("Off").tag(false)
-                            Text("Encrypt").tag(true)
-                        }
-                        .labelsHidden().pickerStyle(.segmented).frame(width: 152)
-                    }
+                    Toggle(isOn: $model.draft.encrypt) {
+                        Text("Encrypt system disk").font(.headline)
+                        Note(d.encrypt ? "Set a separate disk passphrase in the next step."
+                                       : "The Linux account password does not encrypt the disk.")
+                    }.toggleStyle(.switch).controlSize(.small)
                     if let why = d.problem, !why.isEmpty {
                         Text(why).font(.system(size: 13)).foregroundStyle(Theme.red)
                     }
@@ -160,7 +132,9 @@ struct NewLinux: View {
             .padding(.horizontal, 26).padding(.top, 22).padding(.bottom, 20)
             Rectangle().fill(Theme.line).frame(height: 1)
             HStack(spacing: 10) {
-                Note(d.image != nil ? "Copying may take a few minutes." : "Downloads up to 3 GB.")
+                Button("Hardware") { customizing = true }.ubutton(.secondary)
+                let hardware = d.hardware ?? .init()
+                Note("\(hardware.cpus) CPUs, \(hardware.memoryGB) GB RAM, \(hardware.diskGB) GB disk")
                 Spacer(minLength: 0)
                 Button("Cancel") { model.cancelNew() }
                     .ubutton(.secondary).keyboardShortcut(.cancelAction)
@@ -173,17 +147,43 @@ struct NewLinux: View {
             .padding(.horizontal, 26).padding(.vertical, 14)
             .background(Theme.side)
         }
-        .frame(width: 700)
+        .frame(width: 630)
         .background(Theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.edge, lineWidth: 1))
         .shadow(color: .black.opacity(0.22), radius: 26, y: 12)
+        .sheet(isPresented: $customizing) {
+            HardwareSheet(hardware: d.hardware ?? .init()) { model.draft.hardware = $0 }
+        }
         .sheet(isPresented: $choosingPassphrase) { EncryptionSheet(model: model) }
         .onAppear { if d.image == nil { focus = d.name.isEmpty ? 0 : 1 } }
         .onSubmit {
             if focus == 0 { focus = 1 }
             else if focus == 1 { focus = 2 }
         }
+    }
+}
+
+private struct HardwareSheet: View {
+    @State var hardware: LibraryModel.Draft.Hardware
+    let apply: (LibraryModel.Draft.Hardware) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Customize Hardware").font(.title2.bold())
+            Stepper("Processors: \(hardware.cpus)", value: $hardware.cpus,
+                    in: 1...ProcessInfo.processInfo.activeProcessorCount)
+            Stepper("Memory: \(hardware.memoryGB) GB", value: $hardware.memoryGB,
+                    in: 2...max(4, Int(ProcessInfo.processInfo.physicalMemory >> 30) - 2))
+            Stepper("System disk: \(hardware.diskGB) GB", value: $hardware.diskGB, in: Machine.defaultDiskGB...4096, step: 16)
+            Note("Disk space is used as needed. You can increase capacity later.")
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Done") { apply(hardware); dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }.padding(24).frame(width: 390)
     }
 }
 
@@ -235,15 +235,6 @@ private struct EncryptionSheet: View {
 }
 
 extension LibraryModel.Setup {
-    func offersTerminal(machineCount: Int, status: TerminalCommand.Status) -> Bool {
-        guard machineCount == 1, status == .available else { return false }
-        switch phase {
-        case .disk: return true
-        case .firstBoot: return !needsAttention
-        case .failed, .cancelling: return false
-        }
-    }
-
     var needsAttention: Bool {
         if case .failed = phase { return true }
         return phase == .firstBoot && boot.needsAttention
@@ -267,15 +258,6 @@ extension LibraryModel.Setup {
 struct SetupPage: View {
     @ObservedObject var model: LibraryModel
     let setup: LibraryModel.Setup
-
-    // Keep the installed confirmation in place as progress updates arrive.
-    @State private var initialCommandStatus: TerminalCommand.Status
-
-    init(model: LibraryModel, setup: LibraryModel.Setup) {
-        self.model = model
-        self.setup = setup
-        _initialCommandStatus = State(initialValue: model.preferences.commandStatus)
-    }
 
     /// "Downloading Fedora 45, 212 of 678 MB": what, and how far.
     private var said: (what: String, detail: String) {
@@ -322,7 +304,7 @@ struct SetupPage: View {
                         }.ubutton(.primary)
                     } else {
                         Button { model.onGo() } label: { Label("Open Linux", systemImage: "arrow.up.right") }
-                            .ubutton(.primary).keyboardShortcut(model.settingsMenuOpen ? nil : .defaultAction)
+                            .ubutton(.primary).keyboardShortcut(.defaultAction)
                     }
                 } else {
                     Button("Cancel") { model.cancelSetup() }.ubutton(.secondary).disabled(setup.phase == .cancelling)
@@ -397,7 +379,7 @@ struct SetupPage: View {
                         HStack(spacing: 10) {
                             Button("Show Log") { NSWorkspace.shared.activateFileViewerSelecting([ImageBuild.log]) }
                                 .ubutton(.secondary, .large)
-                            Button("Try Again") { model.prepare() }.ubutton(.primary, .large).keyboardShortcut(model.settingsMenuOpen ? nil : .defaultAction)
+                            Button("Try Again") { model.prepare() }.ubutton(.primary, .large).keyboardShortcut(.defaultAction)
                         }
                         .padding(.top, 6)
                     }
@@ -415,19 +397,12 @@ struct SetupPage: View {
                         }
                         .font(.system(size: 12.5, weight: .medium)).foregroundStyle(Theme.text2).monospacedDigit()
                         .frame(width: 440).padding(.top, 10)
+                        Note("Switch between Linux and macOS with ⌃⌥⌘H.").padding(.top, 24)
                     }
                     .padding(.bottom, 30)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if Bundled.isBundle, setup.offersTerminal(machineCount: model.machines.count, status: initialCommandStatus) {
-                Card {
-                    TerminalCommandRow(model: model.preferences)
-                        .padding(.horizontal, 16).padding(.vertical, 12)
-                }
-                .frame(maxWidth: 700)
-                .frame(maxWidth: .infinity)
-            }
         }
         .padding(.horizontal, 32).padding(.top, 26).padding(.bottom, 24)
     }

@@ -15,34 +15,38 @@ provides the drivers, the GPU and power management, and it is one
 keystroke away.
 
 You can create or import a machine without granting macOS permissions.
-Enable **Accessibility** for system shortcuts and **Microphone** or **Camera**
-as needed in **Settings → Permissions**. Camera sharing stays off until
-you enable it for a machine.
+Allow Accessibility for system shortcuts when prompted in the library.
+Use **Configure → Sharing** to allow microphone access or share the
+camera with a particular machine.
 
-On first run, hold **Control–Option–Command** and press **H**. Release
-the keys to continue. This shortcut switches between Linux and macOS.
-To practice again, open **Settings → Shortcuts → Practice Switching**.
+Press **Control–Option–Command–H** to switch between Linux and macOS.
+To try the shortcut without leaving the app, open **Help → Keyboard Shortcuts → Practice Switching**.
 
 Choose a distribution and desktop, then create a Linux account. Underlay
 downloads the image, prepares the disk and shows the live Linux console
 during installation. Click the preview to open Linux.
 
-To add another machine, click **+** beside **Machines** or choose
+To add another machine, click **+** or **New Machine**, or choose
 **File → New Machine** (⌘N). You can browse distributions while Linux
 runs. Underlay asks before powering off the running machine.
 
 ## Library and settings
 
-Select a machine to see its current resources and sharing status in
-**Overview**. **Sharing** controls folders, the camera and USB devices.
-**Resources** covers processors, memory, disk, additional disks,
-networking and nested virtualization. **Displays** sets a layout for this machine. **Snapshots**
-saves and restores its disk while the machine is off.
+Click the preview or press Return to start or open Linux. The sidebar
+lists your machines. Use the sidebar button to show or hide it.
 
-Open **Settings** at the bottom of the sidebar for preferences that apply
-across machines. Choose **Permissions**
-for Mac access and Touch ID in Linux, **Integrations** for the clipboard,
-Mac apps and port forwarding, or **Display Defaults** for the shared layout.
+Open **Configure** to adjust processors, memory, networking and nested
+virtualization. **Storage** holds disk capacity, additional disks and
+encryption. **Sharing** manages folders, camera, microphone and USB devices.
+**Displays** lets you override the default layout for this machine.
+Use **Snapshots** in the toolbar to save or restore the system disk.
+Kernel and guest tool versions are managed under **Configure**.
+
+Click the gear or press **⌘,** for shared settings in the same window.
+Use the back arrow or press Escape to go back one level.
+Choose **General** for login, Touch ID and command line tools,
+**Integrations** for the clipboard, Mac apps and port forwarding, or
+**Displays** for the shared layout.
 A restart prompt names the affected machine and the changes still pending.
 
 To troubleshoot graphics or startup problems, open **Settings → General**
@@ -59,7 +63,7 @@ a playback control. Turn this off in **Settings → Integrations**.
 
 Nested virtualization is off by default because it can slow down Linux
 even when no inner VM is running. To use KVM on a supported Mac, turn
-on **Resources → Nested virtualization** and restart the machine.
+on **Configure → Nested virtualization** and restart the machine.
 
 ## Features
 
@@ -73,8 +77,8 @@ on **Resources → Nested virtualization** and restart the machine.
 | Hardware | Sound, the microphone, networking, the battery, the lid, sleep, the clock and the time zone. |
 | Storage | A sparse disk that grows on demand. New installations can use LUKS2 with a passphrase and optional Touch ID. Up to eight additional qcow2 or raw disks, either new or existing images, which Linux sees at `/dev/disk/by-id/virtio-NAME`. |
 | Shared folders | Edit access under Sharing while Linux runs. Close files in Linux and retry if a folder is busy. Add up to four new folders per boot. Restart for additional folders or to reuse a removed name. |
-| Camera and microphone | Set [camera sharing](docs/camera.md) per machine, even while it’s off. Microphone permission applies to all machines. Manage macOS access in **Settings → Permissions**. |
-| Virtualization | Enable KVM under Resources for any distribution on supported Macs. |
+| Camera and microphone | Set [camera sharing](docs/camera.md) per machine, even while it’s off. Microphone permission applies to all machines. Manage macOS access in **Configure → Sharing**. |
+| Virtualization | Enable KVM under Configure for any distribution on supported Macs. |
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |
 | Gamepads | Use up to four [Mac controllers](docs/peripherals.md) while Linux has focus. |
 | Networking | Forward Linux ports to `localhost` on the Mac or [bridge to the LAN](docs/architecture.md#port-forwarding) without sudo. |
@@ -136,7 +140,7 @@ Underlay sends keys to Linux and reserves these Control-Option-Command shortcuts
 Hold Control–Option–Command in Linux to see the keys for switching to
 macOS, changing window mode, opening Settings, suspending, restarting
 and powering off.
-Open **Settings → Shortcuts** for the full list.
+Open **Help → Keyboard Shortcuts** for the full list.
 
 Closing a window leaves Underlay in the menu bar. Choose **Open Linux**
 to return to a running machine. **Suspend** in Linux or Underlay pauses
@@ -144,9 +148,8 @@ the Linux desktop and leaves macOS awake. Choose **Resume Linux** or
 press ⌃⌥⌘H to return. Linux system services can still run while suspended.
 **Power Off** returns to the library. **Power Off Linux and Quit** exits Underlay.
 
-During your first installation, you can add the `underlay` command to
-Terminal on the Mac. You can also install it later in **Settings → General
-→ Terminal**. Underlay creates a link at `/usr/local/bin/underlay` and
+Install the `underlay` command from **Settings → General** on the Mac.
+Underlay creates a link at `/usr/local/bin/underlay` and
 leaves existing files alone. Once Linux is running, try these commands in
 Terminal.
 
@@ -156,7 +159,7 @@ underlay make -j8         # run one command; the exit status is the command's
 tar c . | underlay tar x  # pipes work in both directions
 ```
 
-To protect a new machine, choose **Encrypt** under **Disk encryption** during setup. Keep
+To protect a new machine, enable **Encrypt system disk** during setup. Keep
 the disk passphrase safe. Changing your Linux password does not change it.
 Encryption is available for all four distributions during creation.
 Imported and existing disks are left as they are. [What encryption covers](docs/security.md#disk-encryption).

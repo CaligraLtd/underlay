@@ -38,7 +38,7 @@ import Testing
     let model = SettingsModel()
     model.booted = model.machine
     model.booted?.nativeBridgeInterface = "en9"
-    #expect(model.pendingSections.contains("Resources"))
+    #expect(model.pendingSections.contains("Network"))
 }
 
 @Test func interfaceLabelsKeepReadableNamesAndIdentifiers() {

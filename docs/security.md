@@ -134,7 +134,7 @@ reaches the disk. The guest creates the account only if it has none.
 ## Touch ID
 
 Underlay enables Touch ID for Linux authentication when a fingerprint
-is enrolled on the Mac. An explicit choice in Settings → Permissions
+is enrolled on the Mac. An explicit choice in Settings → General
 takes precedence. This setting never saves a disk key.
 
 When enabled, PAM's `sudo` and `polkit-1` services and the screen lockers'

@@ -165,6 +165,7 @@ final class App: NSObject, NSApplicationDelegate {
     var edgeBar: EdgeBar?
     var edgePush = EdgePush()
     var escape: EscapeOverlay?
+    var switchHint: EscapeOverlay?
     var escapeTimer: Timer?
     /// The display on each scanout that has a window.
     var slotDisplay: [Int: String] = [:]
@@ -692,7 +693,7 @@ final class App: NSObject, NSApplicationDelegate {
     var canChangePresentation: Bool {
         launched && !options.background && guestVisible && !stopping && !restarting &&
             !changingPresentation && askingSystem == 0 && !windows.isEmpty && NSApp.modalWindow == nil &&
-            library?.window.attachedSheet == nil && !windows.values.contains { $0.attachedSheet != nil }
+            library?.hasSheet != true && !windows.values.contains { $0.attachedSheet != nil }
     }
 
     /// Change the Mac windows only. No display disconnects, no replacement
