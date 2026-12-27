@@ -120,10 +120,9 @@ impl InputDevice {
     fn name(&self) -> CString {
         match self.device {
             Device::Keyboard => c"Underlay Keyboard".to_owned(),
-            Device::Pointer(_) => c"Underlay Trackpad Follows the Mac".to_owned(),
+            Device::Pointer(_) => c"Underlay Pointer".to_owned(),
             Device::Touchpad => c"Underlay Trackpad".to_owned(),
             Device::Mouse => c"Underlay Mouse".to_owned(),
-            Device::MouseMac => c"Underlay Mouse Follows the Mac".to_owned(),
         }
     }
 
@@ -185,11 +184,11 @@ impl InputDevice {
             // Exactly three buttons: the kernel's joystick driver takes an
             // absolute pointer with any others for a joystick.
             (Device::Pointer(_), EV_KEY) => (BTN_LEFT..=BTN_MIDDLE).for_each(&mut set),
-            (Device::Pointer(_) | Device::Mouse | Device::MouseMac, EV_REL) => {
+            (Device::Pointer(_) | Device::Mouse, EV_REL) => {
                 [REL_HWHEEL, REL_WHEEL, REL_WHEEL_HI_RES, REL_HWHEEL_HI_RES]
                     .into_iter()
                     .for_each(&mut set);
-                if matches!(self.device, Device::Mouse | Device::MouseMac) {
+                if matches!(self.device, Device::Mouse) {
                     [REL_X, REL_Y].into_iter().for_each(&mut set);
                 }
             }
@@ -197,7 +196,7 @@ impl InputDevice {
             // Never sent, but an absolute mouse with wheels is told from a
             // joystick by having EV_MSC as well (joydev_dev_is_absolute_mouse).
             (Device::Pointer(_), EV_MSC) => set(MSC_SCAN),
-            (Device::Mouse | Device::MouseMac, EV_KEY) => (BTN_LEFT..=BTN_EXTRA).for_each(&mut set),
+            (Device::Mouse, EV_KEY) => (BTN_LEFT..=BTN_EXTRA).for_each(&mut set),
             (Device::Touchpad, EV_KEY) => [
                 BTN_LEFT,
                 BTN_TOUCH,
@@ -247,7 +246,7 @@ impl Inputs {
 fn devices(touchpad: Option<(i32, i32)>) -> Result<Vec<InputDevice>> {
     let size = touchpad.unwrap_or((0, 0));
     std::iter::once(Device::Keyboard)
-        .chain([Device::Pointer(0), Device::Mouse, Device::MouseMac])
+        .chain([Device::Pointer(0), Device::Mouse])
         .chain(touchpad.map(|_| Device::Touchpad))
         .map(|d| InputDevice::new(d, size))
         .collect()
@@ -463,9 +462,11 @@ mod tests {
     }
 
     #[test]
-    fn mac_mouse_is_a_relative_mouse() {
-        let d = InputDevice::new(Device::MouseMac, (0, 0)).unwrap();
-        assert_eq!(d.name().to_str().unwrap(), "Underlay Mouse Follows the Mac");
+    fn guest_has_one_relative_mouse() {
+        let inputs = Inputs { devices: devices(Some((14000, 8000))).unwrap() };
+        assert_eq!(inputs.devices.len(), 4);
+        let d = inputs.get(Device::Mouse).unwrap();
+        assert_eq!(d.name().to_str().unwrap(), "Underlay Mouse");
         let mut rel = [0u8; 96];
         d.capabilities(EV_REL, &mut rel);
         assert!(bit(&rel, REL_X) && bit(&rel, REL_Y));

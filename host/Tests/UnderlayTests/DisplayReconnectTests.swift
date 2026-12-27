@@ -129,3 +129,25 @@ import Testing
     #expect(tiles.layer.sublayers?.first?.contents == nil)
     #expect(tiles.composite() == nil)
 }
+
+@Test @MainActor func handoffDrawsAtMacHotspotUntilLinuxMoves() throws {
+    let image = try #require(CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8,
+                                       bytesPerRow: 128, space: CGColorSpaceCreateDeviceRGB(),
+                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
+    let container = CALayer()
+    container.bounds = CGRect(x: 0, y: 0, width: 200, height: 100)
+    let overlay = CursorOverlay()
+    container.addSublayer(overlay.layer)
+    overlay.set(scanoutSize: CGSize(width: 400, height: 200))
+    overlay.set(image: (image, CGPoint(x: 4, y: 6)))
+    overlay.move(x: 36, y: 14)
+    overlay.show(true, at: CGPoint(x: 160, y: 40))
+    #expect(overlay.layer.frame.origin == CGPoint(x: 158, y: 27))
+    #expect(overlay.pointerSample()?.point == CGPoint(x: 160, y: 40))
+    overlay.move(x: 316, y: 114)
+    #expect(overlay.layer.frame.origin == CGPoint(x: 158, y: 27))
+    overlay.move(x: 318, y: 114)
+    #expect(overlay.hotSpot() == CGPoint(x: 161, y: 40))
+    overlay.show(false)
+    #expect(overlay.layer.isHidden)
+}

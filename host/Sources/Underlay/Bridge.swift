@@ -34,15 +34,6 @@ enum Bridge {
         send(Proto.frame(.bridge, p))
     }
 
-    static func postScrollDirection() {
-        guard Config.scrollSource != .linux else {
-            post("scroll-direction", ["guest"])
-            return
-        }
-        let directions = Config.directions
-        post("scroll-direction", [directions.trackpad ? "on" : "off", directions.mouse ? "on" : "off"])
-    }
-
     /// A bridge frame's payload, on the control socket's thread.
     static func receive(_ payload: Data, from control: Control) {
         guard let n = payload.first.map(Int.init), n > 0, payload.count >= 1 + n,
@@ -76,8 +67,10 @@ enum Bridge {
                 Focus.shared.resend()
                 Media.shared.resend()
                 Touch.shared.resend()
-                Bridge.post("pointer-flat", [Config.macStylePointers ? "on" : "off"])
-                Bridge.postScrollDirection()
+                // Release overrides from older hosts, including the saved
+                // GNOME acceleration profile. Linux owns input preferences.
+                Bridge.post("scroll-direction", ["guest"])
+                Bridge.post("pointer-flat", ["off"])
             case "disk": DiskLock.shared.asked(fields, from: control)
             case "touch": Touch.shared.ask(fields)
             case "touch-cancel": Touch.shared.cancel(fields.first ?? "")

@@ -32,7 +32,6 @@ enum Proto {
     static func pointer(_ scanout: Int) -> UInt8 { UInt8(1 + scanout) }
     static let touchpad: UInt8 = 0x40
     static let mouse: UInt8 = 0x41
-    static let mouseMac: UInt8 = 0x42
     static let touchSlots = 10
 
     static let maxPayload = 64 * 1024
@@ -140,10 +139,10 @@ enum Proto {
     }
 
     /// The Mac's settings the guest follows; nil leaves the guest's own.
-    static func prefs(timezone: String?, naturalScroll: Bool?) -> Data {
+    static func prefs(timezone: String?) -> Data {
         let tz = Array((timezone ?? "").utf8.prefix(64))
-        let flags: UInt8 = naturalScroll.map { $0 ? 3 : 2 } ?? 0
-        var p = Data([flags, UInt8(tz.count)])
+        // Zero in the legacy flags byte leaves scrolling to Linux on older agents.
+        var p = Data([0, UInt8(tz.count)])
         p.append(contentsOf: tz)
         return frame(.prefs, p)
     }

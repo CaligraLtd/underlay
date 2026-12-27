@@ -313,16 +313,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             let l = LibraryWindow()
             l.model.state = { [weak self] in self?.guestState ?? (nil, .off) }
             let preferences = l.model.preferences
-            preferences.onPreviews = { [weak self] in self?.library?.model.forgetPreviews() }
-            preferences.onPrefs = { [weak self] in
-                guard let self else { return }
-                self.prefs.resend()
-                Bridge.postScrollDirection()
-            }
-            preferences.onPointers = { [weak self] in
-                self?.capture.macStyle = Config.macStylePointers
-                Bridge.post("pointer-flat", [Config.macStylePointers ? "on" : "off"])
-            }
+            preferences.onPrefs = { [weak self] in self?.prefs.resend() }
             preferences.onHUD = { [weak self] in self.map { app in app.windows.keys.forEach { app.showHUD($0) } } }
             preferences.diagnostics = { [weak self] in self?.diagnostics() }
             preferences.onLogs = { [weak self] in self?.showLogs() }
@@ -393,15 +384,14 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         library.show()
     }
 
-    /// The first screen as it is now, for the library: shown there, and
-    /// kept with the machine for when it is off. Nothing is taken or saved
-    /// when screen previews are off.
+    private static let previewWriter = DispatchQueue(label: "Underlay.preview", qos: .utility)
+
+    /// Live library updates stay in memory. Save only when leaving the guest.
     func keepPicture(save: Bool = true) {
-        guard Config.previews, launched, options.bundled, vm?.isRunning == true, let display else { return }
+        guard launched, options.bundled, vm?.isRunning == true, let display else { return }
         let machine = Machines.current
-        let session = PreviewSession.current
-        display.picture(if: { session.active && Config.previews }) { [weak self] image in
-            guard let image, session.active, Config.previews else { return }
+        display.picture { [weak self] image in
+            guard let image else { return }
             // Small: it is shown at a few hundred points.
             let scale = min(1, 1320 / CGFloat(image.width))
             let size = NSSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
@@ -412,11 +402,10 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             }
             self?.library?.model.previews[machine.id] = small
             guard save else { return }
-            DispatchQueue.global(qos: .utility).async {
-                guard session.active else { return }
+            Self.previewWriter.async {
                 guard let tiff = small.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
                       let png = rep.representation(using: .png, properties: [:]) else { return }
-                do { try session.save(png, to: machine.preview) }
+                do { try png.write(to: machine.preview, options: .atomic) }
                 catch { NSLog("Underlay: saving preview: %@", error.localizedDescription) }
             }
         }
@@ -472,6 +461,11 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     func goToLinux() {
         guard launched, !options.background, !stopping, askingSystem == 0,
               NSApp.modalWindow == nil, library?.window.attachedSheet == nil else { return }
+        // Sample before syncScreens or unhide can start capture, hide
+        // the cursor or park it at the edge of a display.
+        if !options.windowed, !capture.on, !sleep.paused {
+            placeGuestPointer(at: NSEvent.mouseLocation)
+        }
         if !options.windowed || windows.isEmpty {
             giveLinuxADisplay()
             syncScreens()

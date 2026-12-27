@@ -91,14 +91,16 @@ enum Evdev {
 struct WheelSteps {
     private var remainder = (x: 0.0, y: 0.0)
 
-    mutating func events(_ e: NSEvent, natural: Bool = false) -> [Proto.Event] {
-        let direction = e.isDirectionInvertedFromDevice != natural ? -1.0 : 1.0
+    mutating func events(_ e: NSEvent) -> [Proto.Event] {
+        let direction = e.isDirectionInvertedFromDevice ? -1.0 : 1.0
         return events(x: e.scrollingDeltaX * direction, y: e.scrollingDeltaY * direction,
                       precise: e.hasPreciseScrollingDeltas)
     }
 
     mutating func events(x: Double, y: Double, precise: Bool) -> [Proto.Event] {
-        let perPoint = precise ? 120.0 / 12.0 : 120.0
+        // A desktop wheel notch typically scrolls several lines. AppKit
+        // already includes the distance of each momentum frame in points.
+        let perPoint = precise ? 120.0 / 36.0 : 120.0
         remainder.x += x * perPoint
         remainder.y += y * perPoint
         let hx = remainder.x.rounded(.towardZero), hy = remainder.y.rounded(.towardZero)
@@ -186,6 +188,17 @@ final class InputTranslator {
             return
         }
         keyboard([.init(type: Evdev.key, code: code, value: down ? 1 : 0)])
+    }
+
+    func handoff(at point: NSPoint, in rect: NSRect, layout: PointerLayout?, scanouts: some Collection<Int>) {
+        // A single display always spans the desktop, even while the
+        // compositor is still reporting a layout from before hotplug.
+        guard scanouts.contains(scanout) else { return }
+        if scanouts.count == 1 {
+            move(to: point, in: rect, reassert: true)
+        } else if let layout, layout.matches(scanouts) {
+            move(to: point, in: rect, layout: layout, reassert: true)
+        }
     }
 
     func move(to p: NSPoint, in rect: NSRect, layout: PointerLayout? = nil, reassert: Bool = false) {

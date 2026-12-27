@@ -169,8 +169,8 @@ triple its size.
 
 **Context.** Underlay runs any desktop, including one on a disk brought
 from elsewhere, and some of what it does changes what those desktops
-meet: displays move between Linux and macOS, the mouse's motion arrives
-already accelerated by macOS, and the person spends time in macOS that
+meet: displays move between Linux and macOS, the cursor moves between
+desktops, and the person spends time in macOS that
 the desktop sees as idleness. Each desktop has its own settings and its
 own internals for these, and code that reaches into them breaks with the
 desktop's next release.
@@ -186,10 +186,10 @@ desktop's next release.
    as well as one the app set up.
 3. Where no shared interface exists, the agent speaks to a desktop
    directly, only to undo what Underlay itself caused, and leaves
-   anything else alone: libinput's flat profile for the mouse, a Plasma
-   panel moved to a screen there is when none is on one.
-4. Settings that follow the Mac (scrolling, the time zone) are applied
-   the same way, and each can be switched off in the app.
+   anything else alone. For example, it moves a Plasma panel to a
+   connected screen when none has a panel.
+4. The guest can follow the Mac’s time zone. Linux controls mouse
+   acceleration and scrolling.
 5. Preferences are the person's. A desktop the app sets up gets a
    starting configuration, written once; a brought disk keeps its own,
    and what it lacks (a Mesa too old for Venus) is said in the app, not
@@ -393,9 +393,6 @@ trackpad's single button. The guest's libinput does the rest.
   millisecond.
 - The pointer lives in the guest, so the Mac's cursor is detached from
   the mouse and hidden while the app is in front.
-- *Use Mac pointer acceleration* uses separate macOS-style devices, so the guest's
-  own trackpad and mouse settings survive. Natural scrolling is set per
-  device.
 
 **Reconsider if** macOS's own trackpad gestures interfere. An application
 cannot take them from the window server.

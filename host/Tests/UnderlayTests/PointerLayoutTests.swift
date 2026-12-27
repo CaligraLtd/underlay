@@ -63,7 +63,7 @@ private let right = ["1", "1440", "0", "960", "1200"]
 @Test @MainActor func windowedMotionUsesTheCurrentLayout() throws {
     var events: [Proto.Event] = []
     let input = InputTranslator(scanout: 1) { _, batch in events = batch }
-    let capture = PointerCapture(trackpad: nil, mouse: MouseInput { _ in }, mouseMac: MouseInput { _ in })
+    let capture = PointerCapture(trackpad: nil, mouse: MouseInput { _ in })
     let view = ScreenView(frame: CGRect(x: 0, y: 0, width: 100, height: 100), input: input, capture: capture)
     let move = try #require(NSEvent.mouseEvent(with: .mouseMoved, location: CGPoint(x: 50, y: 75),
         modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
@@ -87,4 +87,18 @@ private let right = ["1", "1440", "0", "960", "1200"]
         #expect(events.prefix(3).map(\.code) == [0, 0, 1])
         #expect(events.prefix(3).map(\.value) == [x == 0 ? 1 : target - 1, target, 16384])
     }
+}
+
+@Test @MainActor func returnFromMacUsesNewPositionEvenWithStaleLayout() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, batch in events += batch }
+    let rect = CGRect(x: 0, y: 0, width: 100, height: 100)
+    let layout = PointerLayout(left + right)
+    input.handoff(at: CGPoint(x: 10, y: 90), in: rect, layout: nil, scanouts: [0])
+    input.handoff(at: CGPoint(x: 75, y: 25), in: rect, layout: layout, scanouts: [0])
+    #expect(events.filter { $0.type == Evdev.abs && $0.code == 1 }.map(\.value) == [3277, 24575])
+    #expect(events.suffix(3).prefix(2).map(\.value) == [24575, 24575])
+    events = []
+    input.handoff(at: .zero, in: rect, layout: nil, scanouts: [0, 1])
+    #expect(events.isEmpty)
 }

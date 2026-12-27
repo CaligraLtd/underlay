@@ -3,24 +3,6 @@
 //! The time zone is the system's, set through systemd-timedated as
 //! `timedatectl set-timezone` would, so desktops hear of the change.
 //!
-//! Scrolling belongs to each compositor, which sets libinput's natural
-//! scrolling from its own configuration. Every two seconds the agent looks
-//! at the compositors running and sets theirs to the Mac's: Hyprland
-//! through its socket (checked each time, so a configuration reload does
-//! not undo it), sway through its IPC once per instance, KWin and GNOME
-//! through the session bus, as the session's user (`underlay-agent
-//! scroll`), once per session bus. The trackpad and the mouse have a
-//! setting each, sent by the app (`scroll-direction`), and the guest's
-//! devices are the ones they name. Others keep their own setting.
-//!
-//! The pointer's acceleration is the app's choice too: with *Behave like
-//! the Mac* the pointer's motion comes already sped up as macOS does it,
-//! and the guest's devices that carry it (`Underlay Mouse Follows the Mac`
-//! and `Underlay Trackpad Follows the Mac`) are given libinput's flat
-//! profile, or speeding it up again would make it run away
-//! (`underlay-agent pointer`). With the setting off, the motion is the
-//! device's own and the desktop accelerates it as it does any other.
-//!
 //! Plasma keeps a panel on the screen it was made on and hides it while
 //! that screen is away, which here is whenever a display goes to macOS:
 //! a desktop could be left with no panel at all. When the outputs change,
@@ -34,31 +16,15 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use underlay_proto::{Bridge, Prefs};
+use underlay_proto::Prefs;
 
 const SCAN: Duration = Duration::from_secs(2);
 const ZONEINFO: &str = "/usr/share/zoneinfo";
-/// Retry unready sessions and recheck desktop pointer settings.
-const ASK_AGAIN: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
-struct Inner {
-    prefs: Option<Prefs>,
-    /// The scrolling direction of each of the guest's devices, from the app.
-    directions: Option<(bool, bool)>,
-    /// Whether the desktop's own acceleration is left off the Mac's
-    /// pointers, from the app: on with *Behave like the Mac*.
-    pointer_flat: Option<bool>,
-    /// sway sockets already told, with what.
-    sway: HashMap<PathBuf, (bool, bool)>,
-    /// Session buses already told, with what, by the socket's inode (a new
-    /// login makes a new one); or when one with no desktop we know was
-    /// last asked.
-    buses: HashMap<PathBuf, (u64, bool, bool)>,
-    asked: HashMap<PathBuf, (u64, Instant)>,
-    pointers: HashMap<PathBuf, (Instant, u64, bool)>,
+struct Sessions {
+    restored: HashMap<PathBuf, u64>,
     /// The connected outputs, and since when they are these.
     outputs: Option<(String, Instant)>,
     /// Session buses whose panels were seen to with the outputs as they
@@ -66,152 +32,47 @@ struct Inner {
     panels: HashMap<PathBuf, (u64, String)>,
 }
 
-#[derive(Clone, Default)]
-pub struct Follow(Arc<Mutex<Inner>>);
-
-impl Follow {
-    pub fn start(&self) {
-        let me = self.clone();
-        let spawned = std::thread::Builder::new().name("prefs".into()).spawn(move || {
-            loop {
-                me.scroll();
-                std::thread::sleep(SCAN);
-            }
-        });
-        if let Err(e) = spawned {
-            eprintln!("starting the prefs thread: {e}");
+pub fn start() {
+    let spawned = std::thread::Builder::new().name("prefs".into()).spawn(|| {
+        let mut sessions = Sessions::default();
+        loop {
+            sessions.refresh();
+            std::thread::sleep(SCAN);
         }
+    });
+    if let Err(e) = spawned {
+        eprintln!("starting the prefs thread: {e}");
     }
+}
 
-    pub fn update(&self, p: Prefs) {
-        if let Some(tz) = &p.timezone {
-            set_timezone(tz);
-        }
-        self.0.lock().unwrap().prefs = Some(p);
-        self.scroll();
-    }
-
-    /// A bridge message from the app about the pointers: the natural
-    /// scrolling of the trackpad and of the mouse, or whether the desktop's
-    /// own acceleration is left off the Mac's pointers.
-    pub fn from_mac(&self, b: &Bridge) -> bool {
-        if b.topic == "scroll-direction" && b.fields().as_slice() == ["guest"] {
-            let mut inner = self.0.lock().unwrap();
-            inner.directions = None;
-            inner.buses.clear();
-            inner.sway.clear();
-        } else if let Some(directions) = Self::scroll_direction(b) {
-            let mut inner = self.0.lock().unwrap();
-            inner.directions = Some(directions);
-            self.scroll_settings(&mut inner);
-        } else if b.topic == "pointer-flat" {
-            let [value] = *b.fields().as_slice() else { return true };
-            if !matches!(value, "on" | "off") { return true; }
-            let mut inner = self.0.lock().unwrap();
-            inner.pointer_flat = Some(value == "on");
-            self.pointer(&mut inner);
-            self.scroll_settings(&mut inner);
-        } else {
-            return false;
-        }
-        true
-    }
-
-    fn scroll_direction(b: &Bridge) -> Option<(bool, bool)> {
-        if b.topic != "scroll-direction" {
-            return None;
-        }
-        match b.fields().as_slice() {
-            [trackpad @ ("on" | "off"), mouse @ ("on" | "off")] => Some((*trackpad == "on", *mouse == "on")),
-            _ => None,
-        }
-    }
-
-    fn scroll(&self) {
-        let mut inner = self.0.lock().unwrap();
-        self.pointer(&mut inner);
-        self.scroll_settings(&mut inner);
-        self.panels(&mut inner);
-    }
-
-    fn scroll_settings(&self, inner: &mut Inner) {
-        // The Mac's own setting, for an app that follows it; the app's two,
-        // when it has them.
-        let from_mac = inner.prefs.as_ref().and_then(|p| p.natural_scroll);
-        let Some((trackpad_natural, mouse_natural)) = inner.directions.or_else(|| from_mac.map(|n| (n, n))) else {
-            return;
-        };
-        // In Mac mode both sources arrive on the mouse with direction applied.
-        let mouse_natural = mouse_natural && inner.pointer_flat != Some(true);
-        for sock in hyprland_sockets() {
-            hyprland_scroll(&sock, trackpad_natural, mouse_natural);
-        }
-        let sway = sway_sockets();
-        inner.sway.retain(|s, _| sway.contains(s));
-        for sock in sway {
-            if inner.sway.get(&sock) != Some(&(trackpad_natural, mouse_natural))
-                && sway_scroll(&sock, trackpad_natural, mouse_natural)
-            {
-                inner.sway.insert(sock, (trackpad_natural, mouse_natural));
-            }
-        }
-        for (bus, uid, inode) in session_buses() {
-            if inner.buses.get(&bus) == Some(&(inode, trackpad_natural, mouse_natural))
-                || inner.asked.get(&bus).is_some_and(|(old, t)| *old == inode && t.elapsed() < ASK_AGAIN)
-            {
-                continue;
-            }
-            if bus_scroll(&bus, uid, trackpad_natural, mouse_natural) {
-                inner.asked.remove(&bus);
-                inner.buses.insert(bus, (inode, trackpad_natural, mouse_natural));
-            } else {
-                inner.buses.remove(&bus);
-                inner.asked.insert(bus, (inode, Instant::now()));
-            }
-        }
-    }
-
-    fn pointer(&self, inner: &mut Inner) {
-        let Some(flat) = inner.pointer_flat else { return };
-        // Only the Mac device needs flattening. Raw devices keep their profile.
-        if flat {
-            for sock in hyprland_sockets() {
-                hyprland_pointer(&sock);
-            }
-        }
-        for (bus, uid, inode) in session_buses() {
-            if inner.pointers.get(&bus).is_some_and(|(when, old, was)| {
-                *old == inode && *was == flat && when.elapsed() < ASK_AGAIN
-            }) {
-                continue;
-            }
-            as_user(&bus, uid, &["pointer", if flat { "true" } else { "false" }]);
-            inner.pointers.insert(bus, (Instant::now(), inode, flat));
-        }
-    }
-
+impl Sessions {
     /// Once the outputs have held still for a moment: Plasma moves its
     /// screens about as they come and go.
-    fn panels(&self, inner: &mut Inner) {
+    fn refresh(&mut self) {
         let now = connected_outputs();
-        if inner.outputs.as_ref().map(|o| &o.0) != Some(&now) {
-            inner.outputs = Some((now, Instant::now()));
+        if self.outputs.as_ref().map(|o| &o.0) != Some(&now) {
+            self.outputs = Some((now, Instant::now()));
             return;
         }
-        let Some((outputs, since)) = inner.outputs.clone() else { return };
+        let Some((outputs, since)) = self.outputs.clone() else { return };
         if since.elapsed() < SETTLE {
             return;
         }
         let buses = session_buses();
-        inner.panels.retain(|b, _| buses.iter().any(|(bus, _, _)| bus == b));
+        self.restored.retain(|b, _| buses.iter().any(|(bus, _, _)| bus == b));
+        self.panels.retain(|b, _| buses.iter().any(|(bus, _, _)| bus == b));
         for (bus, uid, inode) in buses {
-            if inner.panels.get(&bus) == Some(&(inode, outputs.clone())) {
+            // Older versions saved GNOME overrides. Check once per login.
+            if self.restored.get(&bus) != Some(&inode) && as_user(&bus, uid, &["restore-pointer"]) == Some(0) {
+                self.restored.insert(bus.clone(), inode);
+            }
+            if self.panels.get(&bus) == Some(&(inode, outputs.clone())) {
                 continue;
             }
             // 0: seen to; 3: no Plasma in this session. Otherwise Plasma
             // is not up yet, and the next scan asks again.
             if matches!(as_user(&bus, uid, &["panels"]), Some(0 | 3)) {
-                inner.panels.insert(bus, (inode, outputs.clone()));
+                self.panels.insert(bus, (inode, outputs.clone()));
             }
         }
     }
@@ -231,7 +92,7 @@ fn connected_outputs() -> String {
     out.join(",")
 }
 
-fn set_timezone(tz: &str) {
+pub fn set_timezone(tz: &str) {
     if !Prefs::plain_timezone(tz) || !Path::new(ZONEINFO).join(tz).is_file() {
         eprintln!("the host's time zone {tz:?} is not one this guest has");
         return;
@@ -255,24 +116,10 @@ fn set_timezone(tz: &str) {
     }
 }
 
-/// Each running Hyprland's request socket, `/run/user/UID/hypr/SIG/`.
-fn hyprland_sockets() -> Vec<PathBuf> {
-    read_dir("/run/user").into_iter().flat_map(hyprland_instances).collect()
-}
-
 pub(crate) fn hyprland_instances(runtime: PathBuf) -> impl Iterator<Item = PathBuf> {
     read_dir(runtime.join("hypr")).into_iter()
         .map(|dir| dir.join(".socket.sock"))
         .filter(|sock| sock.exists())
-}
-
-/// Each running sway's IPC socket, `/run/user/UID/sway-ipc.UID.PID.sock`.
-fn sway_sockets() -> Vec<PathBuf> {
-    read_dir("/run/user")
-        .into_iter()
-        .flat_map(read_dir)
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("sway-ipc.")))
-        .collect()
 }
 
 /// Each user's session bus, `/run/user/UID/bus`, with the user and the
@@ -287,23 +134,6 @@ fn session_buses() -> Vec<(PathBuf, u32, u64)> {
             Some((bus, uid, inode))
         })
         .collect()
-}
-
-/// KWin and GNOME, told as the session's user; false when the session has
-/// neither (yet), or could not be asked.
-fn bus_scroll(bus: &Path, uid: u32, trackpad_natural: bool, mouse_natural: bool) -> bool {
-    let told = as_user(bus, uid, &[
-        "scroll",
-        if trackpad_natural { "true" } else { "false" },
-        if mouse_natural { "true" } else { "false" },
-    ]) == Some(0);
-    if told {
-        eprintln!(
-            "natural scrolling trackpad {trackpad_natural}, mouse {mouse_natural} in the desktop at {}",
-            bus.display()
-        );
-    }
-    told
 }
 
 /// `underlay-agent ARGS` as the session's user, on its bus; its exit code.
@@ -334,10 +164,6 @@ fn read_dir(dir: impl AsRef<Path>) -> Vec<PathBuf> {
 }
 
 /// One request on a Hyprland socket, which answers and closes.
-fn hyprland(sock: &Path, req: &str) -> Option<String> {
-    hyprland_request(sock, req, Duration::from_secs(1))
-}
-
 pub(crate) fn hyprland_request(sock: &Path, req: &str, timeout: Duration) -> Option<String> {
     let mut s = UnixStream::connect(sock).ok()?;
     s.set_read_timeout(Some(timeout)).ok()?;
@@ -346,89 +172,4 @@ pub(crate) fn hyprland_request(sock: &Path, req: &str, timeout: Duration) -> Opt
     let mut out = String::new();
     s.read_to_string(&mut out).ok()?;
     Some(out)
-}
-
-fn hyprland_scroll(sock: &Path, trackpad_natural: bool, mouse_natural: bool) {
-    let set = |option: &str, natural: bool| {
-        let want = [format!("bool: {natural}"), format!("int: {}", natural as u8)];
-        hyprland(sock, &format!("getoption {option}"))
-            .is_some_and(|r| r.lines().next().is_some_and(|l| want.iter().any(|w| w == l)))
-    };
-    if set("input:touchpad:natural_scroll", trackpad_natural)
-        && set("input:natural_scroll", mouse_natural)
-    {
-        return;
-    }
-    // Lua configuration (0.55 and later) takes eval; the older keyword.
-    let lua = format!(
-        "eval hl.config({{ input = {{ natural_scroll = {mouse_natural}, touchpad = {{ natural_scroll = {trackpad_natural} }} }} }})"
-    );
-    if hyprland(sock, &lua).as_deref() != Some("ok") {
-        hyprland(sock, &format!("keyword input:touchpad:natural_scroll {trackpad_natural}"));
-        hyprland(sock, &format!("keyword input:natural_scroll {mouse_natural}"));
-    }
-    eprintln!(
-        "natural scrolling trackpad {trackpad_natural}, mouse {mouse_natural} in Hyprland at {}",
-        sock.display()
-    );
-}
-
-fn hyprland_pointer(sock: &Path) {
-    let name = "underlay-mouse-follows-the-mac";
-    let option = format!("device[{name}]:accel_profile");
-    if hyprland(sock, &format!("getoption {option}"))
-        .is_some_and(|s| matches!(s.lines().next(), Some("flat" | "str: flat")))
-    {
-        return;
-    }
-    let lua = format!(r#"eval hl.device({{ name = "{name}", accel_profile = "flat" }})"#);
-    if hyprland(sock, &lua).as_deref() != Some("ok") {
-        hyprland(sock, &format!("keyword {option} flat"));
-    }
-}
-
-/// sway's IPC: "i3-ipc", u32 length, u32 type, payload; RUN_COMMAND is 0.
-fn sway_scroll(sock: &Path, trackpad_natural: bool, mouse_natural: bool) -> bool {
-    let trackpad = if trackpad_natural { "enabled" } else { "disabled" };
-    let mouse = if mouse_natural { "enabled" } else { "disabled" };
-    // Only this dedicated device carries already-accelerated deltas.
-    let product = 0x0100 + u16::from(underlay_proto::Device::MouseMac.to_u8());
-    let cmd = format!("input type:touchpad natural_scroll {trackpad}; input type:pointer natural_scroll {mouse}; \
-        input 6900:{product}:Underlay_Mouse_Follows_the_Mac accel_profile flat");
-    if sway_command(sock, &cmd) {
-        eprintln!("natural scrolling trackpad {trackpad}, mouse {mouse} in sway at {}", sock.display());
-        return true;
-    }
-    false
-}
-
-fn sway_command(sock: &Path, cmd: &str) -> bool {
-    let mut msg = b"i3-ipc".to_vec();
-    msg.extend_from_slice(&(cmd.len() as u32).to_ne_bytes());
-    msg.extend_from_slice(&0u32.to_ne_bytes());
-    msg.extend_from_slice(cmd.as_bytes());
-    UnixStream::connect(sock)
-        .and_then(|mut s| {
-            s.set_read_timeout(Some(Duration::from_secs(1)))?;
-            s.write_all(&msg)?;
-            let mut header = [0; 14];
-            s.read_exact(&mut header)
-        })
-        .is_ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scroll_direction_reads_the_bridge() {
-        let on = Bridge::new("scroll-direction", "on\0off");
-        assert_eq!(Follow::scroll_direction(&on), Some((true, false)));
-        let off = Bridge::new("scroll-direction", "off\0on");
-        assert_eq!(Follow::scroll_direction(&off), Some((false, true)));
-        assert_eq!(Follow::scroll_direction(&Bridge::new("pointer-flat", "on")), None);
-        assert_eq!(Follow::scroll_direction(&Bridge::new("scroll-direction", "on")), None);
-        assert_eq!(Follow::scroll_direction(&Bridge::new("scroll-direction", "off\0bad")), None);
-    }
 }

@@ -16,8 +16,7 @@ pub fn main() {
     let mut supplies = crate::power::Supplies::default();
     let sessions = crate::sessions::Sessions::default();
     sessions.start();
-    let follow = crate::prefs::Follow::default();
-    follow.start();
+    crate::prefs::start();
     let suspend = crate::suspend::Suspend::default();
     suspend.start();
     let ports = crate::ports::Ports::default();
@@ -32,7 +31,7 @@ pub fn main() {
         match connect() {
             Ok(conn) => {
                 wait = Duration::from_secs(1);
-                match serve(conn, &bus, &mut supplies, &sessions, &follow, &suspend, &ports, &desks) {
+                match serve(conn, &bus, &mut supplies, &sessions, &suspend, &ports, &desks) {
                     Ok(()) => eprintln!("the host closed the connection"),
                     Err(e) => eprintln!("{e:#}"),
                 }
@@ -84,7 +83,6 @@ fn serve(
     bus: &Sender<underlay_proto::Notch>,
     supplies: &mut crate::power::Supplies,
     sessions: &crate::sessions::Sessions,
-    follow: &crate::prefs::Follow,
     suspend: &crate::suspend::Suspend,
     ports: &crate::ports::Ports,
     desks: &crate::desk::Desks,
@@ -117,7 +115,7 @@ fn serve(
     // A host before protocol 9 carries nothing between the app and a desktop.
     desks.set_host(conn.try_clone().ok().filter(|_| version >= 9));
     crate::unlock::report(desks);
-    let served = serve_messages(&mut conn, &mut buf, bus, supplies, sessions, follow, suspend, desks);
+    let served = serve_messages(&mut conn, &mut buf, bus, supplies, sessions, suspend, desks);
     desks.set_host(None);
     ports.set_host(None);
     sessions.set_host(None);
@@ -131,7 +129,6 @@ fn serve_messages(
     bus: &Sender<underlay_proto::Notch>,
     supplies: &mut crate::power::Supplies,
     sessions: &crate::sessions::Sessions,
-    follow: &crate::prefs::Follow,
     suspend: &crate::suspend::Suspend,
     desks: &crate::desk::Desks,
 ) -> Result<()> {
@@ -150,14 +147,17 @@ fn serve_messages(
             }
             Msg::Power(p) => supplies.update(p),
             Msg::Clip(c) => sessions.mac_copied(c),
-            Msg::Prefs(p) => follow.update(p),
+            Msg::Prefs(p) => {
+                if let Some(tz) = p.timezone { crate::prefs::set_timezone(&tz); }
+            }
             Msg::Account(a) => crate::account::received(&a),
             Msg::Bridge(b) if b.topic == "gamepad-v1" => gamepads.receive(&b.data),
             Msg::Bridge(b) if b.topic == "forward-v1" => {
                 crate::ports::ENABLED.store(true, std::sync::atomic::Ordering::Release);
             }
+            Msg::Bridge(b) if matches!(b.topic.as_str(), "pointer-flat" | "scroll-direction") => {}
             Msg::Bridge(b) => {
-                if !crate::touch::from_mac(&b) && !follow.from_mac(&b) {
+                if !crate::touch::from_mac(&b) {
                     desks.mac_said(b);
                 }
             }

@@ -76,10 +76,12 @@ def exercise(vm, conn, work, args, proxy, lan, baseline):
               "test $(head -c 8 virtio-work) = underlay")
         print("Writable qcow2 and read-only raw disks passed", flush=True)
     names = guest("cat /sys/class/input/input*/name").stdout.splitlines()
-    for name in ("Underlay Trackpad Follows the Mac", "Underlay Mouse", "Underlay Mouse Follows the Mac"):
+    for name in ("Underlay Pointer", "Underlay Mouse", "Underlay Trackpad"):
         if names.count(name) != 1:
             raise RuntimeError(f"Expected one {name} device, got {names}")
-    print("One desktop pointer and both mouse devices verified", flush=True)
+    if "Underlay Mouse Follows the Mac" in names:
+        raise RuntimeError("Unexpected second mouse")
+    print("One desktop pointer, raw trackpad and mouse verified", flush=True)
     actual = guest('. /etc/os-release; echo "$ID"').stdout.strip()
     if actual != args.distro and not (args.distro == "arch" and actual == "archarm"):
         raise RuntimeError(f"Expected {args.distro}, booted {actual}")
@@ -96,12 +98,17 @@ def exercise(vm, conn, work, args, proxy, lan, baseline):
         if expected != actual:
             raise RuntimeError(f"Running agent differs from {kit}")
         if baseline:
-            guest("cp /etc/underlay/kit-version /root/upgrade-marker; sync")
+            guest("cp /etc/underlay/kit-version /root/upgrade-marker; "
+                  "echo '# retained-local-setting' >> /etc/environment.d/50-underlay-mesa.conf; sync")
             print("Baseline kit and running agent verified", flush=True)
             return
         guest("cat /root/upgrade-marker > /mnt/mac/write/marker")
         if (work / "write/marker").read_bytes() != (args.upgrade_from / "version").read_bytes():
             raise RuntimeError("Missing or modified data from previous boot")
+        guest("grep -qx '# retained-local-setting' /etc/environment.d/50-underlay-mesa.conf; "
+              "test -x /opt/underlay/current/usr/lib/underlay/underlay-agent; "
+              "test -L /usr/lib/underlay/underlay-agent; "
+              "test -x /usr/bin/mac-open; test $(stat -Lc %a /opt/underlay/current) = 755")
         print("Upgrade, running agent and retained guest data verified", flush=True)
     guest('test "$(cat /mnt/mac/read/input)" = fixture; ! touch /mnt/mac/read/forbidden; '
           'echo written > /mnt/mac/write/output')
@@ -259,6 +266,7 @@ def boot(args, reclaim, disk, cmdline, baseline):
                "--control", work / "control", "--exec", work / "exec.sock", "--console", work / "console",
                "--share-ro", f"underlay-kit={kit}", "--share-ro", f"mac-read={work}/read",
                "--share", f"mac-write={work}/write"]
+        cmd += ["--touchpad", "14000x8000"]
         if args.agent or args.check_kit:
             cmd += ["--usb", work / "usb.sock"]
         if args.data_disks:

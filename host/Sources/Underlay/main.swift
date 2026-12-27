@@ -132,9 +132,7 @@ final class App: NSObject, NSApplicationDelegate {
             TrackpadInput(size: size) { [weak self] in self?.sendInput(Proto.touchpad, $0) }
         }
         let mouse = MouseInput { [weak self] in self?.sendInput(Proto.mouse, $0) }
-        let mouseMac = MouseInput { [weak self] in self?.sendInput(Proto.mouseMac, $0) }
-        let capture = PointerCapture(trackpad: trackpad, mouse: mouse, mouseMac: mouseMac)
-        capture.macStyle = Config.macStylePointers
+        let capture = PointerCapture(trackpad: trackpad, mouse: mouse)
         capture.motionScale = { [weak self] in self?.pointerMotionScale() ?? CGSize(width: 1, height: 1) }
         return capture
     }()
@@ -1001,24 +999,37 @@ final class App: NSObject, NSApplicationDelegate {
         return layout
     }
 
+    /// Place the pointer before showing the old scanout, then again at
+    /// capture. The Mac pointer may have moved during a Space transition.
+    func placeGuestPointer(at pointer: CGPoint) {
+        guard let target = coveringWindow(at: pointer) else { return }
+        let view = target.view
+        view.input.handoff(at: view.convert(target.convertPoint(fromScreen: pointer), from: nil),
+                           in: view.tiles.rect(in: view.bounds), layout: Bridge.pointerLayout,
+                           scanouts: windows.keys)
+    }
+
     func takePointer() {
         // Not while the settings show: the pointer is macOS's then, whatever
         // else (a change of screens, the menu bar coming back) asks.
         guard !options.windowed, !options.background, !capture.on, edgeBar == nil,
               let screen = inputWindow?.screen else { return }
+        let sampledAt = ProcessInfo.processInfo.systemUptime
         let pointer = NSEvent.mouseLocation
-        let target = coveringWindow(at: pointer)
-        capture.begin(park: pointerParkingPlace(on: screen, at: pointer))
+        let park = globalPoint(Screens.cursorParkingPoint(in: screen.frame))
+        capture.begin(park: park == globalPoint(pointer) ? nil : park, sampledAt: sampledAt)
         guard capture.on else { return }
-        // Capture may park the Mac cursor. Seed Linux from its position before that warp.
-        let layout = pointerLayout
-        if let target, layout != nil || (Bridge.pointerLayout == nil && windows.count == 1) {
-            let view = target.view
-            view.input.move(to: view.convert(target.convertPoint(fromScreen: pointer), from: nil),
-                            in: view.tiles.rect(in: view.bounds), layout: layout, reassert: true)
-        }
+        placeGuestPointer(at: pointer)
         recordDesktop(.capture)
-        windows.values.forEach { $0.view.overlay.show(true); $0.view.refreshCursor() }
+        let target = coveringWindow(at: pointer)
+        for window in windows.values {
+            let view = window.view
+            let local = view.convert(window.convertPoint(fromScreen: pointer), from: nil)
+            let anchor = window === target && (windows.count == 1 || pointerLayout != nil)
+                && view.tiles.rect(in: view.bounds).contains(local)
+            view.overlay.show(true, at: anchor ? local : nil)
+            view.refreshCursor()
+        }
         // A cursor set as the app comes to the front can be lost: set it
         // again once activation has settled.
         for delay in [0.1, 0.5] {
@@ -1077,24 +1088,6 @@ final class App: NSObject, NSApplicationDelegate {
 
     /// AppKit's screen coordinates (origin bottom left of the first screen)
     /// to Quartz's (origin top left).
-    /// Where the Mac's hidden cursor waits while the guest has the pointer.
-    /// With Use Mac pointer acceleration it stays where the guest's cursor is placed:
-    /// moving it away would add that distance to the next motion event.
-    private func pointerParkingPlace(on screen: NSScreen, at pointer: CGPoint) -> CGPoint {
-        guard capture.macStyle,
-              let w = windows.values.first(where: { $0.frame.contains(pointer) }),
-              let display = w.screen,
-              pointer.y < display.frame.maxY - display.safeAreaInsets.top else {
-            return globalPoint(Screens.cursorParkingPoint(in: screen.frame))
-        }
-        let picture = w.view.tiles.rect(in: w.view.bounds)
-        guard picture.width > 0, picture.height > 0 else { return globalPoint(Screens.cursorParkingPoint(in: screen.frame)) }
-        let p = w.view.convert(w.convertPoint(fromScreen: pointer), from: nil)
-        let at = CGPoint(x: min(max(p.x, picture.minX), picture.maxX),
-                         y: min(max(p.y, picture.minY), picture.maxY))
-        return globalPoint(w.convertPoint(toScreen: w.view.convert(at, to: nil)))
-    }
-
     func globalPoint(_ p: CGPoint) -> CGPoint {
         CGPoint(x: p.x, y: (NSScreen.screens.first?.frame.height ?? 0) - p.y)
     }

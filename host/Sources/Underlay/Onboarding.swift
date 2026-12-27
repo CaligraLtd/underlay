@@ -368,7 +368,7 @@ struct SetupPage: View {
                                 } else {
                                     RoundedRectangle(cornerRadius: 10).fill(Color.black)
                                         .overlay {
-                                            Text(Config.previews ? "Waiting for the Linux console…" : "Screen previews are off.")
+                                            Text("Waiting for the Linux console…")
                                                 .font(.system(size: 12.5)).foregroundStyle(.white.opacity(0.75))
                                         }
                                 }

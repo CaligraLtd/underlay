@@ -16,12 +16,7 @@ final class MacPrefs {
                                                            object: nil, queue: .main) { [weak self] _ in
             self?.resend()
         }
-        let scroll = DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("SwipeScrollDirectionDidChangeNotification"),
-            object: nil, queue: .main) { _ in
-            if Config.scrollSource == .mac { Bridge.postScrollDirection() }
-        }
-        observers = [local, scroll]
+        observers = [local]
     }
 
     func resend() {
@@ -29,6 +24,6 @@ final class MacPrefs {
         let follow = { (key: String) in d.object(forKey: key) as? Bool ?? true }
         NSTimeZone.resetSystemTimeZone()
         let tz = follow("followTimeZone") ? TimeZone.current.identifier : nil
-        send(Proto.prefs(timezone: tz, naturalScroll: nil))
+        send(Proto.prefs(timezone: tz))
     }
 }

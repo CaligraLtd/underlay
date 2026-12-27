@@ -291,20 +291,16 @@ two-finger click as right click, natural scrolling, and
 disable-while-typing.
 
 Other pointing devices appear as a relative mouse named "Underlay Mouse".
-Its motion is counted in points, one to one of the guest's scaled pixels,
-so the pointer goes as far as it would on macOS, and it is the device's
-own motion, which the desktop's libinput accelerates as it does any
-mouse's. Natural scrolling is set separately for the trackpad and for the
-mouse.
+Underlay uses unaccelerated motion when available, scales it to the
+guest output, and leaves acceleration and scroll direction to Linux.
+The shared absolute device, "Underlay Pointer", positions the cursor at
+desktop switches and follows the Mac pointer inside a window.
 
-With *Use Mac pointer acceleration*, the trackpad's touches and the mouse's motion
-come from macOS as pointer events, already accelerated, on "Underlay
-Mouse Follows the Mac"; the guest's own devices are not used, and the
-agent requests a flat profile so the guest does not accelerate it a
-second time. GNOME has only global mouse controls. The agent saves the
-previous speed and profile and restores them when Mac mode is turned
-off, unless the user has changed them since. The absolute pointer events
-share a single device named "Underlay Trackpad Follows the Mac".
+On return to Linux, the overlay initially draws the cursor at the Mac
+hotspot until the compositor reports a move. Motion queued before the
+handoff sample is already included in that position and is ignored.
+Windowed and fallback precise scroll events accumulate one wheel notch per 36 points. Discrete
+mouse wheels keep their original step count.
 
 The Mac's own cursor is hidden and detached from the mouse while the app
 is in front. When the app loses focus, macOS regains the pointer at the
@@ -554,9 +550,10 @@ requested. Dismissing the prompt leaves the password.
 
 ### Scrolling direction
 
-The agent applies the Mac's natural-scrolling setting to the guest:
-through the compositor's socket in Hyprland and sway, and through the
-session bus in KWin and GNOME.
+Linux controls scrolling and acceleration. Older GNOME integrations
+saved the original acceleration profile and speed before overriding them.
+The agent restores each saved value once if the user has left the override
+in place.
 
 ## Disk encryption
 

@@ -145,9 +145,6 @@ pub enum Device {
     /// Relative mouse for other pointing devices: `REL_X`/`REL_Y`, five
     /// buttons, wheels.
     Mouse,
-    /// Relative mouse for the Mac's own pointer motion, with no guest
-    /// acceleration curve of its own.
-    MouseMac,
 }
 
 /// Scanouts, and so pointers, there can be.
@@ -158,7 +155,7 @@ pub const TOUCH_SLOTS: i32 = 10;
 
 const TOUCHPAD_BYTE: u8 = 0x40;
 const MOUSE_BYTE: u8 = 0x41;
-const MOUSE_MAC_BYTE: u8 = 0x42;
+// 0x42 was the retired Mac-accelerated mouse. Leave it unassigned.
 
 impl Device {
     pub fn from_u8(v: u8) -> Option<Device> {
@@ -167,7 +164,6 @@ impl Device {
             n if n <= MAX_SCANOUTS => Some(Device::Pointer(n - 1)),
             TOUCHPAD_BYTE => Some(Device::Touchpad),
             MOUSE_BYTE => Some(Device::Mouse),
-            MOUSE_MAC_BYTE => Some(Device::MouseMac),
             _ => None,
         }
     }
@@ -178,7 +174,6 @@ impl Device {
             Device::Pointer(n) => n + 1,
             Device::Touchpad => TOUCHPAD_BYTE,
             Device::Mouse => MOUSE_BYTE,
-            Device::MouseMac => MOUSE_MAC_BYTE,
         }
     }
 }
@@ -231,8 +226,7 @@ pub const NOTCH_LEN: usize = 20;
 pub struct Prefs {
     /// The Mac's time zone, an IANA name such as `Europe/Berlin`.
     pub timezone: Option<String>,
-    /// Content follows the fingers (macOS's "natural" scrolling), for
-    /// trackpads and mice alike, as macOS has one setting for both.
+    /// Legacy flags retained for wire compatibility. Current agents ignore them.
     pub natural_scroll: Option<bool>,
 }
 
@@ -1029,8 +1023,9 @@ mod tests {
         assert_eq!(Device::from_u8(0), Some(Device::Keyboard));
         assert_eq!(Device::from_u8(2), Some(Device::Pointer(1)));
         assert_eq!(Device::from_u8(MAX_SCANOUTS + 1), None);
+        assert_eq!(Device::from_u8(0x42), None);
         assert_eq!(Device::Pointer(3).to_u8(), 4);
-        for d in [Device::Keyboard, Device::Pointer(15), Device::Touchpad, Device::Mouse, Device::MouseMac] {
+        for d in [Device::Keyboard, Device::Pointer(15), Device::Touchpad, Device::Mouse] {
             assert_eq!(Device::from_u8(d.to_u8()), Some(d));
         }
     }

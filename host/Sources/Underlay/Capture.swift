@@ -342,12 +342,12 @@ final class MouseInput {
         send([.init(type: Evdev.key, code: code, value: down ? 1 : 0), Evdev.report])
     }
 
-    func scroll(_ e: NSEvent, raw: Bool, natural: Bool) {
+    func scroll(_ e: NSEvent) {
         let events: [Proto.Event]
-        if raw, let delta = rawScroll(e) {
+        if let delta = rawScroll(e) {
             events = wheel.events(x: delta.x, y: delta.y, precise: e.hasPreciseScrollingDeltas)
         } else {
-            events = wheel.events(e, natural: !raw && natural)
+            events = wheel.events(e)
         }
         if !events.isEmpty { send(events + [Evdev.report]) }
     }
@@ -379,6 +379,9 @@ final class CursorOverlay {
     private var hot = CGPoint.zero
     private var scanout = CGSize.zero
     private var shown = false
+    // The last Linux frame can predate a trip to macOS. Until Linux
+    // reports a move, draw the hotspot at the position we just sent.
+    private var handoff: CGPoint?
     private var moved = Date.distantPast
 
     init() {
@@ -392,12 +395,15 @@ final class CursorOverlay {
     func set(image: (image: CGImage, hot: CGPoint)?, hiddenHot: CGPoint? = nil) {
         locked {
             self.image = image
+            if image == nil { handoff = nil }
             if let point = image?.hot ?? hiddenHot { hot = point }
         }
     }
-    func clear() { locked { image = nil; position = nil; hot = .zero } }
-    func move(x: Int32, y: Int32, at time: Date = Date()) { locked { position = CGPoint(x: Int(x), y: Int(y)); moved = time } }
-    func show(_ on: Bool) { locked { shown = on } }
+    func clear() { locked { handoff = nil; image = nil; position = nil; hot = .zero } }
+    func move(x: Int32, y: Int32, at time: Date = Date()) { locked { handoff = nil; position = CGPoint(x: Int(x), y: Int(y)); moved = time } }
+    func show(_ on: Bool, at point: CGPoint? = nil) {
+        locked { shown = on; handoff = on && image != nil ? point : nil }
+    }
     /// The view changed size: place the cursor again.
     func relayout() { locked {} }
 
@@ -406,14 +412,14 @@ final class CursorOverlay {
     func pointerSample() -> (point: CGPoint, moved: Date)? {
         lock.lock(); defer { lock.unlock() }
         guard let position, let map = mapping() else { return nil }
-        return (map(CGPoint(x: position.x + hot.x, y: position.y + hot.y)), moved)
+        return (handoff ?? map(CGPoint(x: position.x + hot.x, y: position.y + hot.y)), moved)
     }
 
     /// Where the visible cursor's hot spot is, in view coordinates.
     func hotSpot() -> CGPoint? {
         lock.lock(); defer { lock.unlock() }
         guard let position, let image, let map = mapping() else { return nil }
-        return map(CGPoint(x: position.x + image.hot.x, y: position.y + image.hot.y))
+        return handoff ?? map(CGPoint(x: position.x + image.hot.x, y: position.y + image.hot.y))
     }
 
     private func locked(_ f: () -> Void) {
@@ -425,7 +431,7 @@ final class CursorOverlay {
         if visible, let image, let position, let map = mapping(), let k = scale() {
             layer.contents = image.image
             let size = CGSize(width: CGFloat(image.image.width) * k, height: CGFloat(image.image.height) * k)
-            let top = map(position)
+            let top = handoff.map { CGPoint(x: $0.x - image.hot.x * k, y: $0.y + image.hot.y * k) } ?? map(position)
             layer.frame = CGRect(x: top.x, y: top.y - size.height, width: size.width, height: size.height)
         }
         layer.isHidden = !visible
@@ -453,21 +459,10 @@ final class PointerCapture {
     let mouse: MouseInput
     /// Guest logical pixels per Mac point on the output under the pointer.
     var motionScale: () -> CGSize = { CGSize(width: 1, height: 1) }
-    let mouseMac: MouseInput
-    private var touching = 0
-    private var touched = Date.distantPast
     private(set) var on = false
-    var macStyle = false {
-        didSet {
-            guard macStyle != oldValue else { return }
-            touching = 0
-            touched = .distantPast
-            guard on else { return }
-            trackpad?.enable(!macStyle)
-            mouse.releaseAll()
-            mouseMac.releaseAll()
-        }
-    }
+    private var capturedAt: TimeInterval = 0
+
+    func acceptsMotion(at time: TimeInterval) -> Bool { time >= capturedAt }
     private var hidden = false
     /// A dialog of the app's or the Mac's is up: the guest takes no input
     /// from the Mac's keyboard or pointer until it is answered.
@@ -475,27 +470,27 @@ final class PointerCapture {
 
     func dragging(_ type: NSEvent.EventType, buttons: Int) -> Bool {
         type == .leftMouseDragged || type == .rightMouseDragged || type == .otherMouseDragged
-            || buttons != 0 || mouse.buttonDown || mouseMac.buttonDown || trackpad?.buttonDown == true
+            || buttons != 0 || mouse.buttonDown || trackpad?.buttonDown == true
     }
     /// Logs where pointer events go (UNDERLAY_INPUT_LOG=1).
     let log = ProcessInfo.processInfo.environment["UNDERLAY_INPUT_LOG"] == "1"
 
-    init(trackpad: TrackpadInput?, mouse: MouseInput, mouseMac: MouseInput) {
+    init(trackpad: TrackpadInput?, mouse: MouseInput) {
         self.trackpad = trackpad
         self.mouse = mouse
-        self.mouseMac = mouseMac
     }
 
     /// Takes the pointer: the Mac's cursor stays at `park`, hidden, and
     /// stops following the mouse; events still come, with their motion.
-    func begin(park: CGPoint) {
+    func begin(park: CGPoint?, sampledAt: TimeInterval) {
         guard !on else { return }
         // If the app lost focus during activation, stay on the absolute
         // pointer path and leave the Mac cursor visible.
         guard CGAssociateMouseAndMouseCursorPosition(0) == .success else { return }
         on = true
-        trackpad?.enable(!macStyle)
-        CGWarpMouseCursorPosition(park)
+        capturedAt = sampledAt
+        trackpad?.enable(true)
+        if let park { CGWarpMouseCursorPosition(park) }
         if !hidden { NSCursor.hide(); hidden = true }
         if log { NSLog("Underlay: the guest has the pointer") }
     }
@@ -504,8 +499,6 @@ final class PointerCapture {
     func end(at point: CGPoint?) {
         guard on else { return }
         on = false
-        touching = 0
-        touched = .distantPast
         // Return the system cursor before waiting for a raw input lock
         // or writing any release events to an unresponsive guest.
         if let point { CGWarpMouseCursorPosition(point) }
@@ -513,19 +506,18 @@ final class PointerCapture {
         if hidden { NSCursor.unhide(); hidden = false }
         trackpad?.enable(false)
         mouse.releaseAll()
-        mouseMac.releaseAll()
         if log { NSLog("Underlay: macOS has the pointer") }
     }
 
     func moved(_ e: NSEvent) {
-        let (dx, dy) = macStyle ? (e.deltaX, e.deltaY) : unaccelerated(e)
+        let (dx, dy) = unaccelerated(e)
         moved(dx: dx, dy: dy)
     }
 
     func moved(dx: Double, dy: Double) {
-        if !macStyle, trackpad?.representsMotion() == true { return }
+        if trackpad?.representsMotion() == true { return }
         let scale = motionScale()
-        (macStyle ? mouseMac : mouse).move(dx: dx * scale.width, dy: dy * scale.height)
+        mouse.move(dx: dx * scale.width, dy: dy * scale.height)
     }
 
     private func unaccelerated(_ e: NSEvent) -> (Double, Double) {
@@ -537,10 +529,6 @@ final class PointerCapture {
     }
 
     func button(_ e: NSEvent, down: Bool) {
-        if macStyle {
-            if let code = Evdev.button(e.buttonNumber) { mouseMac.button(code, down: down) }
-            return
-        }
         let trackpad = self.trackpad?.representsMotion() == true
         if !trackpad, e.subtype == .touch, e.buttonNumber == 0, let pad = self.trackpad {
             // With no touch feed a tap is a mouse click. Deduplicate it
@@ -561,32 +549,18 @@ final class PointerCapture {
         }
     }
 
-    static func trackpadScroll(_ e: NSEvent, touching: Int, touched: Date) -> Bool {
-        e.hasPreciseScrollingDeltas && (e.subtype == .touch || touching > 0
-            || (!e.momentumPhase.isEmpty && Date().timeIntervalSince(touched) < 3))
-    }
-
     func scroll(_ e: NSEvent) {
         let momentum = !e.momentumPhase.isEmpty
-        if !macStyle, e.hasPreciseScrollingDeltas, let trackpad,
+        if e.hasPreciseScrollingDeltas, let trackpad,
            trackpad.representsMotion() || (momentum && trackpad.lifted(within: 3)) { return }
-        let fromPad = Self.trackpadScroll(e, touching: touching, touched: touched)
-        let directions = Config.directions
-        let natural = Config.scrollSource != .linux && (fromPad ? directions.trackpad : directions.mouse)
-        (macStyle ? mouseMac : mouse).scroll(e, raw: !macStyle, natural: natural)
+        mouse.scroll(e)
     }
 
     func touches(_ e: NSEvent, in view: NSView) {
-        let all = e.touches(matching: .touching, in: view)
-        let had = touching > 0
-        touching = all.count
-        if touching > 0 || had { touched = Date() }
-        guard !macStyle else { return }
-        trackpad?.update(all)
+        trackpad?.update(e.touches(matching: .touching, in: view))
     }
 
     func pressure(_ e: NSEvent) {
-        guard !macStyle else { return }
         if log { NSLog("Underlay: pressure stage %d", e.stage) }
         trackpad?.pressure(stage: e.stage)
     }

@@ -80,7 +80,7 @@ to stop sharing this information and accepting playback commands.
 ## Requests the guest accepts from the host
 
 The host sends the guest power-off requests, the clock, the notch
-geometry, the battery state, the Mac's time zone and scrolling direction,
+geometry, the battery state, the Mac's time zone,
 the first account, and sleep notifications.
 
 The `underlay` command on the Mac runs commands in the guest as any of

@@ -5,8 +5,6 @@ import SwiftUI
 final class AppPreferences: ObservableObject {
     private let d = UserDefaults.standard
     var onPrefs: () -> Void = {}
-    var onPreviews: () -> Void = {}
-    var onPointers: () -> Void = {}
     var onHUD: () -> Void = {}
     var diagnostics: () -> Diagnostics? = { nil }
     var onLogs: () -> Void = {}
@@ -22,38 +20,7 @@ final class AppPreferences: ObservableObject {
     @Published var commandStatus = Bundled.terminal.status
     @Published var commandFailure: String?
     @Published var followTimeZone: Bool { didSet { d.set(followTimeZone, forKey: "followTimeZone"); onPrefs() } }
-    @Published var scrollSource = Config.scrollSource {
-        didSet { Config.scrollSource = scrollSource; onPrefs() }
-    }
-    @Published var naturalTrackpad: Bool {
-        didSet {
-            guard naturalTrackpad != Config.naturalTrackpad else { return }
-            Config.naturalTrackpad = naturalTrackpad
-            onPrefs()
-        }
-    }
-    @Published var naturalMouse: Bool {
-        didSet {
-            guard naturalMouse != Config.naturalMouse else { return }
-            Config.naturalMouse = naturalMouse
-            onPrefs()
-        }
-    }
-    @Published var macStylePointers: Bool {
-        didSet {
-            guard macStylePointers != Config.macStylePointers else { return }
-            Config.macStylePointers = macStylePointers
-            onPointers()
-        }
-    }
     @Published var edgeBar: Bool { didSet { d.set(edgeBar, forKey: "edgeBar") } }
-    @Published var previews: Bool {
-        didSet {
-            guard previews != Config.previews else { return }
-            Config.previews = previews
-            if !previews { onPreviews() }
-        }
-    }
     @Published var hud: Bool { didSet { d.set(hud, forKey: "hud"); onHUD() } }
     @Published var startAtLogin: Bool { didSet { if startAtLogin != Config.startAtLogin { Config.startAtLogin = startAtLogin } } }
 
@@ -69,12 +36,8 @@ final class AppPreferences: ObservableObject {
         forwardPorts = Config.forwardPorts
         openOnMac = Config.openOnMac
         followTimeZone = flag("followTimeZone", true)
-        naturalTrackpad = Config.naturalTrackpad
-        naturalMouse = Config.naturalMouse
-        macStylePointers = Config.macStylePointers
         hud = d.bool(forKey: "hud")
         edgeBar = flag("edgeBar", true)
-        previews = Config.previews
         startAtLogin = Config.startAtLogin
     }
 
@@ -239,25 +202,6 @@ struct GeneralTab: View {
             }
             SettingsGroup("All machines") {
                 Toggle("Use the Mac’s time zone", isOn: $model.followTimeZone)
-                Toggle(isOn: $model.previews) {
-                    Text("Show screen previews in the library")
-                    Text("Turning this off removes saved previews for all machines.")
-                }
-            }
-            SettingsGroup("Mouse and trackpad") {
-                Toggle(isOn: $model.macStylePointers) {
-                    Text("Use Mac pointer acceleration")
-                    Text("Use macOS motion and momentum scrolling in full screen. Works best with KDE Plasma.")
-                }
-                Picker("Scroll direction", selection: $model.scrollSource) {
-                    Text("Match the Mac").tag(Config.ScrollSource.mac)
-                    Text("Set in Linux").tag(Config.ScrollSource.linux)
-                    Text("Customize").tag(Config.ScrollSource.custom)
-                }
-                if model.scrollSource == .custom {
-                    Toggle("Natural scrolling on the trackpad", isOn: $model.naturalTrackpad)
-                    Toggle("Natural scrolling with a mouse", isOn: $model.naturalMouse)
-                }
             }
             if Bundled.isBundle {
                 SettingsGroup("Terminal") {
