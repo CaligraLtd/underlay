@@ -21,6 +21,9 @@ import Compression
 import Foundation
 
 enum Bundled {
+    static let isDevelopment = Bundle.main.bundleIdentifier == "io.github.seg6.underlay.dev"
+    private static let dataDirectory = isDevelopment ? "underlay-dev" : "Underlay"
+
     static var contents: URL { Bundle.main.bundleURL.appendingPathComponent("Contents") }
 
     static var isBundle: Bool {
@@ -65,7 +68,7 @@ enum Bundled {
         // For trying a bundle beside an installed one.
         if let dir = ProcessInfo.processInfo.environment["UNDERLAY_SUPPORT"] { return URL(fileURLWithPath: dir) }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("Underlay")
+        return base.appendingPathComponent(dataDirectory)
     }
 
     static var disk: URL { Machines.current.disk }
@@ -76,7 +79,7 @@ enum Bundled {
             return support.appendingPathComponent("Logs/console.log")
         }
         let base = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-        return base.appendingPathComponent("Logs/Underlay/console.log")
+        return base.appendingPathComponent("Logs/\(dataDirectory)/console.log")
     }
 
     /// What underlayd logged in its last run.
@@ -89,8 +92,10 @@ enum Bundled {
     /// Publish a disk only after its boot metadata is safely on disk.
     static func prepareDisk(encryption: DiskCreation? = nil, progress: ((Double, String) -> Void)? = nil) throws {
         let fm = FileManager.default
-        try prepareKernel()
-        if encryption != nil || Machines.current.encryptedVolume != nil {
+        if !fm.fileExists(atPath: disk.path) {
+            try prepareKernel()
+        }
+        if encryption != nil {
             guard fm.isReadableFile(atPath: ImageBuild.unlock.path) else {
                 throw NSError(domain: "Underlay", code: 6, userInfo: [
                     NSLocalizedDescriptionKey: "The disk unlock image is missing. Reinstall Underlay."
@@ -126,6 +131,10 @@ enum Bundled {
                 NSLocalizedDescriptionKey: "This disk has no direct boot information. Create a new machine or open this disk with the version of Underlay that made it."
             ])
         }
+    }
+
+    static func grow(_ disk: URL) throws {
+        let fm = FileManager.default
         let size = (try fm.attributesOfItem(atPath: disk.path)[.size] as? NSNumber)?.uint64Value ?? 0
         if size < diskBytes {
             let h = try FileHandle(forWritingTo: disk)
@@ -228,7 +237,8 @@ enum Bundled {
         }
     }
 
-    static let terminal = TerminalCommand(executable: command, link: URL(fileURLWithPath: "/usr/local/bin/underlay"))
+    static let terminal = TerminalCommand(executable: command, link: URL(fileURLWithPath:
+        isDevelopment ? "/usr/local/bin/underlay-dev-cli" : "/usr/local/bin/underlay"))
 
     private static func isGvproxy(_ pid: Int32) -> Bool {
         var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
@@ -236,18 +246,18 @@ enum Bundled {
         return (String(cString: buf) as NSString).lastPathComponent == "gvproxy"
     }
 
-    static func underlaydArguments(net: URL, bridge: String? = nil) -> [String] {
+    static func underlaydArguments(net: URL, bridge: String? = nil, boot: PlatformBoot) -> [String] {
         try? FileManager.default.createDirectory(at: consoleLog.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
-        var args = ["--disk", disk.path, bridge == nil ? "--net" : "--bridge-socket", bridge ?? net.path, "--icd", icd.path, "--console", consoleLog.path,
+        var args = ["--disk", boot.disk.path, bridge == nil ? "--net" : "--bridge-socket", bridge ?? net.path, "--icd", icd.path, "--console", consoleLog.path,
                     "--cpus", String(cpus), "--memory", String(memoryMiB)]
         let machine = Machines.current
         if machine.startNested { args.append("--nested") }
-        args += ["--kernel", kernel.path,
+        args += ["--kernel", boot.platform.image.path,
                  "--cmdline", "console=hvc0 \(machine.kernelArguments ?? "") rw quiet TERM=dumb fbcon=font:TER16x32 systemd.firstboot=off plymouth.enable=0\(FirstBoot.choices(machine))",
-                 "--share-ro", "underlay-kit=\(kit.path)"]
+                 "--share-ro", "underlay-kit=\(boot.platform.kit.path)"]
         if let volume = machine.encryptedVolume {
-            args += ["--initrd", ImageBuild.unlock.path, "--unlock-volume", volume]
+            args += ["--initrd", boot.platform.unlock.path, "--unlock-volume", volume]
         }
         // The Mac's folders the settings share, for /mnt/mac in the guest.
         args += ["--live-shares"] + Config.shareArguments

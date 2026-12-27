@@ -1336,6 +1336,51 @@ private struct SharingSummary: View {
     }
 }
 
+private struct PlatformChoice: View {
+    let machine: Machine
+    @State private var state: PlatformState?
+
+    init(machine: Machine) {
+        self.machine = machine
+        _state = State(initialValue: try? PlatformState.read(machine.folder))
+    }
+
+    private func select(_ id: String?) {
+        do {
+            var next = try PlatformState.read(machine.folder)
+            guard next.pending == nil else { throw PlatformFailure("Start the machine to finish recovery first.") }
+            next.pinned = id
+            next.failed = nil
+            try next.save(machine.folder)
+            state = next
+        } catch { Ask.failed("Couldn’t change the Linux platform", error) }
+    }
+
+    var body: some View {
+        Group {
+            if let state, let active = state.active {
+                let mode = state.failed != nil ? "Update failed. Kept the working platform." :
+                    (state.pinned.map { "Pinned to \($0.prefix(10))." } ?? "Updates automatically.")
+                Card {
+                    CardRow(symbol: "cpu", title: "Linux platform · \(active.prefix(10))", note: mode, first: true) {
+                        Menu("Next boot") {
+                            Button("Update automatically") { select(nil) }
+                            Button("Pin current platform") { select(active) }
+                            if let previous = state.previous {
+                                Button("Roll back to \(previous.prefix(10))") {
+                                    if Ask.text("Roll back the Linux platform?",
+                                                "The previous kernel and tools will boot on a copy of the current disk. Your files stay current. Automatic updates will pause.",
+                                                button: "Roll Back") != nil { select(previous) }
+                                }
+                            }
+                        }.fixedSize().disabled(state.pending != nil)
+                    }
+                }
+            }
+        }
+    }
+}
+
 private struct SnapshotsPage: View {
     @ObservedObject var model: LibraryModel
     let machine: Machine
@@ -1352,6 +1397,7 @@ private struct SnapshotsPage: View {
                 Button { model.takeSnapshot() } label: { Label("Take Snapshot", systemImage: "plus") }
                     .ubutton(.secondary).disabled(mine)
             }
+            PlatformChoice(machine: machine).id(machine.id).disabled(mine)
             if model.snapshots.isEmpty {
                 Card {
                     VStack(spacing: 10) {

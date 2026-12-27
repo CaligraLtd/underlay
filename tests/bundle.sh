@@ -3,10 +3,11 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 app=${1:-$root/target/Underlay.app}
-verify=$root/dist/verify-bundle.py
+verify=(python3 "$root/dist/verify-bundle.py")
+if [[ ${2:-} == --dev ]]; then verify+=(--dev); fi
 initrd=$root/guest/unlock/verify.py
 resources=$app/Contents/Resources
-python3 "$verify" "$app"
+"${verify[@]}" "$app"
 python3 "$initrd" "$resources/kit" "$resources/builder/"{builder,unlock}.img
 
 tmp=$(mktemp -d)
@@ -15,11 +16,11 @@ copy=$tmp/Test.app
 cp -R "$app" "$copy"
 kit=$copy/Contents/Resources/kit
 echo damage >> "$kit/root.tar.gz"
-if python3 "$verify" "$copy"; then echo "accepted a corrupted signed resource"; exit 1; fi
+if "${verify[@]}" "$copy"; then echo "accepted a corrupted signed resource"; exit 1; fi
 cp "$resources/kit/root.tar.gz" "$kit/"
-python3 "$verify" "$copy"
+"${verify[@]}" "$copy"
 echo damage >> "$copy/Contents/Helpers/underlay-usb"
-if python3 "$verify" "$copy"; then echo "accepted a corrupted helper"; exit 1; fi
+if "${verify[@]}" "$copy"; then echo "accepted a corrupted helper"; exit 1; fi
 
 # Keep the release and path unchanged, and recompute the kit manifest.
 # Only comparing module content with the boot image can catch this.

@@ -89,7 +89,7 @@ of an arm64 Linux disk. Each distribution manages its user packages.
 
 ### Boot
 
-The app unpacks the same kernel for every VM and launches `underlayd`
+The app selects a verified platform for each VM and launches `underlayd`
 with `--kernel Image --cmdline ...`. The builder records the root device,
 file system, subvolume and security module in `machine.conf`. The app
 persists these arguments in `machine.json`. A disk without boot metadata
@@ -717,13 +717,59 @@ spent in macOS would otherwise count as idle time in the guest.
 
 ## Guest package updates
 
-All distributions take the app's kit at boot. An interrupted update
-leaves the previous version marker in place so the next boot retries.
+Each platform has an ARM64 schema-1 manifest inside the signed app. Its
+SHA-256 identifies the platform independently of the app version and kernel
+release. This matters when rebuilding modules without changing uname -r.
+The manifest covers both boot images, the compressed and unpacked kernel,
+the agent executable and the complete read-only kit. The app verifies the
+staged copy before publishing it and checks cached files before use.
+
+On first direct boot, after restoring a snapshot, or when changing platforms,
+the app locks the original disk and boots an APFS clone. The original stays
+at disk.img. The guest installs its modules and userspace in the clone.
+The app requires a frame, a DRM device, the expected kernel release, module
+index, kit marker, active services and the expected running agent digest.
+After success it saves an APFS snapshot of the original and renames the
+open clone over disk.img. The VM keeps writing the same inode. A per-machine
+journal records that inode before launch so recovery can tell whether a
+crash occurred before or after publication.
+
+A failed trial is kept as an unfinished snapshot. The health check allows
+120 one-second ticks, pausing during disk key prompts. The app requests
+shutdown before falling back. When a working platform is known it pins it
+and boots the unchanged original. On a first migration there is no archived
+prior platform. Keep the old app available. The original disk can be reopened
+there. EFI machines without direct boot metadata remain unsupported.
+
+With Linux off, **Snapshots → Next boot** selects automatic updates,
+the current platform, or the previous platform. Platform rollback keeps
+current guest data and tries the older kernel and tools on a clone. Restoring
+a disk snapshot separately reverts guest files. Neither operation restores
+shared Mac folders. The app retains cached platforms and recovery snapshots
+until removed. APFS clones can use additional storage as disks diverge.
+
+The kit stages a file inventory and userspace under
+`/opt/underlay/releases/<kit digest>`. The `current` link selects a release.
+Existing executable paths stay valid through compatibility links. The
+first migration backs up old helpers under `/opt/underlay/legacy`. Systemd
+units, environment defaults, policy and other system files remain at their
+standard paths. On a conflict, the installer preserves local content unless
+it matches the previous packaged default. Kernel modules stay in
+`/usr/lib/modules`. The installer retains older release trees. A custom root
+must make /opt available and executable during early boot.
+
+For an offline Linux root being detached from Underlay, run
+`guest/kit/remove MOUNTED_ROOT` to preview managed userspace removal.
+Append `--apply` to perform it on a trusted offline copy. This does not undo
+provisioning, remove kernel modules, reverse authentication or SELinux policy,
+or make a disk independently bootable. Do not use this to roll back a VM.
 
 ## Files on the Mac
 
 | Path | Contents |
 |---|---|
+| `~/Library/Application Support/Underlay/platforms/DIGEST/` | Verified boot files and kit |
+| `~/Library/Application Support/Underlay/machines/ID/platform-state.json` | Active, previous, pinned and trial identities |
 | `~/Library/Application Support/Underlay/machines/ID/disk.img` | A machine's disk |
 | `~/Library/Application Support/Underlay/machines/ID/machine.json` | A machine's settings |
 | `~/Library/Application Support/Underlay/machines/ID/disks/` | Additional disk images made for a machine |

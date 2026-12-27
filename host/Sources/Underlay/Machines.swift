@@ -333,7 +333,12 @@ enum Machines {
         try fm.createDirectory(at: m.folder, withIntermediateDirectories: true)
         do {
             // The clone needs its boot arguments and volume UUID, too.
-            if src.installed { try fm.copyItem(at: src.disk, to: m.disk) }
+            if src.installed {
+                let state = try PlatformState.read(src.folder)
+                guard state.pending == nil else { throw PlatformFailure("Finish recovery before duplicating this machine.") }
+                try fm.copyItem(at: src.disk, to: m.disk)
+                try state.save(m.folder)
+            }
             // Images made for the machine are its own and copied with it;
             // others stay shared, and only one machine at a time can use
             // one (underlayd locks it).
@@ -455,6 +460,10 @@ extension Machine {
         let next = disk.appendingPathExtension("restoring")
         try? fm.removeItem(at: next)
         try fm.copyItem(at: snapshot.url, to: next)
+        var state = try PlatformState.read(folder)
+        guard state.pending == nil else { throw PlatformFailure("Start the machine to finish recovery before restoring a snapshot.") }
+        state.recheck = true
+        try state.save(folder)
         _ = try fm.replaceItemAt(disk, withItemAt: next)
     }
 

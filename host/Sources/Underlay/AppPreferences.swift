@@ -195,7 +195,7 @@ struct TerminalCommandRow: View {
     private var detail: String {
         if let failure = model.commandFailure { return failure }
         switch model.commandStatus {
-        case .available: return "Install the underlay command in /usr/local/bin on this Mac."
+        case .available: return "Install the \(Bundled.terminal.link.lastPathComponent) command in /usr/local/bin on this Mac."
         case .installed: return Bundled.terminal.link.path
         case .occupied: return "Another file already exists at \(Bundled.terminal.link.path)."
         }

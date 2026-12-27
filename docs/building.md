@@ -88,9 +88,25 @@ service.
 | `--share-owner UID:GID` | Sets the owner that shared files have in the guest |
 | `--disk-key-file FILE`, `--disk-pass-file FILE` | Answers disk unlock requests without the app |
 
-An ad hoc signed build is a new application to macOS each time it is
-rebuilt, so the Accessibility permission has to be granted again after
-each build.
+### A development app with a stable identity
+
+For repeated permission testing, pick one code signing identity in the Mac's
+keychain and keep using it. After building the host, run the bundle command
+with `-d` and your identity. Include the same guest arguments as for a
+standalone app to enable the library and installer.
+
+```sh
+SIGN_IDENTITY="YOUR_CERTIFICATE_SHA1" dist/bundle.sh -d \
+    -k Image -b builder.img -u unlock.img -p pkgs
+bash tests/bundle.sh target/underlay-dev.app --dev
+open target/underlay-dev.app
+```
+
+This creates `underlay-dev.app` with identifier `io.github.seg6.underlay.dev`.
+It has its own preferences, machine library, logs and disk keys. The first
+launch needs its own permissions. Keep the same signing identity and app
+path across rebuilds. The default ad hoc signature changes with the code,
+so `-d` requires a signing identity. Quit the app before replacing it.
 
 ## Guest packages
 
@@ -325,7 +341,18 @@ changed with `defaults write <bundle id> KEY -bool YES` or `NO`:
 |---|---|
 | `clipboard` | Disabled: no clipboard sharing in either direction |
 | `followTimeZone` | Disabled: the guest keeps its own time zone |
-| `scrollSource` | `mac` follows macOS, `linux` leaves scrolling to the desktop, and `custom` uses separate settings below. Existing `followScrolling` choices carry over. |
-| `naturalTrackpad` | Enabled: trackpad content follows the fingers |
-| `naturalMouse` | Enabled: mouse wheel content follows the wheel |
-| `macStylePointers` | Enabled: macOS acceleration and momentum scrolling (Use Mac pointer acceleration) |
+
+### Testing platform recovery on macOS
+
+Use a standalone app and a disposable cached base with its matching
+`.img.conf`. The test copies the app under a temporary identifier and
+runs the real boot monitor in the background. It exercises migration,
+the health timeout with an incorrect agent digest, and automatic fallback.
+
+```sh
+python3 tests/platform_boot.py target/underlay-dev.app /path/to/base-debian.img
+```
+
+The Swift tests in `PlatformTests.swift` also exercise interrupted publication,
+disk contention, rollback, pinning and invalid boot files. Run
+`bash guest/tests/kit.sh` on Linux for the filesystem installer tests.

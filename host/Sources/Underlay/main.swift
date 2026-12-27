@@ -154,6 +154,9 @@ final class App: NSObject, NSApplicationDelegate {
     // Keep the app alive until a worker that may have started gvproxy
     // has handed back its process, even if Quit arrived before launch.
     private var preparingBoot = false
+    var platformBoot: PlatformBoot?
+    var platformCheck: Timer?
+    var platformProbe: Process?
     /// The guest's agent has spoken on this boot.
     var agentUp = false
     /// Quit was asked for: the guest's end is the app's.
@@ -501,6 +504,10 @@ final class App: NSObject, NSApplicationDelegate {
                             ])
                         }
                     }
+                    let boot = try PlatformBoot(folder: Machines.current.folder,
+                                                cache: Bundled.support.appendingPathComponent("platforms"),
+                                                resources: Bundled.contents.appendingPathComponent("Resources"))
+                    try Bundled.grow(boot.disk)
                     let net: Process?, sock: URL, bridge: String?
                     let nativeBridge = Machines.current.nativeBridgeInterface
                     if let nic = nativeBridge {
@@ -526,7 +533,8 @@ final class App: NSObject, NSApplicationDelegate {
                         execSocket = sock.deletingLastPathComponent().appendingPathComponent("exec.sock")
                         if let net { watchNetwork(net, bridgeInterface: nativeBridge) }
                         bootedWith?.shares = Machines.current.shares
-                        startVM(Bundled.underlaydArguments(net: sock, bridge: bridge) + vmArgs)
+                        platformBoot = boot
+                        startVM(Bundled.underlaydArguments(net: sock, bridge: bridge, boot: boot) + vmArgs)
                     }
                 } catch {
                     DispatchQueue.main.async { [self] in
@@ -542,6 +550,10 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     private func startupFailed(_ error: Error) {
+        if let boot = platformBoot, boot.trial, vm?.isRunning != true {
+            do { try boot.cancel() } catch { NSLog("Underlay: recovery deferred: %@", error.localizedDescription) }
+        }
+        platformBoot = nil
         DiskLock.shared.begin(nil)
         if stopping { return vmGone() }
         guard options.bundled, !options.background else { fail(error.localizedDescription) }
@@ -596,6 +608,10 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     private func finishBoot() {
+        platformCheck?.invalidate()
+        platformCheck = nil
+        if let probe = platformProbe, probe.isRunning { probe.terminate() }
+        platformProbe = nil
         desktopReturn.cancel()
         sleep.reset()
         firstBootWatch?.invalidate()
@@ -627,6 +643,18 @@ final class App: NSObject, NSApplicationDelegate {
                 guard let self, self.vm === proc else { return }
                 self.finishBoot()
                 self.vm = nil
+                let boot = self.platformBoot
+                self.platformBoot = nil
+                if let boot, boot.trial {
+                    do { try boot.cancel() } catch { return self.startupFailed(error) }
+                    if !self.stopping && !self.restarting {
+                        if boot.state.active != nil && boot.state.recheck != true {
+                            NSLog("Underlay: Linux update failed, returning to the saved platform")
+                            return self.reboot()
+                        }
+                        return self.startupFailed(PlatformFailure("Linux did not confirm the update. The original disk is unchanged. The attempted boot is in Snapshots. Retry or open the original disk with its previous Underlay version."))
+                    }
+                }
                 if self.restarting, !self.stopping {
                     self.restarting = false
                     self.reboot()
@@ -657,6 +685,7 @@ final class App: NSObject, NSApplicationDelegate {
         Bundled.usbProcess = options.bundled ? p : nil
         connectControl(to: p.processIdentifier)
         DiskLock.shared.begin(options.bundled && Machines.current.encryptedVolume != nil ? p : nil)
+        if let boot = platformBoot, boot.trial { monitorPlatform(boot, vm: p) }
         if options.bundled, let index = arguments.firstIndex(of: "--webcam"), arguments.indices.contains(index + 1) {
             CameraSharing.shared.attach(machine: Machines.current, endpoint: WebcamEndpoint(path: arguments[index + 1], process: p))
         }

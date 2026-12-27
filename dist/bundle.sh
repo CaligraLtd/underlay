@@ -2,14 +2,24 @@
 # Assemble and sign Underlay.app. Supply the kernel, both initramfs images and packages
 # together for a standalone app. Without them the app runs with arguments.
 #   dist/bundle.sh [-k Image -b builder.img -u unlock.img -p packages-dir]
-#                  [-s shaders-dir] [-o target/Underlay.app]
+#                  [-d] [-s shaders-dir] [-o target/Underlay.app]
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 prefix=$root/target/vendor/prefix
-kernel= builder= unlock= packages= shaders= app=$root/target/Underlay.app
-while getopts k:b:u:p:s:o: o; do
-    case $o in k) kernel=$OPTARG ;; b) builder=$OPTARG ;; u) unlock=$OPTARG ;; p) packages=$OPTARG ;; s) shaders=$OPTARG ;; o) app=$OPTARG ;; *) exit 2 ;; esac
+kernel= builder= unlock= packages= shaders= app=
+name=Underlay
+identifier=io.github.seg6.underlay
+verify=(python3 "$root/dist/verify-bundle.py")
+while getopts dk:b:u:p:s:o: o; do
+    case $o in
+        d) name=underlay-dev; identifier=io.github.seg6.underlay.dev; verify+=(--dev) ;;
+        k) kernel=$OPTARG ;; b) builder=$OPTARG ;; u) unlock=$OPTARG ;; p) packages=$OPTARG ;; s) shaders=$OPTARG ;; o) app=$OPTARG ;; *) exit 2 ;; esac
 done
+app=${app:-$root/target/$name.app}
+if [[ $name == underlay-dev && ${SIGN_IDENTITY:--} == - ]]; then
+    echo "Set SIGN_IDENTITY to a persistent local signing identity for -d" >&2
+    exit 2
+fi
 
 if [ -n "$kernel$builder$unlock$packages" ]; then
     [ -n "$kernel" ] && [ -n "$builder" ] && [ -n "$unlock" ] && [ -n "$packages" ] ||
@@ -30,8 +40,8 @@ cat > "$c/Info.plist" <<EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>io.github.seg6.underlay</string>
-    <key>CFBundleName</key><string>Underlay</string>
+    <key>CFBundleIdentifier</key><string>$identifier</string>
+    <key>CFBundleName</key><string>$name</string>
     <key>CFBundleExecutable</key><string>Underlay</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
@@ -209,6 +219,7 @@ if [ -n "$kernel$builder$unlock$packages" ]; then
         echo "$kernel is not the kernel of $packages ($release)" >&2; exit 1; }
     python3 "$root/guest/unlock/verify.py" "$c/Resources/kit" \
         "$c/Resources/builder/builder.img" "$c/Resources/builder/unlock.img"
+    python3 "$root/dist/platform-manifest.py" "$c/Resources" "$kernel"
 fi
 
 if [ -n "$shaders" ]; then
@@ -232,8 +243,8 @@ codesign "${sign[@]}" --entitlements "$root/dist/underlayd.entitlements" "$c/Hel
 codesign "${sign[@]}" --entitlements "$root/dist/underlay-netd.entitlements" "$c/Helpers/underlay-netd"
 codesign "${sign[@]}" "$app"
 if [ -n "$kernel" ]; then
-    python3 "$root/dist/verify-bundle.py" "$app"
+    "${verify[@]}" "$app"
 else
-    python3 "$root/dist/verify-bundle.py" --host-only "$app"
+    "${verify[@]}" --host-only "$app"
 fi
 echo "built $app"

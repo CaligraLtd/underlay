@@ -49,6 +49,7 @@ final class DiskUnlock {
     private var firstKey: Data?
     private var next = 1
     private var pending: Int?
+    var waiting: Bool { pending != nil }
     private var prompted = false
     private let hasKey: () -> Bool
     private let authenticate: (@escaping (Authentication) -> Void) -> Void
@@ -117,9 +118,10 @@ final class DiskLock {
     private weak var process: Process?
     private var firstBoot: (volume: String, key: Data)?
     private var session: DiskUnlock?
+    var waiting: Bool { session?.waiting == true }
     private var context: LAContext?
     private weak var dialog: NSWindow?
-    private static let service = "io.github.seg6.underlay.disk"
+    private static let service = Bundled.isDevelopment ? "io.github.seg6.underlay.dev.disk" : "io.github.seg6.underlay.disk"
 
     private static func query(_ volume: String) -> [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: volume]
