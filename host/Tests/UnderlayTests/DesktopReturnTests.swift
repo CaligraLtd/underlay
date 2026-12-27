@@ -1,3 +1,4 @@
+import AppKit
 import Testing
 @testable import Underlay
 
@@ -56,4 +57,21 @@ import UserNotifications
     #expect(!Notices.opensLinux(action: open, session: "a", current: "b"))
     #expect(!Notices.opensLinux(action: open, session: nil, current: nil))
     #expect(!Notices.opensLinux(action: UNNotificationDismissActionIdentifier, session: "a", current: "a"))
+}
+
+@Test @MainActor func powerShortcutReturnsToLibraryWithoutQuitting() throws {
+    _ = NSApplication.shared
+    var options = Options()
+    options.bundled = true
+    let app = App(options: options)
+    let quit = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero,
+        modifierFlags: [.control, .option, .command], timestamp: 0, windowNumber: 0,
+        context: nil, characters: "q", charactersIgnoringModifiers: "q", isARepeat: false, keyCode: 0x0C))
+    #expect(app.chord(quit))
+    #expect(!app.stopping && !app.quitting)
+    app.launched = true
+    #expect(app.chord(quit))
+    #expect(app.stopping && !app.quitting && app.parked)
+    #expect(!app.guestVisible && app.openAgain)
+    #expect(app.openArguments.isEmpty)
 }

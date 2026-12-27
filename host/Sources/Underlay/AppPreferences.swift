@@ -239,7 +239,7 @@ enum GuestShortcut: String {
         case .statistics: "Toggle Frame Statistics"
         case .suspend: "Suspend"
         case .restart: "Restart"
-        case .power: "Power Off and Quit"
+        case .power: "Power Off"
         }
     }
 

@@ -68,7 +68,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             }
             if run != .stopping {
                 _ = add("Restart", #selector(menuRestart), "r", "arrow.clockwise", menu)
-                _ = add("Power Off", #selector(menuStop), "", "power", menu)
+                _ = add("Power Off", #selector(menuStop), "q", "power", menu)
             }
             menu.addItem(.separator())
         }
@@ -84,9 +84,9 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             if !all.isEmpty { menu.addItem(.separator()) }
             _ = add(GuestAction.library.label, #selector(menuLibrary), "", GuestAction.library.symbol, menu)
             if !all.isEmpty, !Permissions.keys {
-                _ = add("Review Permissions…", #selector(menuPermissions), "", "exclamationmark.triangle", menu)
+                _ = add("Review Permissions", #selector(menuPermissions), "", "exclamationmark.triangle", menu)
             }
-            _ = add("Settings…", #selector(menuSettings), launched ? "," : "", "gearshape", menu)
+            _ = add("Settings", #selector(menuSettings), launched ? "," : "", "gearshape", menu)
             _ = add("Show Logs", #selector(menuLogs), "", "doc.text", menu)
         }
         if canChangePresentation {
@@ -99,10 +99,6 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         }
         menu.addItem(.separator())
         let quit = menu.addItem(withTitle: vm?.isRunning == true ? "Power Off Linux and Quit" : "Quit Underlay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
-        if vm?.isRunning == true {
-            quit.keyEquivalent = "q"
-            quit.keyEquivalentModifierMask = chord
-        }
         quit.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: nil)
     }
 
@@ -161,7 +157,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         }
         if !attached.isEmpty {
             menu.addItem(.separator())
-            let all = menu.addItem(withTitle: "Take Back All Devices…",
+            let all = menu.addItem(withTitle: "Take Back All Devices",
                                    action: #selector(menuDetachDevices(_:)), keyEquivalent: "")
             all.target = self
             all.representedObject = boot
@@ -278,7 +274,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         app.addItem(withTitle: "About Underlay", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         if guest {
             app.addItem(.separator())
-            app.addItem(withTitle: "Settings…", action: #selector(menuSettings), keyEquivalent: ",").target = self
+            app.addItem(withTitle: "Settings", action: #selector(menuSettings), keyEquivalent: ",").target = self
         }
         app.addItem(.separator())
         app.addItem(withTitle: vm?.isRunning == true ? "Power Off Linux and Quit" : "Quit Underlay",
@@ -286,7 +282,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         main.addItem(withTitle: "Underlay", action: nil, keyEquivalent: "").submenu = app
         if guest {
             let file = NSMenu(title: "File")
-            file.addItem(withTitle: "New Machine…", action: #selector(menuNewMachine), keyEquivalent: "n").target = self
+            file.addItem(withTitle: "New Machine", action: #selector(menuNewMachine), keyEquivalent: "n").target = self
             main.addItem(withTitle: "File", action: nil, keyEquivalent: "").submenu = file
         }
         let edit = NSMenu(title: "Edit")
@@ -363,7 +359,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         hideEdgeBar()
         if launched, !away, !options.windowed {
             settingsFromLinux = guestVisible && NSApp.isActive && !NSApp.isHidden
-            keepPicture()
+            if !stopping { keepPicture() }
             away = true
             Gamepads.shared.focusChanged()
             windows.values.forEach { $0.view.input.releaseAll() }
@@ -668,7 +664,7 @@ private struct EscapeView: View {
                 item(.settings, "gearshape", "Settings")
                 item(.suspend, "pause")
                 item(.restart, "arrow.clockwise")
-                item(.power, "power", stopping ? force : (compact ? "Off & Quit" : nil))
+                item(.power, "power", stopping ? force : nil)
             }
             .frame(width: compact ? 240 : 600)
             if stopping {

@@ -614,7 +614,13 @@ session or login screen appears.
 See the [first-run review](first-run.md) for recovery and verification. Closing a
 window leaves Underlay in the menu bar and preserves the machine's state.
 Powering off from Linux, the menu bar or the library reopens the library.
-Quit and ⌃⌥⌘Q shut Linux down and exit Underlay.
+⌃⌥⌘Q powers off the current machine and returns to the library.
+Quit shuts Linux down and exits Underlay.
+
+The library always shows the guest preview when a frame is available.
+Live updates stay in memory. Underlay saves the last view as `preview.png`
+in the machine folder when opening the library from full screen or powering
+off. Older installations with previews disabled resume saving on the next run.
 
 | Setting | Default |
 |---|---|

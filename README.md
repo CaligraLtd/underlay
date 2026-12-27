@@ -129,7 +129,7 @@ Underlay sends keys to Linux and reserves these Control-Option-Command shortcuts
 | ⌃⌥⌘, | Open Underlay's settings |
 | ⌃⌥⌘S | Suspend Linux and switch to macOS |
 | ⌃⌥⌘R | Restart Linux |
-| ⌃⌥⌘Q | Shut Linux down and quit |
+| ⌃⌥⌘Q | Power off Linux and return to the library |
 | ⌃⌥⌘D | Switch the display under the pointer between systems in full screen with multiple displays |
 | ⌃⌥⌘F | Show or hide frame statistics |
 

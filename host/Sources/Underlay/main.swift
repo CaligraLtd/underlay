@@ -1200,7 +1200,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     /// The app's own shortcuts, Ctrl-Opt-Cmd with: Q shuts the guest down
-    /// and quits (again: stops it at once), H hides Underlay to get back to
+    /// and returns to the library (again: force off), H switches to
     /// macOS, comma opens the settings, S suspends the guest, R restarts
     /// it, F shows or hides the stutter figures, T starts and ends a frame
     /// trace. W switches between titled and covering windows.
@@ -1223,8 +1223,13 @@ final class App: NSObject, NSApplicationDelegate {
                 NSLog("Underlay: stopping the guest at once")
                 vm?.terminate()
             } else {
-                quitting = true
-                stop()
+                guard launched else { return true }
+                menuStop()
+                if options.bundled, !options.background, vm?.isRunning == true {
+                    library?.model.run = .stopping
+                    showLibrary()
+                }
+                if guestVisible, !options.background { parkGuest() }
             }
             hideEscape()
         case 0x04:
@@ -1311,12 +1316,17 @@ final class App: NSObject, NSApplicationDelegate {
 
     func stop() {
         guard !stopping else { return }
-        keepPicture()
-        CameraSharing.shared.detach()
         stopping = true
-        Gamepads.shared.focusChanged()
         restarting = false
+        keepPicture()
+        // Return the desktop on Quit while Linux flushes its disks.
+        // A menu Power Off or a restart still owns the transition.
+        if quitting, launched, guestVisible, !options.background {
+            parkGuest()
+        }
+        Gamepads.shared.focusChanged()
         requestPowerOff()
+        CameraSharing.shared.detach()
     }
 
     /// The deadline belongs to this process. A blocked main queue or
