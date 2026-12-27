@@ -1,0 +1,42 @@
+#!/bin/bash
+# Detach the managed userspace from an OFFLINE Linux root. Never remove
+# the modules needed by its kernel or user files outside the kit inventory.
+set -euo pipefail
+root=$(realpath "${1:?usage: guest/kit/remove MOUNTED_ROOT [--apply]}")
+[[ $root != / && ! "$root" -ef / ]] || { echo "Refusing to edit the running system" >&2; exit 1; }
+cd "$root"
+prefix=opt/underlay
+target=$(readlink "$prefix/current")
+[[ $target =~ ^/opt/underlay/releases/[a-f0-9]{64}$ ]] || exit 1
+payload=${target#/}
+[[ $(realpath "$payload") == "$root/$payload" && -f $payload/files ]] || exit 1
+apply=false
+case ${2:-} in --apply) apply=true ;; '') ;; *) exit 2 ;; esac
+# Reject redirected parent directories, including absolute links that
+# would otherwise resolve against the machine running this tool.
+safe_parent() {
+    [[ $(realpath -m "$(dirname "$1")") == "$root/$(dirname "$1")" ]]
+}
+remove() {
+    safe_parent "$1" || return 1
+    printf 'remove %s\n' "$1"
+    if $apply; then rm -f -- "$1"; fi
+}
+while IFS= read -r file; do
+    [[ $file =~ ^(usr|etc)/[a-zA-Z0-9_@.+/-]+$ && $file != *..* ]] || exit 1
+    [[ -f $payload/$file && ! -L $payload/$file ]] || continue
+    safe_parent "$file" || continue
+    if [[ -L $file ]]; then
+        if [[ $(readlink "$file") == "/$prefix/current/$file" ]]; then remove "$file"; fi
+    elif [[ -f $file ]] && cmp -s "$file" "$payload/$file"; then
+        remove "$file"
+    fi
+done < "$payload/files"
+if [[ $(readlink usr/bin/mac-open || true) == ../lib/underlay/underlay-agent ]]; then remove usr/bin/mac-open; fi
+for link in etc/systemd/system/*.wants/underlay-{agent,firstboot,shares,kit}.service etc/systemd/system/*.wants/underlay-webcam.socket; do
+    [[ -L $link ]] || continue
+    if [[ $(readlink "$link") == */usr/lib/systemd/system/"${link##*/}" ]]; then remove "$link"; fi
+done
+remove etc/underlay/kit-version
+remove "$prefix/current"
+echo "Retained kernel modules, versioned backups, local changes and system policy."

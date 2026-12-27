@@ -16,7 +16,10 @@ package() {
 recipe=$guest/kernel/PKGBUILD
 release=$(sed -n 's/^pkgver=//p' "$recipe")-$(sed -n 's/^pkgrel=//p' "$recipe")-underlay-ARCH
 mkdir -p etc usr/lib/underlay usr/lib/systemd/system
-touch usr/lib/underlay/agent
+echo binary >usr/lib/underlay/agent
+chmod +x usr/lib/underlay/agent
+mkdir -p etc/environment.d
+echo packaged >etc/environment.d/50-underlay.conf
 package underlay-agent underlay-agent aarch64 usr
 package underlay-guest underlay-guest any usr etc
 modules=usr/lib/modules/$release
@@ -57,20 +60,20 @@ if build boot/Image; then echo "accepted two agents"; exit 1; fi
 rm pkgs/underlay-agent-0-old.pkg.tar.gz
 
 # Redirect absolute paths, stub the Linux tools and record extraction.
-sed -e 's|/sys/fs/|./sys/fs/|g' -e 's|/run/|./run/|g' -e 's|/etc/|./etc/|g' -e 's|/usr/|./disk/usr/|g' kit/install > install
+sed -e 's|prefix=/opt/underlay|prefix=$PWD/disk/opt/underlay|' -e 's|dest=/\$path|dest=$PWD/disk/$path|' -e 's|/sys/fs/|./sys/fs/|g' -e 's|/run/|./run/|g' -e 's|/etc/|./etc/|g' -e 's|/usr/|./disk/usr/|g' kit/install > install
 cat > mocks <<'MOCK'
 sha256sum() { shasum -a 256 "$@"; }
 tar() {
     echo "$2" >> operations
     if [[ $2 == */root.tar.gz && -f fail ]]; then return 1; fi
-    bsdtar -xzf "$2" -C disk
+    if [[ $2 == */root.tar.gz ]]; then bsdtar -xzf "$2" -C "$4"; else bsdtar -xzf "$2" -C disk; fi
 }
 depmod() {
     touch "disk/usr/lib/modules/$1/modules.dep"
     [[ ! -f fail-depmod ]]
 }
 mv() {
-    if [[ -f interrupt && $3 == */kit-version ]]; then
+    if [[ -f interrupt && ${3:-} == */kit-version ]]; then
         # The simulated guest is its own process. Interrupt after writing
         # kit-version.tmp but before publishing the installation marker.
         exit 137
@@ -101,9 +104,18 @@ systemctl() {
     [[ ! -f fail-unit || $* != *underlay-agent.service ]]
 }
 MOCK
-mkdir disk
+mkdir -p disk/usr/lib/underlay disk/etc/environment.d disk/usr/lib/modules/old-underlay
+echo original >disk/usr/lib/underlay/agent
+echo custom >disk/etc/environment.d/50-underlay.conf
+touch disk/usr/lib/modules/old-underlay/keep
 boot_guest() { BASH_ENV="$PWD/mocks" bash install kit; }
 boot_guest
+[[ -L disk/usr/lib/underlay/agent && -x disk/usr/lib/underlay/agent ]]
+grep -qx binary disk/usr/lib/underlay/agent
+grep -qx original disk/opt/underlay/legacy/agent
+grep -qx custom disk/etc/environment.d/50-underlay.conf
+[[ -e disk/usr/lib/modules/old-underlay/keep ]]
+[[ $(stat -Lc %a disk/opt/underlay/current) == 755 ]]
 boot_guest
 [[ $(wc -l < operations) -eq 2 ]]
 grep -q underlay-firstboot.service units
@@ -202,4 +214,15 @@ repack one
 boot_guest
 [[ ! -e "disk/usr/lib/modules/$release/updates/underlay/v4l2loopback.ko" ]]
 [[ $(cat "disk/usr/lib/modules/$release/test.ko") == one ]]
+# Simulate the guest's absolute links on an offline disk.
+cd disk
+current=$(readlink opt/underlay/current)
+ln -sfn "/opt/underlay/releases/${current##*/}" opt/underlay/current
+ln -sfn /opt/underlay/current/usr/lib/underlay/agent usr/lib/underlay/agent
+"$guest/kit/remove" "$PWD" >/dev/null
+[[ -L usr/lib/underlay/agent ]]
+"$guest/kit/remove" "$PWD" --apply >/dev/null
+[[ ! -L usr/lib/underlay/agent && ! -L opt/underlay/current ]]
+grep -qx custom etc/environment.d/50-underlay.conf
+[[ -e usr/lib/modules/old-underlay/keep ]]
 echo "kit tests passed"

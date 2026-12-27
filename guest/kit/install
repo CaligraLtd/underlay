@@ -42,13 +42,66 @@ if [ "$modules_current" = false ]; then
     test -f "$modules/modules.dep"
     echo "$module_id" > "$state/modules-version.tmp"
     mv -f "$state/modules-version.tmp" "$state/modules-version"
-    for d in /usr/lib/modules/*-underlay*; do
-        [ "$d" = "/usr/lib/modules/$release" ] || rm -rf "$d"
-    done
+    # Older releases may be needed for recovery. Never prune by glob.
 fi
 
 echo "underlay-kit: installing $(head -1 "$kit/version")"
-tar -xzf "$kit/root.tar.gz" -C / --no-same-owner --no-overwrite-dir
+# Stage a complete, immutable-by-convention tree. The old kit-sync runs
+# this installer on the first upgrade, so keep its entry point working.
+prefix=/opt/underlay
+identity=$(sha256sum < "$kit/version" | cut -d' ' -f1)
+mkdir -p "$prefix/releases"
+payload=$prefix/releases/$identity
+stage=$(mktemp -d "$prefix/.install.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+tar -xzf "$kit/root.tar.gz" -C "$stage" --no-same-owner
+# mktemp creates a private directory. Session helpers and mac-open must
+# also be executable by the logged-in user after publication.
+chmod 755 "$stage"
+# Keep an inventory even for the files that must be real system files
+# (systemd units, SELinux policy, environment and PAM-adjacent settings).
+(cd "$stage" && find usr etc -type f -print | LC_ALL=C sort > files)
+if [ ! -d "$payload" ]; then
+    mv -T "$stage" "$payload"
+fi
+previous=$(readlink "$prefix/current" || true)
+case "$previous" in "$prefix"/releases/*) ;; *) previous= ;; esac
+
+# Replace only unmodified configuration. Legacy machines have no inventory,
+# so keep unknown settings and leave the proposed default in the payload.
+while IFS= read -r path; do
+    dest=/$path
+    src=$payload/$path
+    mkdir -p "$(dirname "$dest")"
+    case "$path" in
+        usr/lib/underlay/*)
+            # Old services, init hooks and PAM still call the original paths.
+            # Keep a copy of legacy binaries before replacing them.
+            if [ -f "$dest" ] && [ ! -L "$dest" ]; then
+                mkdir -p "$prefix/legacy"
+                [ -e "$prefix/legacy/${dest##*/}" ] || cp -a "$dest" "$prefix/legacy/"
+            fi
+            ln -sfnT "$prefix/current/$path" "$dest.underlay-new"
+            mv -Tf "$dest.underlay-new" "$dest" ;;
+        *)
+            if [ -e "$dest" ] || [ -L "$dest" ]; then
+                cmp -s "$src" "$dest" && continue
+                if [ -z "$previous" ] || ! cmp -s "$previous/$path" "$dest"; then
+                    echo "underlay-kit: keeping local $dest"
+                    continue
+                fi
+            fi
+            cp -p "$src" "$dest.underlay-new"
+            mv -fT "$dest.underlay-new" "$dest" ;;
+    esac
+done < "$payload/files"
+mkdir -p /usr/bin
+if [ -L "$payload/usr/bin/mac-open" ] && [ ! -e /usr/bin/mac-open ] && [ ! -L /usr/bin/mac-open ]; then
+    ln -s ../lib/underlay/underlay-agent /usr/bin/mac-open
+fi
+ln -sfnT "$payload" "$prefix/.next"
+mv -Tf "$prefix/.next" "$prefix/current"
+
 
 # What the services run is a program to SELinux, not a library: under the
 # stock policy a service started from /usr/lib/underlay would otherwise
@@ -57,8 +110,10 @@ if [ -d /etc/selinux/targeted/contexts/files ]; then
     local=/etc/selinux/targeted/contexts/files/file_contexts.local
     grep -qs '^/usr/lib/underlay' "$local" ||
         echo '/usr/lib/underlay(/.*)?    system_u:object_r:bin_t:s0' >> "$local"
+    grep -qs '^/opt/underlay/releases/' "$local" ||
+        echo '/opt/underlay/releases/[^/]+/usr/lib/underlay(/.*)?    system_u:object_r:bin_t:s0' >> "$local"
     if command -v restorecon >/dev/null 2>&1; then
-        restorecon -RF /usr/lib/underlay /usr/lib/systemd/system /usr/lib/modprobe.d /usr/lib/modules-load.d \
+        restorecon -RF "$payload/usr/lib/underlay" /usr/lib/underlay /usr/lib/systemd/system /usr/lib/modprobe.d /usr/lib/modules-load.d \
             /usr/share/underlay /usr/share/libinput /usr/share/dbus-1/system.d /etc/environment.d \
             /etc/profile.d /usr/bin/mac-open "$local" 2>/dev/null || true
     fi
