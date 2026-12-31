@@ -2,6 +2,34 @@ import AppKit
 import Testing
 @testable import Underlay
 
+@Test func notchIncludesEveryObscuredPixel() throws {
+    let frame = CGRect(x: -1512, y: 100, width: 1512, height: 982)
+    let notch = try #require(Screens.notch(in: frame, top: 32.125, left: 663.5, right: 660, scale: 2, tiles: nil))
+    #expect(notch.x == 1327)
+    #expect(notch.width == 377)
+    #expect(notch.height == 65)
+}
+
+@Test func notchFollowsTheFittedScanout() throws {
+    let frame = CGRect(x: 500, y: -300, width: 1600, height: 1040)
+    let tiles = Tiles()
+    func notch(_ top: CGFloat) -> (x: Int, width: Int, height: Int)? {
+        Screens.notch(in: frame, top: top, left: 700, right: 710, scale: 2, tiles: tiles)
+    }
+    #expect(notch(0) == nil)
+    #expect(notch(40)?.height == 80)
+    tiles.configure(width: 2400, height: 1560)
+    #expect(notch(40)?.height == 60)
+    tiles.configure(width: 2400, height: 1500)
+    let partial = try #require(notch(40))
+    #expect(partial.x == 1050)
+    #expect(partial.width == 285)
+    #expect(partial.height == 30)
+    #expect(notch(20) == nil)
+    tiles.configure(width: 1920, height: 1080)
+    #expect(notch(40) == nil)
+}
+
 @Test func scaledExternalDisplay() {
     let source = ScreenMode(width: 6400, height: 3600, hz: 60, widthMM: 940, heightMM: 530)
     let panel = CGSize(width: 3840, height: 2160)

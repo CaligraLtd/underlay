@@ -25,6 +25,7 @@ final class Tiles {
     private var deferredIndex: Int?
     /// Fired once inside the first frame's transaction, after the base layer receives pixels.
     var onFirstFrame: (() -> Void)?
+    var onSizeChange: (() -> Void)?
     private var hasFrame = false
 
     // Each IOSurface holds a complete frame. Replay the newest one even
@@ -78,6 +79,7 @@ final class Tiles {
             layer.bounds = CGRect(origin: .zero, size: new)
             base.frame = layer.bounds
             fit()
+            if let onSizeChange { DispatchQueue.main.async(execute: onSizeChange) }
         }
     }
 
@@ -190,22 +192,21 @@ final class Tiles {
     /// Use the displayed frame's scale for the Mac cursor too. The guest
     /// may use fewer pixels than the backing store or be letterboxed.
     func pointsPerPixel(in bounds: CGRect) -> CGFloat? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard size.width > 0, size.height > 0, bounds.width > 0, bounds.height > 0 else { return nil }
-        return min(bounds.width / size.width, bounds.height / size.height)
+        geometry(in: bounds)?.pointsPerPixel
     }
 
     /// Where the scanout is drawn in `bounds`, or `bounds` before the first
     /// surfaces arrive.
     func rect(in bounds: CGRect) -> CGRect {
-        lock.lock()
-        let s = size
-        lock.unlock()
-        guard s.width > 0, s.height > 0 else { return bounds }
+        geometry(in: bounds)?.rect ?? bounds
+    }
+
+    func geometry(in bounds: CGRect) -> (rect: CGRect, pointsPerPixel: CGFloat)? {
+        let s = lock.withLock { size }
+        guard s.width > 0, s.height > 0, bounds.width > 0, bounds.height > 0 else { return nil }
         let k = min(bounds.width / s.width, bounds.height / s.height)
         let w = s.width * k, h = s.height * k
-        return CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h)
+        return (CGRect(x: bounds.midX - w / 2, y: bounds.midY - h / 2, width: w, height: h), k)
     }
 
     /// The view's size changed.

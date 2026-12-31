@@ -130,17 +130,24 @@ enum Screens {
     /// pixels, origin top left: the gap between the two unobscured top
     /// corners, as deep as the safe area's top inset. Nil for a screen
     /// without one.
-    static func notch(_ screen: NSScreen) -> (x: Int, width: Int, height: Int)? {
-        let top = screen.safeAreaInsets.top
-        guard top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else {
-            return nil
-        }
+    static func notch(_ screen: NSScreen, tiles: Tiles?) -> (x: Int, width: Int, height: Int)? {
+        notch(in: screen.frame, top: screen.safeAreaInsets.top,
+              left: screen.auxiliaryTopLeftArea?.width ?? 0, right: screen.auxiliaryTopRightArea?.width ?? 0,
+              scale: screen.backingScaleFactor, tiles: tiles)
+    }
+
+    static func notch(in frame: CGRect, top: CGFloat, left: CGFloat, right: CGFloat,
+                      scale: CGFloat, tiles: Tiles?) -> (x: Int, width: Int, height: Int)? {
         // The left area starts at the screen's left edge, so its width is
         // where the notch starts, whatever coordinates the areas are in.
-        let scale = screen.backingScaleFactor
-        let width = screen.frame.width - left.width - right.width
-        guard width > 0 else { return nil }
-        return (Int((left.width * scale).rounded()), Int((width * scale).rounded()), Int((top * scale).rounded()))
+        let width = frame.width - left - right
+        guard width > 0, top > 0 else { return nil }
+        let (picture, step) = tiles?.geometry(in: frame) ?? (frame, 1 / scale)
+        let covered = picture.intersection(CGRect(x: frame.minX + left, y: frame.maxY - top, width: width, height: top))
+        guard !covered.isEmpty else { return nil }
+        let x = floor((covered.minX - picture.minX) / step)
+        let end = ceil((covered.maxX - picture.minX) / step)
+        return (Int(x), Int(end - x), Int(ceil(covered.height / step)))
     }
 
     // What is remembered of every display seen: its owner, the scanout it
