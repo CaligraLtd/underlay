@@ -553,7 +553,7 @@ final class App: NSObject, NSApplicationDelegate {
             guard Bridge.current === bootControl, self?.stopping == false, self?.restarting == false else { return }
             self?.agentUp = true
             if let sock = self?.execSocket { ShareOwner.probe(execSocket: sock, for: bootControl) }
-            self?.sendNotches()
+            self?.sendNotch()
             self?.power.resend()
             self?.prefs.resend()
             if let a = self?.firstAccount { self?.control.send(Proto.account(a)) }
@@ -693,7 +693,7 @@ final class App: NSObject, NSApplicationDelegate {
             }
             reattachLinks(slot)
         }
-        sendNotches()
+        sendNotch()
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         if options.windowed {
             windows.values.forEach { $0.orderFront(nil) }
@@ -712,16 +712,15 @@ final class App: NSObject, NSApplicationDelegate {
         Gamepads.shared.focusChanged()
     }
 
-    /// Tells the guest, through its agent, which part of each scanout the
-    /// notch hides. A titled window shows no notch.
-    func sendNotches() {
-        let screens = Screens.current()
-        for slot in 0..<Screens.count {
-            let n = options.windowed ? nil : (screens[slot]?.screen).flatMap(Screens.notch)
-            control.send(Proto.notch(scanout: UInt32(slot), x: UInt32(n?.x ?? 0), y: 0,
-                                     width: UInt32(n?.width ?? 0), height: UInt32(n?.height ?? 0)))
-            if let n { NSLog("Underlay: scanout %d notch %dx%d at %d", slot, n.width, n.height, n.x) }
+    /// Only the built-in scanout can have a notch. A titled window shows none.
+    func sendNotch() {
+        let slot = Screens.builtIn
+        let n = options.windowed ? nil : Screens.current()[slot].flatMap {
+            Screens.notch($0.screen, tiles: windows[slot]?.view.tiles)
         }
+        control.send(Proto.notch(scanout: UInt32(slot), x: UInt32(n?.x ?? 0), y: 0,
+                                 width: UInt32(n?.width ?? 0), height: UInt32(n?.height ?? 0)))
+        if let n { NSLog("Underlay: scanout %d notch %dx%d at %d", slot, n.width, n.height, n.x) }
     }
 
     /// Gives every present screen a window and tells the guest which
@@ -768,8 +767,8 @@ final class App: NSObject, NSApplicationDelegate {
         }
         if !changes.isEmpty {
             control.send(Proto.displays(changes))
-            sendNotches()
         }
+        sendNotch()
         guard guestVisible else {
             // Screens that came while the settings show wait with the rest.
             windows.values.forEach { $0.orderOut(nil) }
@@ -1043,6 +1042,9 @@ final class App: NSObject, NSApplicationDelegate {
             self?.sendInput(device, events)
         }
         let win = ScreenWindow(screen: screen, input: input, capture: capture, covering: !options.windowed)
+        if slot == Screens.builtIn {
+            win.view.tiles.onSizeChange = { [weak self] in self?.sendNotch() }
+        }
         win.onUserClose = { [weak self] in self?.parkGuest() }
         if options.windowed {
             win.installBar(on: screen, machine: options.bundled ? Machines.current : nil) { [weak self] action in
