@@ -6,6 +6,67 @@ private func contact(_ id: Int, _ x: Double) -> Contact {
     Contact(id: id, x: x, y: 0.5, major: 10, minor: 6)
 }
 
+@Test @MainActor func inputDelayedSecondaryTapDoesNotClickTwice() throws {
+    var time = 0.0
+    var touches = [Proto.Event](), clicks = [Proto.Event]()
+    let pad = TrackpadInput(size: (14000, 8000), now: { time }) { touches += $0 }
+    let capture = PointerCapture(trackpad: pad, mouse: MouseInput { clicks += $0 })
+    func rightClick(_ subtype: NSEvent.EventSubtype) throws {
+        for down in [true, false] {
+            let cg = try #require(CGEvent(mouseEventSource: nil, mouseType: down ? .rightMouseDown : .rightMouseUp,
+                                          mouseCursorPosition: .zero, mouseButton: .right))
+            cg.setIntegerValueField(.mouseEventSubtype, value: Int64(subtype.rawValue))
+            capture.button(try #require(NSEvent(cgEvent: cg)), down: down)
+        }
+    }
+
+    pad.enable(true)
+    pad.updateRaw([contact(1, 0.4), contact(2, 0.55)])
+    time = 0.05
+    pad.updateRaw([contact(2, 0.55)])
+    time = 0.06
+    pad.updateRaw([])
+    #expect(touches.filter { $0.code == Evdev.absMtTrackingID }.map(\.value) == [0, 1, -1, -1])
+
+    // A separate mouse can click before AppKit delivers the tap.
+    time = 0.37
+    try rightClick(.mouseEvent)
+    #expect(clicks.filter { $0.code == Evdev.btnRight }.map(\.value) == [1, 0])
+    clicks = []
+
+    // Only the delayed copy of the tap belongs to the trackpad. A later
+    // Magic Mouse click can also carry the touch subtype.
+    time = 0.38
+    try rightClick(.touch)
+    #expect(clicks.isEmpty)
+    time = 0.47
+    try rightClick(.touch)
+    #expect(clicks.filter { $0.code == Evdev.btnRight }.map(\.value) == [1, 0])
+
+    // A single finger and a long two-finger hold aren't secondary taps.
+    clicks = []
+    pad.updateAppKit([contact(3, 0.4)])
+    pad.updateAppKit([])
+    time = 0.8
+    try rightClick(.touch)
+    #expect(clicks.filter { $0.code == Evdev.btnRight }.map(\.value) == [1, 0])
+    clicks = []
+    pad.updateAppKit([contact(4, 0.4), contact(5, 0.55)])
+    time = 1.8
+    pad.updateAppKit([])
+    time = 2.12
+    try rightClick(.touch)
+    #expect(clicks.filter { $0.code == Evdev.btnRight }.map(\.value) == [1, 0])
+
+    // An unmatched tap expires even without another touch.
+    clicks = []
+    pad.updateAppKit([contact(6, 0.4), contact(7, 0.55)])
+    pad.updateAppKit([])
+    time = 3 + NSEvent.doubleClickInterval
+    try rightClick(.touch)
+    #expect(clicks.filter { $0.code == Evdev.btnRight }.map(\.value) == [1, 0])
+}
+
 @Test @MainActor func inputStalledRawFrameReleasesDragAndFallsBackToAppKit() {
     var time = 0.0
     var events = [Proto.Event]()

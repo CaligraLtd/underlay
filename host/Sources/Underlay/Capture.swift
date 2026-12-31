@@ -39,6 +39,7 @@ final class TrackpadInput {
     private var slots: [(id: AnyHashable, x: Int32, y: Int32, major: Int32, minor: Int32)?] = Array(repeating: nil, count: Proto.touchSlots)
     private var nextID: Int32 = 0
     private var count = 0
+    private var secondaryTapBegan: TimeInterval?
     private var single: (x: Int32, y: Int32)?
     private var pressed = false
     private let now: () -> TimeInterval
@@ -80,6 +81,18 @@ final class TrackpadInput {
     func lifted(within seconds: TimeInterval) -> Bool {
         lock.lock(); defer { lock.unlock() }
         return now() - lifted < seconds
+    }
+
+    /// AppKit's secondary click can arrive after the motion timeout, when
+    /// the guest has already seen both fingers lift. Match only one press:
+    /// a Magic Mouse can also send touch-subtype clicks.
+    func consumeSecondaryTap() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let began = secondaryTapBegan else { return false }
+        secondaryTapBegan = nil
+        // libinput allows up to 180 ms for each of the two lifts, not a hold.
+        return count == 0 && lifted - began < 2 * 0.18
+            && now() - lifted < max(0.5, NSEvent.doubleClickInterval)
     }
 
     /// A finger's size when the source gives none (AppKit's touches): what
@@ -274,6 +287,10 @@ final class TrackpadInput {
         }
         let now = slots.compactMap { $0 }.count
         if now != count {
+            // Count fingers as they land: they can lift in separate frames.
+            if now > count {
+                secondaryTapBegan = now == 2 && !pressed && !synthetic ? self.now() : nil
+            }
             if (now > 0) != (count > 0) {
                 events.append(.init(type: Evdev.key, code: Evdev.btnTouch, value: now > 0 ? 1 : 0))
             }
@@ -299,6 +316,7 @@ final class TrackpadInput {
         lock.lock(); defer { lock.unlock() }
         let down = stage >= 1
         guard enabled || !down, down != pressed else { return }
+        if down { secondaryTapBegan = nil }
         pressed = down
         send([.init(type: Evdev.key, code: Evdev.btnLeft, value: down ? 1 : 0), Evdev.report])
     }
@@ -306,6 +324,7 @@ final class TrackpadInput {
     /// Lifts every finger and the button: the guest is losing the trackpad.
     func releaseAll() {
         lock.lock(); defer { lock.unlock() }
+        secondaryTapBegan = nil
         pressure(stage: 0)
         update([Contact]())
     }
@@ -477,7 +496,8 @@ final class PointerCapture {
     }
 
     func button(_ e: NSEvent, down: Bool) {
-        let trackpad = self.trackpad?.representsMotion() == true
+        let tap = e.type == .rightMouseDown && e.subtype == .touch && self.trackpad?.consumeSecondaryTap() == true
+        let trackpad = self.trackpad?.representsMotion() == true || tap
         if log { NSLog("Underlay: button %d %@ from %@ (stage %d)", e.buttonNumber, down ? "down" : "up", trackpad ? "trackpad" : "mouse", e.stage) }
         // A finger can land between a mouse down and up. Always release
         // a held mouse button even if the trackpad is now active.
